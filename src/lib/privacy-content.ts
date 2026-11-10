@@ -42,15 +42,13 @@ export const DPIA_RISKS: { risk: string; mitigation: string }[] = [
 
 export async function dpiaPdf(): Promise<Uint8Array> {
   const { jsPDF } = await import("jspdf");
-  const [{ default: reg }, { default: bold }] = await Promise.all([import("@/assets/NotoSans-Regular.ttf?url"), import("@/assets/NotoSans-Bold.ttf?url")]);
-  const b64 = async (u: string) => { const b = new Uint8Array(await (await fetch(u)).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
+  const [{ PDF_FONT }, { addPdfFonts }] = await Promise.all([import("./pdf-fonts"), import("./pdf-fonts.browser")]);
   const doc = new jsPDF({ unit: "mm", format: "a4" });
-  doc.addFileToVFS("R.ttf", await b64(reg)); doc.addFont("R.ttf", "Noto", "normal");
-  doc.addFileToVFS("B.ttf", await b64(bold)); doc.addFont("B.ttf", "Noto", "bold");
+  await addPdfFonts(doc);
   let y = 20; const M = 18, W = 174;
   const need = (h: number) => { if (y + h > 280) { doc.addPage(); y = 20; } };
   const para = (t: string, size = 10, style: "normal" | "bold" = "normal", indent = 0) => {
-    doc.setFont("Noto", style); doc.setFontSize(size);
+    doc.setFont(PDF_FONT, style); doc.setFontSize(size);
     const lines = doc.splitTextToSize(t, W - indent) as string[]; need(lines.length * size * 0.45 + 2);
     doc.text(lines, M + indent, y); y += lines.length * size * 0.45 + 2;
   };
