@@ -3,6 +3,7 @@ import { readPageSchema } from "../ai/schemas";
 import { modelsFor, markingModeFor } from "../ai/profiles";
 import { combineReadings, type Reading } from "../combineReadings";
 import { needsSecondReader } from "../reader-policy";
+import { mergeReaderAnswers } from "../reading-merge";
 import jpeg from "jpeg-js";
 import { readingOutputTokens } from "../ai/output-limits";
 import { cutRows, stripHalf, stripRows, type Where } from "../answer-band";
@@ -32,6 +33,7 @@ RULES
 - answer_area_visible: true only when the question's printed answer space is visible, even if it is empty. Use false when the question or its answer area is absent, cropped away, or from the wrong page.
 - Blank answer: use "" only when answer_area_visible is true and the visible answer space is empty.
 - legibility: "clear", "some_uncertain" or "illegible".
+- Return exactly one entry per question number, combining all of its parts in order.
 Return only JSON: {"answers":[{"number":"","text":"","legibility":"clear","answer_area_visible":true${locate ? WHERE_EXAMPLE : ""}}]}`;
 
 const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
@@ -181,8 +183,10 @@ export async function readPage({ admin, job }: JobContext) {
       parts: [{ type: "text", text: PROMPT(layout, locate) }, ...(locate ? [{ type: "text" as const, text: LOCATE }] : []), { type: "text", text: `READER ROLE\n${reader.focus}` }, ...parts],
       schema: readPageSchema, maxTokens: readingOutputTokens(scope.length),
     });
-    const map = outputMap(meta.data);
-    if (locate) await saveStrips(scope, meta.data.answers);
+    // A question with several answer areas can come back once per area: join them rather than keep only the last.
+    const answers = mergeReaderAnswers(meta.data.answers, norm);
+    const map = outputMap({ answers });
+    if (locate) await saveStrips(scope, answers);
     const ids = scope.map((q) => ansByQ.get(q.id)?.id).filter((x): x is string => !!x);
     await admin.from("passes").delete().eq("job_id", job.id).eq("pass_type", "read").eq("role", role).in("answer_id", ids);
     const rows = scope.map((q) => {
