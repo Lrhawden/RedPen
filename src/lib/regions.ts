@@ -31,6 +31,60 @@ export function paddedRect(r: Rect): Rect {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+/** Regions of one question on one page that are this close (a fraction of the page) are treated as one answer area. */
+export const MERGE_GAP = 0.02;
+
+const gap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.max(a0, b0) - Math.min(a1, b1));
+/** Overlapping, touching, or separated by no more than MERGE_GAP in both directions. */
+const near = (a: Rect, b: Rect, within: number) => gap(a.x, a.x + a.w, b.x, b.x + b.w) <= within && gap(a.y, a.y + a.h, b.y, b.y + b.h) <= within;
+const bounding = (a: Rect, b: Rect): Rect => {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+};
+
+/**
+ * Merge rects that overlap, touch or nearly touch into their combined bounding box, repeating until
+ * none are left close together (a merged box can reach a third). What comes back never overlaps,
+ * and is ordered down the page.
+ */
+export function mergeRects(rects: Rect[], within = MERGE_GAP): Rect[] {
+  const out = rects.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h }));
+  for (let merged = true; merged; ) {
+    merged = false;
+    for (let i = 0; i < out.length && !merged; i++) for (let j = i + 1; j < out.length; j++) {
+      if (!near(out[i]!, out[j]!, within)) continue;
+      out[i] = bounding(out[i]!, out[j]!);
+      out.splice(j, 1);
+      merged = true;
+      break;
+    }
+  }
+  return out.sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+/**
+ * The regions to crop: each question's regions on a page merged as above. A merged region keeps the
+ * other fields of the first region it came from. Stored regions are not changed; this is applied when
+ * regions are suggested and again when answers are cropped, so two overlapping areas of one question
+ * are read once as a whole instead of twice in pieces.
+ */
+export function mergeQuestionRegions<T extends Rect & { question_id: string; page_number: number }>(regions: T[]): T[] {
+  const groups = new Map<string, T[]>();
+  for (const r of regions) {
+    const k = `${r.question_id}\u0000${r.page_number}`;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const out: T[] = [];
+  for (const group of groups.values()) {
+    const first = [...group].sort((a, b) => a.y - b.y || a.x - b.x);
+    for (const rect of mergeRects(group)) {
+      const source = first.find((r) => r.x >= rect.x - 1e-9 && r.y >= rect.y - 1e-9 && r.x + r.w <= rect.x + rect.w + 1e-9 && r.y + r.h <= rect.y + rect.h + 1e-9) ?? first[0]!;
+      out.push({ ...source, ...rect });
+    }
+  }
+  return out;
+}
+
 export type Handle = "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
 /** Apply a drag delta (in page fractions) to a rect. Zoom-independent because inputs are fractions. */

@@ -1,7 +1,7 @@
 import { callModel } from "../ai/call-model.server";
 import { PAPER_MODELS } from "../ai/profiles";
 import { proposeRegionsSchema } from "../ai/schemas";
-import { boxToRect } from "../regions";
+import { boxToRect, mergeQuestionRegions } from "../regions";
 import type { JobContext } from "./types";
 
 const PROMPT = `This is a page from a blank exam question paper. For each listed question part that has an answer space on this page, give the bounding box of the area where the student writes their answer: answer lines, answer boxes, tables to complete, graph grids, diagrams to label, tick boxes, and any blank working space for calculations. Include the space beside 'Answer = ____' lines. Do not include the printed question text unless the answer is written within it. A question can have more than one box. Coordinates are [ymin, xmin, ymax, xmax] on a 0–1000 scale relative to the full page. Return only JSON: {"regions":[{"number":"","box":[0,0,0,0]}]}`;
@@ -46,11 +46,12 @@ export async function proposeRegions({ admin, job }: JobContext) {
           schema: proposeRegionsSchema,
           maxTokens: 4000,
         });
-        const rows = out.regions.flatMap((r) => {
+        // Two boxes for one question that overlap or nearly touch are one answer area: suggest it as one region.
+        const rows = mergeQuestionRegions(out.regions.flatMap((r) => {
           const qid = byNumber.get(norm(r.number));
           const rect = qid ? boxToRect(r.box) : null;
           return qid && rect ? [{ teacher_id: job.teacher_id, question_id: qid, page_number: page.page_number, source: "ai", ...rect }] : [];
-        });
+        }));
         // Replace only this page's AI regions; teacher regions are never touched.
         const ids = questions.map((q) => q.id);
         await admin.from("question_regions").delete().in("question_id", ids).eq("page_number", page.page_number).eq("source", "ai");

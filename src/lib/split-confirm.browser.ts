@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Assessment, Batch, BatchPage, Paper, PaperPage, Question, Region } from "./data";
 import { CONTEXT_WIDTH, bandRows, hasIdentityBand, wholePageBands } from "./answer-images";
 import { NO_READING_JOBS_MESSAGE, partitionScriptsByReadingJobs } from "./split-status";
+import { mergeQuestionRegions } from "./regions";
 import { alignedRegion, autoBlankCrop, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
@@ -28,7 +29,8 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
   const byStudent = new Map<string, BatchPage[]>();
   for (const p of pages) if (p.student_id && p.kind && ANSWER_KINDS.has(p.kind)) byStudent.set(p.student_id, [...(byStudent.get(p.student_id) ?? []), p]);
   const regionsByQ = new Map<string, Region[]>();
-  for (const r of regions) regionsByQ.set(r.question_id, [...(regionsByQ.get(r.question_id) ?? []), r]);
+  // Regions of one question that overlap or nearly touch are cropped as one image.
+  for (const r of mergeQuestionRegions(regions)) regionsByQ.set(r.question_id, [...(regionsByQ.get(r.question_id) ?? []), r]);
   const pageAspect = new Map(paperPages.map((p) => [p.page_number, p.width && p.height ? p.height / p.width : 297 / 210]));
   const jobs: { scriptId: string; payload: Record<string, unknown> }[] = [];
   const scriptIds: string[] = [];

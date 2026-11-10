@@ -1,7 +1,7 @@
 /** Shared crop rendering and quality checks for preview and final AI images. */
 import type { BatchPage, Paper, PaperPage, Question, Region } from "./data";
 import { cropQualityFlags } from "./scan-analysis";
-import { clampRect, paddedRect } from "./regions";
+import { clampRect, mergeQuestionRegions, paddedRect } from "./regions";
 import { alignRect, computeAlignment, stampRect, type StampCorner } from "./stamp";
 import { isAutoBlank, newInkMetrics } from "./blank-diff";
 
@@ -72,7 +72,8 @@ export async function previewAnswerCrops({ pages, questions, regions, paper, pap
   const blanks = new Map<number, ImageBitmap>();
   const out: CropPreview[] = [];
   try {
-    for (const q of questions) for (const [regionIndex, r] of regions.filter((x) => x.question_id === q.id).entries()) {
+    const merged = mergeQuestionRegions(regions);
+    for (const q of questions) for (const [regionIndex, r] of merged.filter((x) => x.question_id === q.id).entries()) {
       const page = pageFor.get(r.page_number);
       if (!page?.url) continue;
       let img = images.get(page.id);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxToRect, dragRect, readinessIssues, paddedRect, toFraction, CROP_PAD_X, CROP_PAD_Y } from "./regions";
+import { boxToRect, dragRect, readinessIssues, paddedRect, toFraction, CROP_PAD_X, CROP_PAD_Y, MERGE_GAP, mergeQuestionRegions, mergeRects } from "./regions";
 
 describe("boxToRect", () => {
   it("converts [ymin,xmin,ymax,xmax] 0–1000 to fractions", () => {
@@ -44,3 +44,48 @@ describe("readinessIssues", () => {
     expect(readinessIssues("whole_page", qs, new Map())).toEqual([]);
   });
 });
+
+describe("merging one question's answer regions", () => {
+  const r = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+  const overlaps = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  it("merges overlapping regions into their combined bounding box", () => {
+    expect(mergeRects([r(0.1, 0.1, 0.5, 0.1), r(0.3, 0.15, 0.5, 0.1)])).toEqual([{ x: 0.1, y: 0.1, w: expect.closeTo(0.7, 9), h: expect.closeTo(0.15, 9) }]);
+  });
+  it("merges regions that touch", () => {
+    expect(mergeRects([r(0.1, 0.1, 0.8, 0.1), r(0.1, 0.2, 0.8, 0.1)])).toHaveLength(1);
+  });
+  it("merges regions within 2% of the page of each other, and not ones further apart", () => {
+    expect(MERGE_GAP).toBe(0.02);
+    expect(mergeRects([r(0.1, 0.1, 0.8, 0.1), r(0.1, 0.219, 0.8, 0.1)])).toHaveLength(1);
+    expect(mergeRects([r(0.1, 0.1, 0.8, 0.1), r(0.1, 0.23, 0.8, 0.1)])).toHaveLength(2);
+  });
+  it("does not merge regions level with each other but far apart across the page", () => {
+    expect(mergeRects([r(0.05, 0.1, 0.2, 0.1), r(0.7, 0.1, 0.2, 0.1)])).toHaveLength(2);
+  });
+  it("keeps merging when a merged box reaches a third region", () => {
+    const out = mergeRects([r(0.1, 0.1, 0.3, 0.05), r(0.1, 0.4, 0.3, 0.05), r(0.1, 0.14, 0.3, 0.27)]);
+    expect(out).toEqual([{ x: 0.1, y: 0.1, w: expect.closeTo(0.3, 9), h: expect.closeTo(0.35, 9) }]);
+  });
+  it("never returns regions that overlap, whatever it is given", () => {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let trial = 0; trial < 200; trial++) {
+      const input = Array.from({ length: 2 + Math.floor(rnd() * 6) }, () => r(rnd() * 0.7, rnd() * 0.7, 0.02 + rnd() * 0.28, 0.02 + rnd() * 0.28));
+      const out = mergeRects(input);
+      for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) expect(overlaps(out[i]!, out[j]!)).toBe(false);
+      for (const a of input) expect(out.some((b) => a.x >= b.x - 1e-9 && a.y >= b.y - 1e-9 && a.x + a.w <= b.x + b.w + 1e-9 && a.y + a.h <= b.y + b.h + 1e-9)).toBe(true);
+    }
+  });
+  it("leaves a single region, and well-separated regions, exactly as they were", () => {
+    expect(mergeRects([r(0.1, 0.1, 0.5, 0.1)])).toEqual([r(0.1, 0.1, 0.5, 0.1)]);
+    expect(mergeRects([r(0.1, 0.6, 0.5, 0.1), r(0.1, 0.1, 0.5, 0.1)])).toEqual([r(0.1, 0.1, 0.5, 0.1), r(0.1, 0.6, 0.5, 0.1)]);
+  });
+  it("only merges regions of the same question on the same page", () => {
+    const region = (id: string, question_id: string, page_number: number, y: number) => ({ id, question_id, page_number, source: "teacher", x: 0.1, y, w: 0.8, h: 0.1 });
+    const out = mergeQuestionRegions([region("a", "q1", 1, 0.1), region("b", "q1", 1, 0.15), region("c", "q2", 1, 0.12), region("d", "q1", 2, 0.12)]);
+    expect(out.map((x) => [x.id, x.question_id, x.page_number])).toEqual([["a", "q1", 1], ["c", "q2", 1], ["d", "q1", 2]]);
+    expect(out[0]).toMatchObject({ y: 0.1, h: expect.closeTo(0.15, 9), source: "teacher" });
+  });
+});
+
