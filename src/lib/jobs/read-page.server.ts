@@ -268,6 +268,9 @@ export async function afterReadPage(admin: Admin, scriptId: string) {
   const { data: moved } = await admin.from("scripts").update({ status: "marking", error: null }).eq("id", scriptId).eq("status", "reading").select("id, teacher_id, assessment_id");
   const s = moved?.[0];
   if (!s) return;
+  // Every page has been read. An answer no page claimed was never seen, usually because its page
+  // was not uploaded: flag it as not found rather than let the markers score an empty answer 0.
+  await admin.from("answers").update({ reading_status: "not_found" }).eq("script_id", scriptId).eq("reading_status", "pending");
   const { data: a } = await admin.from("assessments").select("paper_id").eq("id", s.assessment_id).single();
   await admin.from("ai_jobs").insert({ teacher_id: s.teacher_id, script_id: s.id, paper_id: a?.paper_id ?? null, kind: "mark_script", payload: {} });
 }
