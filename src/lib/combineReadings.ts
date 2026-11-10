@@ -11,7 +11,11 @@ export function numbersOf(t: string): string {
   return (joined.match(/\d+(?:\.\d+)?/g) ?? []).sort().join(",");
 }
 
-const tokens = (t: string) => new Set(t.toLowerCase().match(/[a-z0-9.]+/g) ?? []);
+/**
+ * Words and numbers. Punctuation is not part of a word: a dot counts only as a decimal
+ * point inside a number, and apostrophes are dropped, so "gas." matches "gas" and "it's" matches "its".
+ */
+const tokens = (t: string) => new Set(t.toLowerCase().replace(/['’]/g, "").match(/[a-z0-9]+(?:\.[0-9]+)*/g) ?? []);
 export function similarity(a: string, b: string): number {
   const A = tokens(a), B = tokens(b);
   if (!A.size && !B.size) return 1;

@@ -38,6 +38,16 @@ describe("combineReadings", () => {
     expect(combineReadings(c("[?] J")).status).toBe("unclear");
     expect(combineReadings(c("x", "illegible")).status).toBe("illegible");
   });
+  it("a full stop one reader copied and the other left out is not a disagreement", () => {
+    expect(combineReadings(c("gas."), c("gas"))).toEqual({ main: "gas.", alt: "", status: "agree" });
+    expect(combineReadings(c("Liquid."), c("Liquid .")).status).toBe("agree");
+    expect(combineReadings(c("It's too expensive."), c("Its too expensive")).status).toBe("agree");
+  });
+  it("a decimal point still matters", () => {
+    expect(combineReadings(c("2.5 m"), c("25 m")).status).toBe("differ");
+    expect(combineReadings(c("0.5 A"), c("0.6 A")).status).toBe("differ");
+    expect(combineReadings(c("3.5 N"), c("3 5 N")).status).toBe("differ");
+  });
   it("ties keep Reader A as main", () => {
     expect(combineReadings(c("speed"), c("speed.")).main).toBe("speed");
   });
