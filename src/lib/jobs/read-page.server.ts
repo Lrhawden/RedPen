@@ -4,6 +4,7 @@ import { modelsFor, markingModeFor } from "../ai/profiles";
 import { combineReadings, type Reading } from "../combineReadings";
 import { needsSecondReader } from "../reader-policy";
 import jpeg from "jpeg-js";
+import { readingOutputTokens } from "../ai/output-limits";
 import { cutRows, stripHalf, stripRows, type Where } from "../answer-band";
 import type { Admin, JobContext } from "./types";
 
@@ -178,7 +179,7 @@ export async function readPage({ admin, job }: JobContext) {
       teacherId: job.teacher_id, jobId: job.id, kind: "read_page", role: reader.key, model: models[reader.key], profile,
       system: "You transcribe handwriting exactly. Reply with JSON only.",
       parts: [{ type: "text", text: PROMPT(layout, locate) }, ...(locate ? [{ type: "text" as const, text: LOCATE }] : []), { type: "text", text: `READER ROLE\n${reader.focus}` }, ...parts],
-      schema: readPageSchema, maxTokens: Math.min(4000, 2 * (150 + scope.length * 100)),
+      schema: readPageSchema, maxTokens: readingOutputTokens(scope.length),
     });
     const map = outputMap(meta.data);
     if (locate) await saveStrips(scope, meta.data.answers);

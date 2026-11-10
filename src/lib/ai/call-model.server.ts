@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { ZodType } from "zod";
 import { extractJson } from "./json-extract";
 import { estimateCostUsd, reasoningEffortFor, supportsRefusalFallback } from "./models";
+import { DEFAULT_OUTPUT_TOKENS, doubledOutputTokens } from "./output-limits";
 import { CALL_BACKOFF_MS, isTransientStatus } from "../jobs/retry-policy";
 import { correctionMessages } from "./retry";
 import type { ModelProfile } from "./profiles";
@@ -38,6 +39,9 @@ export class AiBlockedError extends Error {
 
 /** The model answered, but not usably (declined, or cut off). Asking again unchanged would not help. */
 export class AiOutputError extends Error {}
+
+/** The reply hit its output cap before it finished. Worth one more try with more room, never a JSON correction. */
+export class AiTruncatedError extends AiOutputError {}
 
 type Admin = Awaited<typeof import("@/integrations/supabase/client.server")>["supabaseAdmin"];
 type Messages = Anthropic.Beta.BetaMessageParam[];
@@ -77,7 +81,7 @@ async function oneCall(admin: Admin, args: CallModelArgs<unknown>, messages: Mes
     const stream = api.beta.messages.stream(
       {
         model: args.model,
-        max_tokens: (args.maxTokens ?? 4000) + THINKING_ROOM,
+        max_tokens: (args.maxTokens ?? DEFAULT_OUTPUT_TOKENS) + THINKING_ROOM,
         system: args.system,
         messages,
         output_config: { effort: reasoningEffortFor(args.kind, args.role, args.profile) },
@@ -91,7 +95,7 @@ async function oneCall(admin: Admin, args: CallModelArgs<unknown>, messages: Mes
     // Record the model that actually served the call: a refusal fallback answers from another model.
     served = message.model || args.model;
     if (message.stop_reason === "refusal") throw new AiOutputError("The AI declined this request");
-    if (message.stop_reason === "max_tokens") throw new AiOutputError("The AI's reply was cut off before it finished");
+    if (message.stop_reason === "max_tokens") throw new AiTruncatedError("The AI's reply was cut off before it finished");
     const text = message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
     ok = true;
     return { text, model: served };
@@ -159,7 +163,18 @@ export async function callModelMeta<T>(args: CallModelArgs<T>): Promise<{ data: 
   const messages: Messages = [{ role: "user", content }];
   const a = args as CallModelArgs<unknown>;
 
-  const firstRes = await callWithBackoff(supabaseAdmin, a, messages);
+  let active = a;
+  let firstRes;
+  try {
+    firstRes = await callWithBackoff(supabaseAdmin, active, messages);
+  } catch (e) {
+    if (!(e instanceof AiTruncatedError)) throw e;
+    // A cut-off reply is never sent for JSON correction: half an answer can't be corrected.
+    // Ask the original question once more with twice the room; a second cut-off fails the job.
+    args.signal?.throwIfAborted();
+    active = { ...a, maxTokens: doubledOutputTokens(a.maxTokens) };
+    firstRes = await callWithBackoff(supabaseAdmin, active, messages);
+  }
   args.signal?.throwIfAborted();
   const first = firstRes.text;
   let issues: string;
@@ -173,7 +188,7 @@ export async function callModelMeta<T>(args: CallModelArgs<T>): Promise<{ data: 
   // Paths/messages only — never content.
   console.warn(`[ai] ${args.kind}/${args.role}: output failed validation, asking once for a correction`);
   const retryMessages = correctionMessages(first, issues);
-  const secondRes = await callWithBackoff(supabaseAdmin, a, retryMessages);
+  const secondRes = await callWithBackoff(supabaseAdmin, active, retryMessages);
   const parsed = args.schema.safeParse(extractJson(secondRes.text));
   if (!parsed.success) throw new Error("The AI returned data in the wrong format twice");
   return { data: parsed.data, model: secondRes.model };
