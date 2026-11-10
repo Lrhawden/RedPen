@@ -1,9 +1,9 @@
 /** Browser-only: marked papers PDF (one block per question, never split) with a Unicode font. */
 import type { jsPDF as JsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
-import regularFont from "@/assets/NotoSans-Regular.ttf?url";
-import boldFont from "@/assets/NotoSans-Bold.ttf?url";
 import { effectiveMark, examMark } from "./analysis";
+import { PDF_FONT } from "./pdf-fonts";
+import { addPdfFonts } from "./pdf-fonts.browser";
 
 export interface PaperOptions { feedbackOnly: boolean; attachOriginals: boolean }
 interface Q { id: string; number: string; max_marks: number; question_text: string }
@@ -17,19 +17,10 @@ interface StudentScript {
 }
 
 const PAGE_H = 297, M = 15, W = 180, BOTTOM = PAGE_H - 15, MARK_W = 22, CROP_W = W - MARK_W - 4, CROP_MAX_H = 70;
-const fonts: { r?: string; b?: string } = {};
-async function b64(url: string) {
-  const buf = new Uint8Array(await (await fetch(url)).arrayBuffer());
-  let s = ""; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-  return btoa(s);
-}
 async function newDoc(): Promise<JsPDF> {
   const { jsPDF } = await import("jspdf");
-  fonts.r ??= await b64(regularFont); fonts.b ??= await b64(boldFont);
   const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
-  doc.addFileToVFS("NotoSans-Regular.ttf", fonts.r); doc.addFont("NotoSans-Regular.ttf", "Noto", "normal");
-  doc.addFileToVFS("NotoSans-Bold.ttf", fonts.b); doc.addFont("NotoSans-Bold.ttf", "Noto", "bold");
-  doc.setFont("Noto", "normal");
+  await addPdfFonts(doc);
   return doc;
 }
 
@@ -50,26 +41,26 @@ function box(doc: JsPDF, x: number, y: number, w: number, title: string, body: s
   doc.setFontSize(9); const lines = doc.splitTextToSize(body || "—", w - 6) as string[];
   const h = 10 + lines.length * 4.2;
   doc.setFillColor(...fill); doc.roundedRect(x, y, w, h, 2, 2, "F");
-  doc.setTextColor(...INK); doc.setFont("Noto", "bold"); doc.setFontSize(10); doc.text(title, x + 3, y + 6);
-  doc.setFont("Noto", "normal"); doc.setFontSize(9); doc.text(lines, x + 3, y + 11);
+  doc.setTextColor(...INK); doc.setFont(PDF_FONT, "bold"); doc.setFontSize(10); doc.text(title, x + 3, y + 6);
+  doc.setFont(PDF_FONT, "normal"); doc.setFontSize(9); doc.text(lines, x + 3, y + 11);
   return h;
 }
 
 async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperOptions, first: boolean) {
   if (!first) doc.addPage();
   let y = M;
-  doc.setTextColor(...INK); doc.setFont("Noto", "bold"); doc.setFontSize(18); doc.text(s.name, M, y + 6);
-  doc.setFont("Noto", "normal"); doc.setFontSize(10); doc.setTextColor(...GREY); doc.text(`${ctx.className} · ${ctx.title}`, M, y + 12);
+  doc.setTextColor(...INK); doc.setFont(PDF_FONT, "bold"); doc.setFontSize(18); doc.text(s.name, M, y + 6);
+  doc.setFont(PDF_FONT, "normal"); doc.setFontSize(10); doc.setTextColor(...GREY); doc.text(`${ctx.className} · ${ctx.title}`, M, y + 12);
   if (!opt.feedbackOnly) {
     const unresolved = s.answers.some((a) => a.reading_status === "not_found" && a.teacher_marks == null);
     if (unresolved) {
-      doc.setTextColor(...GREY); doc.setFont("Noto", "bold"); doc.setFontSize(11); doc.text("Teacher review needed", M + W, y + 7, { align: "right" });
+      doc.setTextColor(...GREY); doc.setFont(PDF_FONT, "bold"); doc.setFontSize(11); doc.text("Teacher review needed", M + W, y + 7, { align: "right" });
     } else {
       const total = s.answers.reduce((n, a) => n + effectiveMark(a), 0);
       const exam = s.answers.reduce((n, a) => n + examMark(a, ctx.rigour), 0);
-      doc.setTextColor(...INK); doc.setFont("Noto", "bold"); doc.setFontSize(22);
+      doc.setTextColor(...INK); doc.setFont(PDF_FONT, "bold"); doc.setFontSize(22);
       doc.text(`${total} / ${ctx.maxMarks}`, M + W, y + 7, { align: "right" });
-      doc.setFont("Noto", "normal"); doc.setFontSize(10);
+      doc.setFont(PDF_FONT, "normal"); doc.setFontSize(10);
       doc.text(`${ctx.maxMarks ? Math.round((total / ctx.maxMarks) * 100) : 0}%`, M + W, y + 12, { align: "right" });
       if (ctx.rigour !== "exam") { doc.setTextColor(...GREY); doc.text(`Exam standard: ${exam} / ${ctx.maxMarks}`, M + W, y + 17, { align: "right" }); }
     }
@@ -95,21 +86,21 @@ async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperO
     const blockH = qLines.length * 3.6 + 2 + Math.max(answerH, opt.feedbackOnly ? 0 : 14) + (fbH ? fbH + 2 : 0) + 6;
     if (y + blockH > BOTTOM && y > M + 1) { doc.addPage(); y = M; }
 
-    doc.setFont("Noto", "normal"); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(qLines, M, y + 3); y += qLines.length * 3.6 + 2;
+    doc.setFont(PDF_FONT, "normal"); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(qLines, M, y + 3); y += qLines.length * 3.6 + 2;
     const top = y;
     if (imgs.length) for (const [i, im] of imgs.entries()) { const z = sizes[i]!; doc.addImage(im.data, im.fmt, M, y, z.w, z.h, undefined, "NONE"); y += z.h + 2; }
     if (tLines.length) { doc.setFontSize(10); doc.setTextColor(...INK); doc.text(tLines, M, y + 4); y += tLines.length * 4.6 + 2; }
     if (!opt.feedbackOnly && !notFound) {
       const m = effectiveMark(a);
       doc.setFillColor(...(m >= q.max_marks ? GREEN : m === 0 ? RED : AMBER)); doc.roundedRect(M + W - MARK_W, top, MARK_W, 14, 2, 2, "F");
-      doc.setTextColor(...INK); doc.setFont("Noto", "bold"); doc.setFontSize(13); doc.text(`${m} / ${q.max_marks}`, M + W - MARK_W / 2, top + 9, { align: "center" });
+      doc.setTextColor(...INK); doc.setFont(PDF_FONT, "bold"); doc.setFontSize(13); doc.text(`${m} / ${q.max_marks}`, M + W - MARK_W / 2, top + 9, { align: "center" });
       y = Math.max(y, top + 14);
     }
     if (fbH) {
       y += 1;
       doc.setFillColor(...AMBER); doc.roundedRect(M, y, W, fbH, 2, 2, "F");
-      doc.setTextColor(...INK); doc.setFont("Noto", "normal"); doc.setFontSize(9); doc.text(fbLines, M + 3, y + 5);
-      if (kwLines.length) { doc.setFont("Noto", "bold"); doc.text(kwLines, M + 3, y + 5 + fbLines.length * 4.2); }
+      doc.setTextColor(...INK); doc.setFont(PDF_FONT, "normal"); doc.setFontSize(9); doc.text(fbLines, M + 3, y + 5);
+      if (kwLines.length) { doc.setFont(PDF_FONT, "bold"); doc.text(kwLines, M + 3, y + 5 + fbLines.length * 4.2); }
       y += fbH + 1;
     }
     doc.setDrawColor(220, 220, 220); doc.line(M, y + 2, M + W, y + 2); y += 5;
