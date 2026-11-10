@@ -20,6 +20,12 @@ export const PAPER_MODELS = {
 } as const satisfies Record<string, ClaudeModel>;
 export type PaperJob = keyof typeof PAPER_MODELS;
 
+/** Jobs that run when a student's pages are uploaded, before any reading. */
+export const INTAKE_MODELS = {
+  /** Puts the uploaded pages into question order when they were not printed by ScanMark. */
+  pageOrder: CLAUDE.haiku,
+} as const satisfies Record<string, ClaudeModel>;
+
 /** Jobs that run for every student script. */
 export const MARKING_JOBS = ["readerA", "readerB", "markerA", "markerB", "sceptic", "referee", "feedback"] as const;
 export type MarkingJob = (typeof MARKING_JOBS)[number];

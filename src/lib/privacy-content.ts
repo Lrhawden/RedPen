@@ -12,7 +12,7 @@ export const PRIVACY_SECTIONS: Section[] = [
   ] },
   { title: "Who processes the data", items: [
     "Supabase (database, file storage and sign-in): stores all of the above in private storage. Each teacher can only reach their own data.",
-    "Anthropic (Claude AI models) receives requests directly from ScanMark. Readers receive per-question answer images or overlapping page sections, and question numbers. Pages printed by ScanMark are sent without their identity header and footer; pages not printed by ScanMark are sent whole; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
+    "Anthropic (Claude AI models) receives requests directly from ScanMark. Readers receive per-question answer images or overlapping page sections, and question numbers. Pages printed by ScanMark are sent without their identity header and footer; pages not printed by ScanMark are sent whole, and are also sent once, with the question numbers only, to put them in order; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
     "ScanMark has no separate data-retention arrangement with Anthropic, so Anthropic's standard commercial API terms on retention and model training apply. If one Claude model declines a request on safety grounds, Anthropic may answer it with another of its own models. The operator must confirm those terms before using real student data.",
     "Postmark, only if the school uses scan by email: it receives the emailed scan and passes it straight to ScanMark.",
     "Hosting region: to be confirmed with the operator before use with real student data.",

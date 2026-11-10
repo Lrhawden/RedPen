@@ -89,3 +89,6 @@ export const feedbackSchema = z.object({
   })).default([]),
   www: strList, ebi: strList,
 });
+
+/** Page ordering: the uploaded page labels in reading order. Checked again by validOrder before it is used. */
+export const orderPagesSchema = z.object({ order: z.array(z.coerce.number()) });

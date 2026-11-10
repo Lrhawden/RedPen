@@ -16,6 +16,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { batchPagesQuery, type Assessment, type Batch, type Paper, type PaperPage, type Question, type Region, type Student } from "@/lib/data";
 import { pageCountMessage, splitIssues } from "@/lib/scan-analysis";
 import { enqueueReadJobs, kickWorker, budgetStatus } from "@/lib/jobs.functions";
+import { sortPagesByQuestion } from "@/lib/page-order.functions";
+import { MAX_PAGES_TO_ORDER } from "@/lib/page-order";
 import { estimateClassSet } from "@/lib/cost-estimate";
 import { budgetLevel } from "@/lib/budget";
 import type { StampCorner } from "@/lib/stamp";
@@ -37,6 +39,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const enqueue = useServerFn(enqueueReadJobs);
   const kick = useServerFn(kickWorker);
   const getBudget = useServerFn(budgetStatus);
+  const sortPages = useServerFn(sortPagesByQuestion);
+  const [sorting, setSorting] = useState<string | null>(null);
   const [costCheck, setCostCheck] = useState<{ estimate: ReturnType<typeof estimateClassSet>; monthly: { spent: number; limit: number | null } } | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }));
   const expected = paper.layout_mode === "template" ? paperPages.length || null : null;
@@ -72,6 +76,20 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   }
   const nextNumber = (sid: string) => Math.max(0, ...(groups.get(sid) ?? []).map((p) => p.template_page_number ?? 0)) + 1;
   const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: nextNumber(sid), flags: [] });
+
+  // Pages printed by ScanMark carry their own page number. Ordinary pages are in whatever order the files arrived, so ask.
+  const canSort = (list: Page[]) => paper.layout_mode === "whole_page" && list.length > 1 && list.length <= MAX_PAGES_TO_ORDER && list.every((p) => p.kind === "answer");
+  async function sortByQuestion(sid: string, list: Page[], quiet = false) {
+    if (!canSort(list)) return;
+    setSorting(sid);
+    try {
+      const r = await sortPages({ data: { assessmentId: assessment.id, pageIds: list.map((p) => p.id) } });
+      if (!r.pageIds) { if (!quiet) toast.message("Couldn't work out the page order. Drag the pages into order."); return; }
+      await patch(r.pageIds, r.pageIds.map((_, i) => ({ template_page_number: i + 1 })));
+      toast.success(`Pages put in question order for ${name(sid)}. Check them before you confirm.`);
+    } catch { if (!quiet) toast.error("Couldn't sort the pages. Drag them into order."); }
+    finally { setSorting(null); }
+  }
 
   function onDragEnd(sid: string, e: DragEndEvent) {
     const list = groups.get(sid)!;
@@ -130,7 +148,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">{groups.size} student{groups.size === 1 ? "" : "s"} · {pages.length} pages. Check each row and the answer crops, then confirm.</p>
-        <Button onClick={confirm} disabled={!!busy || groups.size === 0 || blockers.length > 0}>{busy ? <><Loader2 className="h-4 w-4 animate-spin" />{busy}</> : "Confirm and start marking"}</Button>
+        <Button onClick={confirm} disabled={!!busy || !!sorting || groups.size === 0 || blockers.length > 0}>{busy || sorting ? <><Loader2 className="h-4 w-4 animate-spin" />{busy ?? "Putting pages in order…"}</> : "Confirm and start marking"}</Button>
       </div>
 
       {blockers.length > 0 && <div role="alert" className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm">
@@ -145,7 +163,12 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
             <div className="ml-auto flex items-center gap-2">
               <Select value={assignAll} onValueChange={setAssignAll}><SelectTrigger className="h-8 w-48"><SelectValue placeholder="Assign all to…" /></SelectTrigger>
                 <SelectContent>{students.map((s) => <SelectItem key={s.id} value={s.id}>{s.first_name} {s.last_name}</SelectItem>)}</SelectContent></Select>
-              <Button size="sm" disabled={!assignAll} onClick={() => { const start = nextNumber(assignAll); void patch(unassigned.map((p) => p.id), unassigned.map((_, i) => ({ student_id: assignAll, kind: "answer", template_page_number: start + i, flags: [] }))); }}>Assign</Button>
+              <Button size="sm" disabled={!assignAll} onClick={async () => {
+                const sid = assignAll, start = nextNumber(sid);
+                const added = unassigned.map((p, i) => ({ ...p, student_id: sid, kind: "answer", template_page_number: start + i, flags: [] as string[] }));
+                await patch(added.map((p) => p.id), added.map((p) => ({ student_id: p.student_id, kind: p.kind, template_page_number: p.template_page_number, flags: p.flags })));
+                void sortByQuestion(sid, [...(groups.get(sid) ?? []), ...added], true);
+              }}>Assign</Button>
             </div>
           </div>
           <div className="flex flex-wrap gap-3">{unassigned.map((p) => thumb(p, null))}</div>
@@ -162,6 +185,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
               {iss.countMismatch && expected != null && <Badge variant="destructive">{pageCountMessage(expected, list.length)}</Badge>}
               {iss.duplicates.length > 0 && <Badge variant="destructive">Page {iss.duplicates.join(", ")} twice</Badge>}
               {iss.missing.length > 0 && <Badge variant="outline">Missing {iss.missing.join(", ")}</Badge>}
+              {canSort(list) && <Button size="sm" variant="outline" className="ml-auto" disabled={!!sorting} onClick={() => sortByQuestion(sid, list)}>{sorting === sid ? <><Loader2 className="h-4 w-4 animate-spin" />Sorting…</> : "Sort by question"}</Button>}
             </div>
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onDragEnd(sid, e)}>
               <SortableContext items={list.map((p) => p.id)} strategy={horizontalListSortingStrategy}>
