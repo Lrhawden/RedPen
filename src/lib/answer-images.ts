@@ -16,6 +16,17 @@ export function wholePageBands(identityBand = true) {
 }
 
 /**
+ * The whole pixel rows a band covers in an image `height` pixels tall.
+ * It never runs past the last row. Rounding a band that ends at the bottom edge can overshoot by a
+ * fraction of a pixel, and some browsers (Safari) then draw nothing at all, leaving a black image.
+ */
+export function bandRows(band: { from: number; to: number }, height: number): { y: number; h: number } {
+  const y = Math.min(Math.max(0, height - 1), Math.max(0, Math.round(band.from * height)));
+  const h = Math.max(1, Math.min(height - y, Math.round((band.to - band.from) * height)));
+  return { y, h };
+}
+
+/**
  * Width in pixels of the small copy of a page's bottom half that the next page's reader is shown,
  * so it can tell which question continues onto a page that does not print the question number.
  * Small on purpose: only the printed layout has to be legible, not the handwriting.

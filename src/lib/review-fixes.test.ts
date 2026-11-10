@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { effectiveMarks } from "./resolveMarks";
-import { BOOKLET_ANSWER_START_MM, BOOKLET_HEADER_MM, hasIdentityBand, wholePageBands } from "./answer-images";
+import { BOOKLET_ANSWER_START_MM, BOOKLET_HEADER_MM, bandRows, hasIdentityBand, wholePageBands } from "./answer-images";
 describe("teacher-effective feedback marks", () => {
   it("exam rigour uses teacher's full mark rather than AI mark", () => expect(effectiveMarks({ marks: 1, exam_marks: 1, teacher_marks: 3 }, "exam")).toEqual({ marks: 3, exam_marks: 3 }));
   it("non-exam rigour caps the exam mark at the lowered teacher mark", () => expect(effectiveMarks({ marks: 3, exam_marks: 3, teacher_marks: 1 }, "supportive")).toEqual({ marks: 1, exam_marks: 1 }));
@@ -35,5 +35,28 @@ describe("ordinary pages, not printed by ScanMark", () => {
   });
   it("one readable stamp marks the whole set, so a page whose stamp failed to scan is still trimmed", () => {
     expect(hasIdentityBand(["personalised", "answer", "personalised"])).toBe(true);
+  });
+});
+describe("the pixel rows cut for each half of a page", () => {
+  it("never run past the last row of the image, at any page height", () => {
+    for (const identity of [true, false]) {
+      const bands = wholePageBands(identity);
+      for (let height = 1; height <= 6000; height++) {
+        for (const band of [bands.top, bands.bottom]) {
+          const { y, h } = bandRows(band, height);
+          if (y < 0 || h < 1 || y + h > height || !Number.isInteger(y) || !Number.isInteger(h)) throw new Error(`height ${height}: rows ${y}+${h}`);
+        }
+      }
+    }
+  });
+  it("the height that produced black bottom halves (2667 px) now stays inside the image", () => {
+    // 0.44 x 2667 = 1173.48 and round(0.56 x 2667) = 1494: together 0.48 px past the edge.
+    expect(bandRows(wholePageBands(false).bottom, 2667)).toEqual({ y: 1173, h: 1494 });
+  });
+  it("an ordinary page's two halves still cover it completely and overlap", () => {
+    const b = wholePageBands(false), top = bandRows(b.top, 2667), bottom = bandRows(b.bottom, 2667);
+    expect(top.y).toBe(0);
+    expect(bottom.y + bottom.h).toBe(2667);
+    expect(top.y + top.h).toBeGreaterThan(bottom.y);
   });
 });

@@ -1,7 +1,7 @@
 /** Browser-only: turn a checked batch into scripts, crops, answers and reading jobs. */
 import { supabase } from "@/integrations/supabase/client";
 import type { Assessment, Batch, BatchPage, Paper, PaperPage, Question, Region } from "./data";
-import { CONTEXT_WIDTH, hasIdentityBand, wholePageBands } from "./answer-images";
+import { CONTEXT_WIDTH, bandRows, hasIdentityBand, wholePageBands } from "./answer-images";
 import { alignedRegion, autoBlankCrop, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
@@ -106,8 +106,12 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
       const img = await loadImage(bp.image_path);
       const half = async (from: number, to: number, tag: string) => {
         const c = document.createElement("canvas");
-        c.width = img.width; c.height = Math.round((to - from) * img.height);
-        c.getContext("2d")!.drawImage(img, 0, from * img.height, img.width, c.height, 0, 0, c.width, c.height);
+        const { y, h } = bandRows({ from, to }, img.height);
+        c.width = img.width; c.height = h;
+        const ctx = c.getContext("2d")!;
+        ctx.drawImage(img, 0, y, img.width, h, 0, 0, c.width, h);
+        // An untouched canvas is transparent. If the browser drew nothing, stop here rather than send a black image to be read.
+        if (ctx.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] === 0) throw new Error("Couldn't prepare a page image. Please try again, or use a different browser.");
         const path = `${assessment.teacher_id}/${script.id}/page_${s.id}_${tag}.jpg`;
         const { error: upErr } = await supabase.storage.from("crops").upload(path, await toBlob(c, 0.85), { upsert: true, contentType: "image/jpeg" });
         if (upErr) throw new Error("Couldn't save a page image.");
@@ -121,9 +125,9 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
       prevContext = null;
       if (!template) {
         const c = document.createElement("canvas");
-        const sh = (bands.bottom.to - bands.bottom.from) * img.height;
-        c.width = Math.min(CONTEXT_WIDTH, img.width); c.height = Math.round(sh * (c.width / img.width));
-        c.getContext("2d")!.drawImage(img, 0, bands.bottom.from * img.height, img.width, sh, 0, 0, c.width, c.height);
+        const { y, h } = bandRows(bands.bottom, img.height);
+        c.width = Math.min(CONTEXT_WIDTH, img.width); c.height = Math.max(1, Math.round(h * (c.width / img.width)));
+        c.getContext("2d")!.drawImage(img, 0, y, img.width, h, 0, 0, c.width, c.height);
         const path = `${assessment.teacher_id}/${script.id}/page_${s.id}_context.jpg`;
         if (!(await supabase.storage.from("crops").upload(path, await toBlob(c, 0.8), { upsert: true, contentType: "image/jpeg" })).error) prevContext = path;
       }
