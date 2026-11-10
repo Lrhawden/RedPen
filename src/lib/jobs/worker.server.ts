@@ -1,4 +1,4 @@
-import { AiBlockedError } from "../ai/call-model.server";
+import { AiBlockedError, AiTruncatedError } from "../ai/call-model.server";
 import { nextJobState } from "./retry-policy";
 import { extractPaper } from "./extract-paper.server";
 import { expandScheme } from "./expand-scheme.server";
@@ -12,6 +12,7 @@ import { CALLER_TIMEOUT_MS, chainWorker } from "./worker-config.server";
 import { BudgetPausedError, BUDGET_MESSAGE } from "../budget.server";
 
 const CONCURRENCY = 4;
+const MARKING_JOB_KINDS = ["mark_script", "referee", "feedback"];
 const RETRY_WINDOW_MS = 90_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,27 +26,35 @@ export async function runWorker(maxMs = 45_000, opts: { depth?: number } = {}) {
   if (runError || !run) throw new Error("Couldn't record worker run");
   let processed = 0, chained = false, outcome = "error";
   let token: string | null = null;
+  // Recording the run's end must not hide whatever went wrong inside it: a throw from
+  // "finally" replaces the original error, so remember the failure and raise it afterwards.
+  let completionError: Error | null = null;
+  let outcomeResult: { processed: number; chained?: boolean; skipped?: true } = { processed: 0, chained: false };
   try {
     const lease = await admin.rpc("acquire_worker_lease", { p_seconds: workerLeaseSeconds(CALLER_TIMEOUT_MS) });
     if (lease.error) throw new Error("Couldn't acquire worker lease");
     token = lease.data;
-    if (!token) { outcome = "skipped"; return { processed: 0, skipped: true as const }; }
-    const result = await runLeased(admin, started, maxMs);
-    processed = result.processed;
-    outcome = result.blocked ? "blocked" : result.paused ? "paused" : "completed";
-    // Only this run's token can release this lease; never release a successor's lease.
-    const release = await admin.rpc("release_worker_lease", { p_token: token });
-    if (release.error) throw new Error("Couldn't release worker lease");
-    token = null;
-    if (shouldChain({ timedOut: result.timedOut, blocked: result.blocked, paused: result.paused, readyRemaining: result.readyRemaining, dueSoon: result.dueSoon, depth })) {
-      try {
-        await chainWorker(admin, depth + 1);
-        chained = true;
-      } catch {
-        outcome = "chain_failed";
+    if (!token) {
+      outcome = "skipped";
+      outcomeResult = { processed: 0, skipped: true as const };
+    } else {
+      const result = await runLeased(admin, started, maxMs);
+      processed = result.processed;
+      outcome = result.blocked ? "blocked" : result.paused ? "paused" : "completed";
+      // Only this run's token can release this lease; never release a successor's lease.
+      const release = await admin.rpc("release_worker_lease", { p_token: token });
+      if (release.error) throw new Error("Couldn't release worker lease");
+      token = null;
+      if (shouldChain({ timedOut: result.timedOut, blocked: result.blocked, paused: result.paused, readyRemaining: result.readyRemaining, dueSoon: result.dueSoon, depth })) {
+        try {
+          await chainWorker(admin, depth + 1);
+          chained = true;
+        } catch {
+          outcome = "chain_failed";
+        }
       }
+      outcomeResult = { processed, chained };
     }
-    return { processed, chained };
   } finally {
     if (token) await admin.rpc("release_worker_lease", { p_token: token });
     const endedAt = new Date();
@@ -56,8 +65,10 @@ export async function runWorker(maxMs = 45_000, opts: { depth?: number } = {}) {
       outcome,
       finished_before_caller_timeout: endedAt.getTime() - started < CALLER_TIMEOUT_MS,
     }).eq("id", run.id);
-    if (ended.error) throw new Error("Couldn't record worker completion");
+    if (ended.error) completionError = new Error("Couldn't record worker completion");
   }
+  if (completionError) throw completionError;
+  return outcomeResult;
 }
 
 async function queueStatus(admin: JobContext["admin"]) {
@@ -121,8 +132,9 @@ async function runLeased(admin: JobContext["admin"], started: number, maxMs: num
   };
 }
 
-async function runOne(admin: JobContext["admin"], job: AiJob): Promise<"done" | "retry" | "blocked"> {
-  const handler = HANDLERS[job.kind];
+/** Exported for tests, which pass their own handler. */
+export async function runOne(admin: JobContext["admin"], job: AiJob, handlerOverride?: (c: JobContext) => Promise<unknown>): Promise<"done" | "retry" | "blocked"> {
+  const handler = handlerOverride ?? HANDLERS[job.kind];
   if (!handler) {
     // No handler for this kind: park it visibly for an admin instead of looping.
     await admin.from("ai_jobs").update({ status: "parked", attempts: Math.max(0, job.attempts - 1), locked_at: null, error: `Parked: no handler for job kind "${job.kind}"` }).eq("id", job.id);
@@ -137,9 +149,13 @@ async function runOne(admin: JobContext["admin"], job: AiJob): Promise<"done" | 
   } catch (e) {
     if (e instanceof JobCancelledError) return "retry";
     if (e instanceof BudgetPausedError) {
-      await admin.from("ai_jobs").update({ status: "queued", error: BUDGET_MESSAGE, locked_at: null, attempts: Math.max(0, job.attempts - 1), run_after: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("id", job.id);
+      // One teacher reaching their own limit must not stop the queue for everyone else. Fail this job and
+      // that teacher's waiting marking jobs, so they stop being retried, and carry on with other teachers' work.
+      await admin.from("ai_jobs").update({ status: "failed", error: BUDGET_MESSAGE, locked_at: null }).eq("id", job.id);
+      await admin.from("ai_jobs").update({ status: "failed", error: BUDGET_MESSAGE, locked_at: null })
+        .eq("teacher_id", job.teacher_id).eq("status", "queued").in("kind", MARKING_JOB_KINDS);
       if (job.script_id) await admin.from("scripts").update({ status: "error", error: BUDGET_MESSAGE }).eq("id", job.script_id);
-      return "blocked";
+      return "retry";
     }
     if (e instanceof AiBlockedError) {
       const msg = e.status === 402 ? "The Anthropic account has a billing problem. Fix it, then press Retry." : e.status === 401 ? "The AI key is missing or invalid. Ask an admin, then press Retry." : "AI access is blocked for this key. Ask an admin, then press Retry.";
@@ -148,7 +164,8 @@ async function runOne(admin: JobContext["admin"], job: AiJob): Promise<"done" | 
       if (job.script_id) await admin.from("scripts").update({ status: "error", error: msg }).eq("id", job.script_id);
       return "blocked";
     }
-    const next = nextJobState(job.attempts);
+    // A reply cut off twice has already had its one retry with more room; running the job again would only repeat it.
+    const next = nextJobState(job.attempts, Date.now(), e instanceof AiTruncatedError);
     const message = (e instanceof Error ? e.message : "Unknown error").slice(0, 300);
     await admin
       .from("ai_jobs")

@@ -2,7 +2,7 @@ import { budgetLevel, monthStartUtc } from "./budget";
 
 type Admin = Awaited<typeof import("@/integrations/supabase/client.server")>["supabaseAdmin"];
 const MARKING_KINDS = new Set(["read_page", "mark_script", "referee", "feedback"]);
-export const BUDGET_MESSAGE = "Monthly spend limit reached. Marking is paused; raise the limit in Settings or wait until next month.";
+export const BUDGET_MESSAGE = "Monthly spend limit reached. Raise the limit in Settings or wait until next month, then press Retry.";
 
 export class BudgetPausedError extends Error {
   constructor() { super(BUDGET_MESSAGE); this.name = "BudgetPausedError"; }
