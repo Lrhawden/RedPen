@@ -2,7 +2,7 @@
 -- Paste the whole file into the Supabase SQL Editor and press Run. It runs as a
 -- single transaction, so if anything fails nothing is left half-applied.
 -- Generated from drizzle/migrations/ (0000-0018), unchanged, plus the two
--- things Lovable set up outside the migrations (pg_net and the storage
+-- things the original host set up outside the migrations (pg_net and the storage
 -- buckets) and this project's own admin list at the end.
 begin;
 

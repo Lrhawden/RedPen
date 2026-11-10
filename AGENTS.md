@@ -1,34 +1,16 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
+## Project rules
 
-## What Lovable manages
-
-Rules outside this block are the project's own. Change the pieces below in
-Lovable, not by hand. With the [Lovable MCP](https://mcp.lovable.dev)
-connected, `send_message` asks Lovable to do it; otherwise ask the user to
-use the editor.
-
-- **Database.** Do not add or edit `supabase/migrations/` or `drizzle/`.
-  Ask Lovable to change the schema.
-- **Generated files.** Do not edit a file whose header says it is automatically
-  generated.
-- **AI calls.** This project calls Anthropic's API directly, not Lovable's
-  gateway (owner's decision, November 2026). Keep `ANTHROPIC_API_KEY` out of
-  browser code.
-- **Connectors.** Lovable provides native connectors. `list_connectors` shows
-  which are enabled; `add_connector` only returns the dashboard link. When a
-  connector is enabled, calls go through the connector gateway and need
-  `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
-  own key and store it in Secrets.
-- **Secrets.** Lovable manages them. Do not put secret values in the repo.
-<!-- LOVABLE:END -->
+- **No Lovable.** This project was started on Lovable and has left it: there are no
+  Lovable packages, keys or services, and none should be reintroduced.
+- **Database.** The schema is the SQL in `drizzle/migrations/`. Files 0000-0018 are
+  history and are not edited. `supabase/setup.sql` is the one-off bootstrap already
+  run on the live Supabase project. A schema change is a new numbered migration,
+  which the owner runs in the Supabase SQL editor.
+- **Secrets.** They live in Netlify environment variables and a local, git-ignored
+  `.env`. Never put secret values in the repo, and keep `ANTHROPIC_API_KEY`,
+  `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET` out of browser code.
+- **Generated files.** `src/routeTree.gen.ts` is written by TanStack Router; do not
+  edit it by hand.
 
 ## ScanMark architecture
 - Every app table carries teacher_id with RLS (own rows + parent-ownership check on insert/update); ai_jobs/ai_calls are select-only for teachers, written by service role. Why: student data isolation.
@@ -36,7 +18,7 @@ use the editor.
 - Pure parsing/marking logic lives in src/lib/*.ts with Vitest tests beside it. Why: shared and unit-tested core logic.
 - Signed-in pages live under src/routes/_authenticated/ (ssr:false gate, onboarding until name and school are set).
 - AI calls go only through src/lib/ai/call-model.server.ts (Anthropic Messages API through the official SDK, zod-validated JSON, one correction retry, 429/5xx backoff, ai_calls usage row, no content logged; Opus/Sonnet requests opt into server-side refusal fallback, Haiku has none). The model catalogue and list prices live in src/lib/ai/models.ts. Why: one audited path for student data.
-- AI jobs: token-owned acquire_worker_lease/release_worker_lease prevents cross-run release; the lease expires 20 seconds after the caller deadline; worker_runs records start/end and caller-deadline completion. Enqueue kicks and the one-minute no-op-aware worker-wake backstop call chain_worker at APP_ORIGIN (Netlify's URL by default), which posts to the worker-background function: Netlify answers 202 at once and lets it run for up to 15 minutes, where an ordinary function stops at 60 seconds. Four workers claim one job at a time for 45 seconds, then finish in-flight work and chain near retries. 402/403 persists ai_pause; unknown handlers park jobs and mark scripts stuck. Why: request lifetime and lease ownership must survive browser disconnects.
+- AI jobs: token-owned acquire_worker_lease/release_worker_lease prevents cross-run release; the lease expires 20 seconds after the caller deadline; worker_runs records start/end and caller-deadline completion. Enqueue kicks and the one-minute no-op-aware worker-wake backstop call chain_worker at APP_ORIGIN (Netlify's URL by default), which posts to the worker-background function: Netlify answers 202 at once and lets it run for up to 15 minutes, where an ordinary function stops at 60 seconds. Four workers claim one job at a time for 45 seconds, then finish in-flight work and chain near retries. 401/402/403 persists ai_pause; unknown handlers park jobs and mark scripts stuck. Why: request lifetime and lease ownership must survive browser disconnects.
 - Answer regions are stored only as page fractions (0..1); geometry, crop padding constants and the ready rule live in src/lib/regions.ts. Why: zoom-independent editing and one shared source for cropping.
 - Scan processing, printables and split confirmation run in the browser (src/lib/*.browser.ts, loaded only via dynamic import, QR + blank detection in src/lib/scan.worker.ts); OpenCV loads on demand for page perspective clean-up. Pure QR/blank/spread/assignment/stamp/alignment maths lives in qr-payload.ts, scan-analysis.ts, qr-detect.ts and stamp.ts. Use @cantoo/pdf-lib (not pdf-lib) because exam-board PDFs are encrypted. 
 - Reading: read_page stays blind; Economy Reader B handles only digit/uncertain/unclear/extended/diagram answers, Premium two readers throughout. Per-role job checkpoints skip completed work; combineReadings is pure. Why: independent transcription without repeated AI work.
