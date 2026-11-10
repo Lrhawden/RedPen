@@ -1,13 +1,14 @@
 /** Browser-only PDF helpers (pdfjs-dist). Import dynamically from event handlers. */
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { PDF_DOCUMENT_OPTIONS } from "./pdf-options";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export type PdfDoc = Awaited<ReturnType<typeof pdfjs.getDocument>["promise"]>;
 
 export async function openPdf(file: File): Promise<PdfDoc> {
-  return pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  return pdfjs.getDocument({ ...PDF_DOCUMENT_OPTIONS, data: new Uint8Array(await file.arrayBuffer()) }).promise;
 }
 
 /** Text of every page, joined with "--- Page n ---" markers. */

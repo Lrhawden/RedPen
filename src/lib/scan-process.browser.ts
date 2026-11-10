@@ -6,6 +6,7 @@ import { assignPages, boxOf, pageQualityIssues, rotatePoint, rotationFromCorners
 import type { ScanResult } from "./scan.worker";
 import { canvasBlob, cleanUpPage, splitPageCanvases } from "./page-cleanup.browser";
 import type { StampCorner } from "./stamp";
+import { UNREADABLE_SCAN_MESSAGE, everyPageBlank } from "./pdf-options";
 
 export const SCAN_WIDTH = 2000;
 
@@ -153,6 +154,13 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
       }
     }
     onProgress(sourceIndex, sourceIndex);
+    // Every page blank almost always means the browser could not decode the scan's images, not blank paper.
+    // Clear the pages so the upload can be processed again, and say so, instead of filing them all as blank.
+    const { data: kinds } = await supabase.from("batch_pages").select("kind").eq("batch_id", batch.id);
+    if (everyPageBlank((kinds ?? []).map((p) => p.kind === "blank"))) {
+      await supabase.from("batch_pages").delete().eq("batch_id", batch.id);
+      throw new Error(UNREADABLE_SCAN_MESSAGE);
+    }
     await assignBatch(batch, studentIds);
     await supabase.from("batches").update({ status: "awaiting_confirmation", page_count: pageIndex }).eq("id", batch.id);
   } catch (e) {

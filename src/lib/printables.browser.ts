@@ -138,7 +138,8 @@ export async function downloadZip(name: string, files: { name: string; bytes: Ui
 export async function previewFirstPage(bytes: Uint8Array, width = 700) {
   const pdfjs = await import("pdfjs-dist");
   await import("./pdf.browser"); // sets the worker
-  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const { PDF_DOCUMENT_OPTIONS } = await import("./pdf-options");
+  const doc = await pdfjs.getDocument({ ...PDF_DOCUMENT_OPTIONS, data: bytes.slice() }).promise;
   const page = await doc.getPage(1);
   const vp0 = page.getViewport({ scale: 1 });
   const vp = page.getViewport({ scale: width / vp0.width });
