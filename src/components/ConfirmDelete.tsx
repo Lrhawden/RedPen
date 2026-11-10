@@ -5,7 +5,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
 
-export function ConfirmDelete({ trigger, title, body, onConfirm }: { trigger: ReactNode; title: string; body: string; onConfirm: () => void }) {
+export function ConfirmDelete({ trigger, title, body, onConfirm, confirmLabel = "Delete" }: { trigger: ReactNode; title: string; body: string; onConfirm: () => void; confirmLabel?: string }) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
@@ -16,7 +16,7 @@ export function ConfirmDelete({ trigger, title, body, onConfirm }: { trigger: Re
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction className={buttonVariants({ variant: "destructive" })} onClick={onConfirm}>Delete</AlertDialogAction>
+          <AlertDialogAction className={buttonVariants({ variant: "destructive" })} onClick={onConfirm}>{confirmLabel}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

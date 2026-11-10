@@ -1,4 +1,5 @@
 /** Browser-only scan processing: split spreads, clean phone photos, detect QR and store pages. */
+import { REPROCESS_IN_USE_MESSAGE, stalePagePaths } from "./batch-reprocess";
 import { supabase } from "@/integrations/supabase/client";
 import type { Batch } from "./data";
 import { parseQr } from "./qr-payload";
@@ -83,13 +84,22 @@ async function stampCornerFor(batch: Batch): Promise<StampCorner> {
   return (paper?.stamp_corner ?? "top_right") as StampCorner;
 }
 
-/** Resumable: pages that already have batch_pages rows are skipped. */
-export async function processBatch(batch: Batch, studentIds: Set<string>, onProgress: (done: number, total: number | null) => void) {
+/**
+ * Resumable: pages that already have batch_pages rows are skipped. With `reprocess`, every page is
+ * done again in place instead (see batch-reprocess.ts for why rows are overwritten, not deleted).
+ */
+export async function processBatch(batch: Batch, studentIds: Set<string>, onProgress: (done: number, total: number | null) => void, opts: { reprocess?: boolean } = {}) {
+  if (opts.reprocess) {
+    // A confirmation that stopped part-way leaves the upload unconfirmed with scripts already using its page images.
+    const { data: used, error } = await supabase.from("script_pages").select("id, batch_pages!inner(batch_id)").eq("batch_pages.batch_id", batch.id).limit(1);
+    if (error || used.length) throw new Error(REPROCESS_IN_USE_MESSAGE);
+  }
   await supabase.from("batches").update({ status: "processing", error: null }).eq("id", batch.id);
   try {
     const stampCorner = await stampCornerFor(batch);
-    const { data: existing } = await supabase.from("batch_pages").select("page_index").eq("batch_id", batch.id);
-    const have = new Set((existing ?? []).map((r) => r.page_index));
+    const { data: existing } = await supabase.from("batch_pages").select("page_index, image_path, thumb_path").eq("batch_id", batch.id);
+    const written: string[] = [];
+    const have = new Set(opts.reprocess ? [] : (existing ?? []).map((r) => r.page_index));
     let sourceIndex = 0, pageIndex = 0;
     for await (const render of pageSources(batch.file_paths)) {
       onProgress(sourceIndex++, null);
@@ -145,22 +155,36 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         if (upErr) throw new Error("Couldn't save a page.");
         const thumbPath = `${batch.teacher_id}/${batch.assessment_id}/${batch.id}/thumbs/${i}.jpg`;
         const thumbOk = !(await supabase.storage.from("scans").upload(thumbPath, await canvasBlob(thumbnail(upright, 400), 0.8), { upsert: true, contentType: "image/jpeg" })).error;
+        written.push(path, ...(thumbOk ? [thumbPath] : []));
         const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank };
-        const { error } = await supabase.from("batch_pages").insert({
+        const row = {
           teacher_id: batch.teacher_id, batch_id: batch.id, page_index: i, image_path: path, thumb_path: thumbOk ? thumbPath : null,
           kind: res.blank ? "blank" : "unassigned", rotation, qr_payload: info as never, flags,
-        });
+        };
+        // Re-processing overwrites the page's row and clears what the teacher had assigned on it.
+        const { error } = opts.reprocess
+          ? await supabase.from("batch_pages").upsert({ ...row, student_id: null, template_page_number: null }, { onConflict: "batch_id,page_index" })
+          : await supabase.from("batch_pages").insert(row);
         if (error && error.code !== "23505") throw new Error("Couldn't save a page.");
       }
     }
     onProgress(sourceIndex, sourceIndex);
-    // Every page blank almost always means the browser could not decode the scan's images, not blank paper.
-    // Clear the pages so the upload can be processed again, and say so, instead of filing them all as blank.
-    const { data: kinds } = await supabase.from("batch_pages").select("kind").eq("batch_id", batch.id);
-    if (everyPageBlank((kinds ?? []).map((p) => p.kind === "blank"))) {
-      await supabase.from("batch_pages").delete().eq("batch_id", batch.id);
-      throw new Error(UNREADABLE_SCAN_MESSAGE);
+    if (opts.reprocess) {
+      // The files may now yield fewer pages than last time: drop the rows past the end. Their image paths are
+      // cleared first, so deleting them queues nothing for removal (a page split by hand sits at a later
+      // page number than its image name, and that image has just been written afresh).
+      const surplus = () => supabase.from("batch_pages");
+      const { error: clearError } = await surplus().update({ image_path: null, thumb_path: null }).eq("batch_id", batch.id).gte("page_index", pageIndex);
+      if (clearError) throw new Error("Couldn't save a page.");
+      await surplus().delete().eq("batch_id", batch.id).gte("page_index", pageIndex);
+      // Images the old pages used that this run did not write again would otherwise be left behind for good.
+      const stale = stalePagePaths(existing ?? [], written);
+      for (let s = 0; s < stale.length; s += 100) await supabase.storage.from("scans").remove(stale.slice(s, s + 100));
     }
+    // Every page blank almost always means the browser could not decode the scan's images, not blank paper.
+    // Say so instead of filing them all as blank. The pages stay; trying again does them all afresh.
+    const { data: kinds } = await supabase.from("batch_pages").select("kind").eq("batch_id", batch.id);
+    if (everyPageBlank((kinds ?? []).map((p) => p.kind === "blank"))) throw new Error(UNREADABLE_SCAN_MESSAGE);
     await assignBatch(batch, studentIds);
     await supabase.from("batches").update({ status: "awaiting_confirmation", page_count: pageIndex }).eq("id", batch.id);
   } catch (e) {

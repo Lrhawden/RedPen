@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { EmptyState, PageHeader } from "@/components/AppShell";
 import { Printables } from "@/components/Printables";
 import { ScanUpload } from "@/components/ScanUpload";
+import { ConfirmDelete } from "@/components/ConfirmDelete";
+import { REPROCESS_BODY, REPROCESS_TITLE, canReprocess, resumeMustReprocess } from "@/lib/batch-reprocess";
 import { SplitCheck } from "@/components/SplitCheck";
 import { InboxAddress, NewScanBanner, useBatchesRealtime } from "@/components/EmailScans";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -74,11 +76,12 @@ function AssessmentPage() {
   const emailed = batches.filter((b) => b.source === "email" && b.status === "received" && !progress[b.id]);
   const paper = a.papers;
 
-  async function process(b: Batch) {
+  async function process(b: Batch, reprocess = resumeMustReprocess(b)) {
     setProgress((p) => ({ ...p, [b.id]: { done: 0, total: null } }));
+    if (reprocess && open === b.id) setOpen(null);
     try {
       const { processBatch } = await import("@/lib/scan-process.browser");
-      await processBatch(b, new Set(students.map((s) => s.id)), (done, total) => setProgress((p) => ({ ...p, [b.id]: { done, total } })));
+      await processBatch(b, new Set(students.map((s) => s.id)), (done, total) => setProgress((p) => ({ ...p, [b.id]: { done, total } })), { reprocess });
       setOpen(b.id);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't sort the pages."); }
     finally {
@@ -160,6 +163,8 @@ function AssessmentPage() {
                   <div className="ml-auto flex gap-2">
                     {!pr && b.status !== "awaiting_confirmation" && b.status !== "confirmed" && b.status !== "rejected" && b.file_paths.length > 0 && <Button size="sm" variant="outline" onClick={() => process(b)}>{b.status === "received" ? "Sort pages" : "Continue"}</Button>}
                     {b.status === "awaiting_confirmation" && <Button size="sm" variant="ghost" onClick={() => setOpen(isOpen ? "" : b.id)}>{isOpen ? "Hide" : "Check the split"}</Button>}
+                    {!pr && canReprocess(b) && <ConfirmDelete title={REPROCESS_TITLE} body={REPROCESS_BODY} confirmLabel="Re-process" onConfirm={() => void process(b, true)}
+                      trigger={<Button size="sm" variant="ghost">Re-process this upload</Button>} />}
                   </div>
                 </div>
                 {b.error && <p className="mt-2 text-sm text-destructive">{b.error}</p>}
