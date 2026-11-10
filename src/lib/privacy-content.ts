@@ -12,14 +12,14 @@ export const PRIVACY_SECTIONS: Section[] = [
   ] },
   { title: "Who processes the data", items: [
     "Supabase (database, file storage and sign-in): stores all of the above in private storage. Each teacher can only reach their own data.",
-    "Anthropic (Claude AI models) receives requests directly from ScanMark. Readers receive per-question answer images or overlapping answer-booklet page sections without the identity header and footer, and question numbers; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
+    "Anthropic (Claude AI models) receives requests directly from ScanMark. Readers receive per-question answer images or overlapping page sections, and question numbers. Pages printed by ScanMark are sent without their identity header and footer; pages not printed by ScanMark are sent whole; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
     "ScanMark has no separate data-retention arrangement with Anthropic, so Anthropic's standard commercial API terms on retention and model training apply. If one Claude model declines a request on safety grounds, Anthropic may answer it with another of its own models. The operator must confirm those terms before using real student data.",
     "Postmark, only if the school uses scan by email: it receives the emailed scan and passes it straight to ScanMark.",
     "Hosting region: to be confirmed with the operator before use with real student data.",
   ] },
   { title: "Student names and AI", items: [
-    "Class lists and student identity fields are not included in AI requests. ScanMark-generated booklet identity bands are removed from the page sections sent for reading. Template regions must exclude identity boxes.",
-    "A name written inside an answer area could still be visible to the AI. Teachers must check answer areas for personal details before processing. Readers are instructed not to copy personal details, and matching student names are removed from returned transcriptions before saving.",
+    "Class lists and student identity fields are not included in AI requests. ScanMark-generated identity bands are removed from the page sections sent for reading. Pages not printed by ScanMark are sent whole, so a page that shows a student's name must be left out or have the name covered before it is uploaded. Template regions must exclude identity boxes.",
+    "A name written inside an answer area, or anywhere on a page not printed by ScanMark, could still be visible to the AI. Teachers must check pages for personal details before processing. Readers are instructed not to copy personal details, and matching student names are removed from returned transcriptions before saving.",
     "No images, transcriptions or prompts are written to logs. Only usage figures (tokens, time, cost) are recorded.",
   ] },
   { title: "How long data is kept", items: [

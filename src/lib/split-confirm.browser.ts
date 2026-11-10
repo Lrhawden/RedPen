@@ -1,7 +1,7 @@
 /** Browser-only: turn a checked batch into scripts, crops, answers and reading jobs. */
 import { supabase } from "@/integrations/supabase/client";
 import type { Assessment, Batch, BatchPage, Paper, PaperPage, Question, Region } from "./data";
-import { wholePageBands } from "./answer-images";
+import { hasIdentityBand, wholePageBands } from "./answer-images";
 import { alignedRegion, autoBlankCrop, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
@@ -94,7 +94,9 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
       }
     }
 
-    // Whole-page halves support booklet reading and template fallback. Identity bands are always removed.
+    // Whole-page halves support booklet reading and template fallback. ScanMark-printed pages lose their
+    // identity bands; ordinary pages are sent whole so printed question numbers stay visible.
+    const identityBand = hasIdentityBand(list.map((p) => p.kind));
     const regionPages = new Set(regions.map((r) => r.page_number));
     for (const s of sp) {
       if (template && (s.template_page_number == null || !regionPages.has(s.template_page_number))) continue;
@@ -110,7 +112,7 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
         if (upErr) throw new Error("Couldn't save a page image.");
         return path;
       };
-      const bands = wholePageBands();
+      const bands = wholePageBands(identityBand);
       const top_path = await half(bands.top.from, bands.top.to, "top");
       const bottom_path = await half(bands.bottom.from, bands.bottom.to, "bottom");
       img.close();

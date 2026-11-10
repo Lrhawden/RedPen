@@ -51,6 +51,7 @@ export function ScanUpload({ assessment, onUploaded }: { assessment: Assessment;
           <p className="mb-3 text-sm">Drop scanned PDFs or photos here</p>
           <Button variant="outline" onClick={() => input.current?.click()}><Upload className="h-4 w-4" />Choose files</Button>
           <p className="mt-3 text-xs text-muted-foreground">Best results: personalised papers, scanned on the photocopier. Phone photos: use your phone's document scanner, one page per image. Avoid photos of two pages at once.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Pages not printed from ScanMark are read whole: leave out or cover any page that shows a student's name.</p>
           <p className="mt-1 text-xs text-muted-foreground">Several files are sorted by name. iPhone photos: set Camera → Formats to “Most Compatible”.</p>
         </>
       )}
