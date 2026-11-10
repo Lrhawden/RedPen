@@ -1,0 +1,188 @@
+import { Suspense, useEffect, useRef, useState } from "react";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { ArrowLeft, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { EmptyState, PageHeader } from "@/components/AppShell";
+import { Printables } from "@/components/Printables";
+import { ScanUpload } from "@/components/ScanUpload";
+import { SplitCheck } from "@/components/SplitCheck";
+import { InboxAddress, NewScanBanner, useBatchesRealtime } from "@/components/EmailScans";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { useNavigate } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { purgeDeletedFiles } from "@/lib/jobs.functions";
+import { Analysis } from "@/components/Analysis";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { supabase } from "@/integrations/supabase/client";
+import { ScriptList } from "@/components/ScriptList";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { assessmentQuery, batchesQuery, pagesQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Batch } from "@/lib/data";
+
+export const Route = createFileRoute("/_authenticated/assessments/$assessmentId")({
+  head: () => ({ meta: [{ title: "Assessment — ScanMark" }, { name: "description", content: "Print sheets, upload scans and check the split by student." }, { property: "og:title", content: "Assessment — ScanMark" }, { property: "og:description", content: "Print sheets, upload scans and check the split by student." }] }),
+  loader: async ({ context, params }) => {
+    const a = await context.queryClient.ensureQueryData(assessmentQuery(params.assessmentId));
+    if (!a) throw notFound();
+    await Promise.all([
+      context.queryClient.ensureQueryData(studentsQuery(a.class_id)),
+      context.queryClient.ensureQueryData(questionsQuery(a.paper_id)),
+      context.queryClient.ensureQueryData(regionsQuery(a.paper_id)),
+      context.queryClient.ensureQueryData(pagesQuery(a.paper_id)),
+      context.queryClient.ensureQueryData(batchesQuery(a.id)),
+      context.queryClient.ensureQueryData(scriptsQuery(a.id)),
+    ]);
+  },
+  validateSearch: (s: Record<string, unknown>): { tab?: "scans" | "mark" | "analysis"; process?: string } => ({
+    ...(["scans", "mark", "analysis"].includes(s["tab"] as string) ? { tab: s["tab"] as "scans" | "mark" | "analysis" } : {}),
+    ...(typeof s["process"] === "string" ? { process: s["process"] } : {}),
+  }),
+  notFoundComponent: () => <EmptyState title="Assessment not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/assessments">Back to assessments</Link></Button>} />,
+  component: AssessmentPage,
+});
+
+const STATUS: Record<string, string> = { rejected: "Sender not allowed", received: "Uploaded", processing: "Sorting pages", awaiting_confirmation: "Check the split", confirmed: "Confirmed", error: "Problem" };
+
+function AssessmentPage() {
+  const { assessmentId } = Route.useParams();
+  const qc = useQueryClient();
+  const search = Route.useSearch();
+  const go = useNavigate();
+  const purge = useServerFn(purgeDeletedFiles);
+  const navigate = Route.useNavigate();
+  const { data: a } = useSuspenseQuery(assessmentQuery(assessmentId));
+  const { data: students } = useSuspenseQuery(studentsQuery(a!.class_id));
+  const { data: questions } = useSuspenseQuery(questionsQuery(a!.paper_id));
+  const { data: regions } = useSuspenseQuery(regionsQuery(a!.paper_id));
+  const { data: paperPages } = useSuspenseQuery(pagesQuery(a!.paper_id));
+  const { data: batches } = useSuspenseQuery(batchesQuery(assessmentId));
+  const [progress, setProgress] = useState<Record<string, { done: number; total: number | null }>>({});
+  const [open, setOpen] = useState<string | null>(null);
+  useBatchesRealtime([["batches", assessmentId]]);
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || !search.process) return;
+    const b = batches.find((x) => x.id === search.process && x.status === "received");
+    if (b) { started.current = true; void process(b); }
+  });
+  if (!a || !a.papers || !a.classes) return null;
+  const emailed = batches.filter((b) => b.source === "email" && b.status === "received" && !progress[b.id]);
+  const paper = a.papers;
+
+  async function process(b: Batch) {
+    setProgress((p) => ({ ...p, [b.id]: { done: 0, total: null } }));
+    try {
+      const { processBatch } = await import("@/lib/scan-process.browser");
+      await processBatch(b, new Set(students.map((s) => s.id)), (done, total) => setProgress((p) => ({ ...p, [b.id]: { done, total } })));
+      setOpen(b.id);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't sort the pages."); }
+    finally {
+      setProgress((p) => { const { [b.id]: _, ...rest } = p; return rest; });
+      qc.invalidateQueries({ queryKey: ["batches", assessmentId] });
+      qc.invalidateQueries({ queryKey: ["batch_pages", b.id] });
+    }
+  }
+
+  return (
+    <>
+      <Link to="/assessments" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />Assessments</Link>
+      <PageHeader title={a.title || paper.title} description={`${a.classes.name} · ${paper.title} · ${a.model_profile === "economy" ? "Economy" : "Premium"} · ${a.passes === "quick" ? "Quick" : a.passes === "standard" ? "Standard" : "Thorough"} marking`} />
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border bg-card p-3 text-sm">
+        <Label htmlFor="profile">Profile</Label><Select value={a.model_profile} onValueChange={async (v) => { const { error } = await supabase.from("assessments").update({ model_profile: v }).eq("id", a.id); if (error) toast.error("Couldn't change the profile."); else { toast.success("Profile updated for newly confirmed scripts."); qc.invalidateQueries({ queryKey: ["assessment", a.id] }); } }}><SelectTrigger id="profile" className="w-32"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="economy">Economy</SelectItem><SelectItem value="premium">Premium</SelectItem></SelectContent></Select>
+        <Label htmlFor="mode">Mode</Label><Select value={a.passes ?? "standard"} onValueChange={async (v) => { const { error } = await supabase.from("assessments").update({ passes: v }).eq("id", a.id); if (error) toast.error("Couldn't change the mode."); else { toast.success("Mode updated for newly confirmed scripts."); qc.invalidateQueries({ queryKey: ["assessment", a.id] }); } }}><SelectTrigger id="mode" className="w-32"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="standard">Standard</SelectItem><SelectItem value="thorough">Thorough</SelectItem><SelectItem value="quick">Quick</SelectItem></SelectContent></Select>
+        <span className="text-xs text-muted-foreground">Existing scripts keep their recorded choices.</span>
+        <Switch id="pilot" checked={a.pilot_mode} onCheckedChange={async (v) => {
+          const { error } = await supabase.from("assessments").update({ pilot_mode: v }).eq("id", a.id);
+          if (error) { toast.error("Couldn't change pilot mode."); return; }
+          qc.invalidateQueries({ queryKey: ["assessment", a.id] });
+          toast.success(v ? "Pilot mode on: AI marks are hidden while you mark." : "Pilot mode off: see the pilot report under Analysis.");
+        }} />
+        <Label htmlFor="pilot">Pilot mode</Label>
+        <span className="text-muted-foreground">Mark blind to compare your marks with the AI's.</span>
+        <div className="ml-auto flex gap-2">
+          <Button size="sm" variant="outline" onClick={async () => {
+            const next = a.status === "archived" ? "open" : "archived";
+            const { error } = await supabase.from("assessments").update({ status: next }).eq("id", a.id);
+            if (error) { toast.error("Couldn't change that."); return; }
+            qc.invalidateQueries({ queryKey: ["assessment", a.id] }); qc.invalidateQueries({ queryKey: ["assessments"] });
+            toast.success(next === "archived" ? "Archived. Scans will be deleted in 30 days; marks are kept." : "Assessment reopened.");
+          }}>{a.status === "archived" ? "Reopen" : "Archive"}</Button>
+          <AlertDialog>
+            <AlertDialogTrigger asChild><Button size="sm" variant="outline" className="text-destructive">Delete</Button></AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader><AlertDialogTitle>Delete this assessment?</AlertDialogTitle>
+                <AlertDialogDescription>All scans, marks and feedback for it are deleted for good.</AlertDialogDescription></AlertDialogHeader>
+              <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={async () => {
+                  const { error } = await supabase.from("assessments").delete().eq("id", a.id);
+                  if (error) { toast.error("Couldn't delete the assessment."); return; }
+                  void purge().catch(() => {});
+                  qc.invalidateQueries({ queryKey: ["assessments"] });
+                  toast.success("Assessment deleted.");
+                  void go({ to: "/assessments" });
+                }}>Delete</AlertDialogAction></AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      </div>
+      <Tabs defaultValue={search.tab ?? "scans"} onValueChange={(t) => navigate({ search: { tab: t as "scans" | "mark" | "analysis" }, replace: true })}>
+        <TabsList className="mb-4">
+          <TabsTrigger value="scans">Scans</TabsTrigger>
+          <TabsTrigger value="mark">Mark</TabsTrigger>
+          <TabsTrigger value="analysis">Analysis</TabsTrigger>
+        </TabsList>
+        <TabsContent value="scans" className="grid gap-6">
+          <Printables assessmentId={a.id} title={a.title || paper.title} className={a.classes.name} paper={paper} students={students} questions={questions} pages={paperPages} />
+          <section className="grid gap-3">
+            <h2 className="text-lg font-medium">Upload scans</h2>
+            {emailed.map((b) => <NewScanBanner key={b.id} onProcess={() => process(b)} />)}
+            <ScanUpload assessment={a} onUploaded={async (id) => {
+              const { data } = await qc.fetchQuery({ ...batchesQuery(assessmentId), staleTime: 0 }).then((d) => ({ data: d }));
+              const b = data.find((x) => x.id === id);
+              if (b) void process(b);
+            }} />
+            <InboxAddress code={a.inbox_code} />
+          </section>
+          {batches.map((b) => {
+            const pr = progress[b.id];
+            const isOpen = open === b.id || (open === null && b.status === "awaiting_confirmation");
+            return (
+              <section key={b.id} className="rounded-lg border bg-card p-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-medium">Upload {new Date(b.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</span>
+                  <Badge variant={b.status === "error" ? "destructive" : "secondary"}>{STATUS[b.status ?? "received"]}</Badge>
+                  <span className="text-sm text-muted-foreground">{b.source === "email" ? `Emailed${b.sender_email ? ` by ${b.sender_email}` : ""} · ` : ""}{b.file_paths.length} file{b.file_paths.length === 1 ? "" : "s"}{b.page_count ? ` · ${b.page_count} pages` : ""}</span>
+                  <div className="ml-auto flex gap-2">
+                    {!pr && b.status !== "awaiting_confirmation" && b.status !== "confirmed" && b.status !== "rejected" && b.file_paths.length > 0 && <Button size="sm" variant="outline" onClick={() => process(b)}>{b.status === "received" ? "Sort pages" : "Continue"}</Button>}
+                    {b.status === "awaiting_confirmation" && <Button size="sm" variant="ghost" onClick={() => setOpen(isOpen ? "" : b.id)}>{isOpen ? "Hide" : "Check the split"}</Button>}
+                  </div>
+                </div>
+                {b.error && <p className="mt-2 text-sm text-destructive">{b.error}</p>}
+                {pr && (
+                  <div className="mt-3 grid gap-1">
+                    <Progress value={pr.total ? 100 : Math.min(95, pr.done * 3)} />
+                    <span className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Page {pr.done + 1}{pr.total ? ` of ${pr.total}` : ""}…</span>
+                  </div>
+                )}
+                {b.status === "awaiting_confirmation" && isOpen && (
+                  <div className="mt-4">
+                    <Suspense fallback={<p className="text-sm text-muted-foreground">Loading pages…</p>}>
+                      <SplitCheck batch={b} assessment={a} paper={paper} students={students} questions={questions} regions={regions} paperPages={paperPages} />
+                    </Suspense>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </TabsContent>
+        <TabsContent value="mark"><ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} passes={a.passes} modelProfile={a.model_profile} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
+        <TabsContent value="analysis"><Analysis assessmentId={a.id} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} /></TabsContent>
+      </Tabs>
+    </>
+  );
+}
