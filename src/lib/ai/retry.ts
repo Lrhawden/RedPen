@@ -15,7 +15,5 @@ export function missingPasses<T extends string>(required: readonly T[], complete
 }
 
 export const maxWords = (text: string, limit: number) => text.trim().split(/\s+/).filter(Boolean).slice(0, limit).join(" ");
-export const maxSentences = (text: string, limit: number) => {
-  const parts = text.trim().match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [];
-  return parts.slice(0, limit).map((x) => x.trim()).join(" ");
-};
+/** Keeps the first sentences of a text. A sentence ends at . ! or ? followed by a space, so "4.5" and "0.67" stay whole. */
+export const maxSentences = (text: string, limit: number) => text.trim().split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, limit).join(" ");

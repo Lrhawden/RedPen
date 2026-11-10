@@ -120,7 +120,8 @@ function MarkedPapers({ assessmentId, title, className, rigour, students, questi
       const { download, downloadZip } = await import("@/lib/printables.browser");
       const scripts = await m.loadScripts(assessmentId, students);
       if (!scripts.length) { toast.error("No marked scripts yet."); return; }
-      const out = await m.markedPapers({ title, className, rigour, questions, maxMarks }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
+      const author = await m.loadAuthor().catch(() => "");
+      const out = await m.markedPapers({ title, className, rigour, questions, maxMarks, author }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
       if (out.combined) download(`${fname} marked papers.pdf`, out.combined);
       else await downloadZip(`${fname} marked papers.zip`, out.perStudent);
     } catch { toast.error("Couldn't make the marked papers."); }

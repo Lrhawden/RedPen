@@ -8,7 +8,7 @@ For each part return:
 - number: exactly as printed (e.g. "01.2", "3(b)(ii)")
 - max_marks: integer
 - type: multiple_choice | short | calculation | extended | graph_diagram. Use extended for level-of-response questions; graph_diagram where the answer is drawn, plotted or labelled on a diagram.
-- question_text: the question wording from the question paper, or a short description if unavailable
+- question_text: the question wording from the question paper. If there is no question paper, one plain sentence saying what the question asks, with no tag or label in square brackets
 - mark_scheme: the COMPLETE marking guidance for that part. Keep the examiner's wording: every marking point with its mark, every allow / accept / ignore / do not accept note, level descriptors and indicative content. Wrap words that are underlined in the mark scheme in _underscores_.
 - topic: the specification topic in a few words (e.g. "Kinetic energy")
 - page_number: the question paper page where the student writes this answer, or null

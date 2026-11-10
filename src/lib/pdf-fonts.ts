@@ -7,6 +7,14 @@ export const PDF_FONT = "DejaVu";
 /** Files in src/assets, by jsPDF font style. */
 export const PDF_FONT_FILES = { normal: "DejaVuSans.ttf", bold: "DejaVuSans-Bold.ttf" } as const;
 
+/**
+ * The marked papers are set in Carlito, which has the proportions of Calibri, so a student's sheet
+ * looks like a document a teacher typed. Carlito lacks a few of the symbols below; pdf-text.ts sets
+ * those characters in PDF_FONT instead, so nothing is dropped.
+ */
+export const PAPER_FONT = "Carlito";
+export const PAPER_FONT_FILES = { normal: "Carlito-Regular.ttf", bold: "Carlito-Bold.ttf" } as const;
+
 /** Characters that student answers, mark schemes and AI feedback in science can contain. */
 export const SCIENCE_SYMBOL_GROUPS = {
   arrows: "→←↔⇌⇒↑↓",

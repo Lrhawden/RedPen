@@ -17,5 +17,6 @@ describe("failed-pass-only retries", () => {
   it("enforces output length limits", () => {
     expect(maxWords("one two three four", 3)).toBe("one two three");
     expect(maxSentences("One. Two! Three?", 2)).toBe("One. Two!");
+    expect(maxSentences("Rf is the spot's distance over the solvent's. Using yours, 3 ÷ 4.5 = 0.67. Extra.", 2)).toBe("Rf is the spot's distance over the solvent's. Using yours, 3 ÷ 4.5 = 0.67.");
   });
 });

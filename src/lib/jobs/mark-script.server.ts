@@ -6,6 +6,7 @@ import { standardNeedsSceptic } from "../marking-policy";
 import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
 import { boardRulesText, PRECEDENCE, RIGOUR, rigourOf, ROLES, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
 import { maxSentences, maxWords } from "../ai/retry";
+import { feedbackWritingText, tidyFeedback } from "../feedback-style";
 import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
 import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict, marksDiffer } from "../resolveMarks";
@@ -259,7 +260,9 @@ export async function feedback({ admin, job }: JobContext) {
 For each supplied question return:
 - feedback: at most two sentences in direct 'you' voice saying what was missing or wrong and exactly how to fix it. For calculations, show the missed step. Don't just repeat the mark scheme.
 - keyword: if the wording was imprecise, the precise scientific term(s) to use; otherwise "".
-Also return www (2 points) and ebi (2 points), each at most 20 words, naming the question and physics idea where relevant.
+Also return www (2 points) and ebi (2 points). Each point is one full sentence of at most 20 words with the question number inside the sentence, such as "In 6(b) you explained that chlorine kills bacteria." Do not start a point with a label and a colon. www points say only what the student got right. Each ebi point names one thing to do differently and the science idea it rests on.
+HOW TO WRITE (the feedback is printed and handed to the student, so it must read as a note their own teacher wrote)
+${feedbackWritingText()}
 FULL QUESTIONS, MARK SCHEME AND GUIDANCE
 ${JSON.stringify(guidance(c, guidanceForFeedback(markable, items)))}
 Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":["",""],"ebi":["",""]}`;
@@ -281,10 +284,11 @@ Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":
       continue;
     }
     const full = effectiveMarks(a, c.rigour).exam_marks >= q.max_marks;
-    await admin.from("answers").update({ feedback: full ? "" : maxSentences(x?.feedback ?? "", 2), keyword: full ? "" : x?.keyword ?? "" }).eq("id", a.id);
+    await admin.from("answers").update({ feedback: full ? "" : maxSentences(tidyFeedback(x?.feedback ?? ""), 2), keyword: full ? "" : x?.keyword ?? "" }).eq("id", a.id);
   }
-  const www = out.www.length ? out.www.slice(0, 2).map((x) => maxWords(x, 20)).join("\n") : "Your strongest work met the full exam standard.";
-  const ebi = out.ebi.length ? out.ebi.slice(0, 2).map((x) => maxWords(x, 20)).join("\n") : "Keep using the same careful exam technique.";
+  // With nothing below full marks there is nothing specific to say, so the sheet prints no stock line in its place.
+  const points = (list: string[]) => list.map(tidyFeedback).filter(Boolean).slice(0, 2).map((x) => maxWords(x, 20)).join("\n");
+  const www = points(out.www), ebi = points(out.ebi);
   await admin.from("script_feedback").upsert({ script_id: c.scriptId, teacher_id: c.teacherId, www, ebi });
   await finishScript(admin, c.scriptId, c.rigour);
   return { questions: qs.length };

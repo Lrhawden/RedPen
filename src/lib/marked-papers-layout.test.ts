@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOTTOM, CONTENT_W, CROP_MAX_H, CROP_W, EXTENDED_MAX_H, TOP, fitImage, flowPieces, isExtendedAnswer, needsNewPage } from "./marked-papers-layout";
+import { BODY_PT, BOTTOM, CONTENT_W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_Y, LINE_H, MARGIN, PAGE_H, TOP, fitImage, flowGroups, isExtendedAnswer, keywordLine, needsNewPage, printedQuestionText, questionGroups } from "./marked-papers-layout";
 
 describe("which answers are extended", () => {
   it("counts a question typed as extended, whatever its marks", () => expect(isExtendedAnswer({ type: "extended", max_marks: 4 })).toBe(true));
@@ -14,9 +14,26 @@ describe("which answers are extended", () => {
   });
 });
 
+describe("page set-up", () => {
+  it("has 25 mm margins on A4, with the footer inside the bottom margin", () => {
+    expect(MARGIN).toBe(25);
+    expect(CONTENT_W).toBe(210 - 2 * MARGIN);
+    expect(BOTTOM).toBe(PAGE_H - MARGIN);
+    expect(FOOTER_Y).toBeGreaterThan(BOTTOM);
+    expect(FOOTER_Y).toBeLessThan(PAGE_H - 5);
+  });
+  it("sets body text at 11 point with line spacing between 1.0 and 1.2", () => {
+    const pointMm = 25.4 / 72;
+    expect(BODY_PT).toBe(11);
+    expect(LINE_H / (BODY_PT * pointMm)).toBeGreaterThanOrEqual(1);
+    expect(LINE_H / (BODY_PT * pointMm)).toBeLessThanOrEqual(1.2);
+  });
+});
+
 describe("image size", () => {
-  it("gives an extended answer the full content width", () => {
-    expect(fitImage(1800, 900, CONTENT_W, EXTENDED_MAX_H)).toEqual({ w: 180, h: 90 });
+  it("gives every answer the full content width", () => {
+    expect(fitImage(1600, 800, CONTENT_W, EXTENDED_MAX_H)).toEqual({ w: 160, h: 80 });
+    expect(fitImage(1600, 400, CONTENT_W, CROP_MAX_H)).toEqual({ w: 160, h: 40 });
   });
   it("caps an extended answer at 150 mm high and keeps its shape", () => {
     const z = fitImage(1000, 2000, CONTENT_W, EXTENDED_MAX_H);
@@ -24,33 +41,52 @@ describe("image size", () => {
     expect(z.w).toBeCloseTo(75, 9);
   });
   it("is more than twice as tall as a short answer's limit for the same tall image", () => {
-    expect(fitImage(1000, 2000, CONTENT_W, EXTENDED_MAX_H).h).toBeGreaterThan(2 * fitImage(1000, 2000, CROP_W, CROP_MAX_H).h);
+    expect(fitImage(1000, 2000, CONTENT_W, EXTENDED_MAX_H).h).toBeGreaterThan(2 * fitImage(1000, 2000, CONTENT_W, CROP_MAX_H).h);
   });
-  it("keeps short answers beside the mark box as before", () => {
-    expect(fitImage(1540, 385, CROP_W, CROP_MAX_H)).toEqual({ w: 154, h: 38.5 });
-    expect(fitImage(1000, 1000, CROP_W, CROP_MAX_H)).toEqual({ w: 70, h: 70 });
-  });
+  it("keeps a short answer compact", () => expect(fitImage(1000, 1000, CONTENT_W, CROP_MAX_H)).toEqual({ w: 70, h: 70 }));
   it("gives no size to an image with no pixels", () => expect(fitImage(0, 0, CONTENT_W, EXTENDED_MAX_H)).toEqual({ w: 0, h: 0 }));
 });
 
-describe("flowing an extended answer down the page", () => {
-  it("stacks pieces that fit without a page break", () => {
-    expect(flowPieces([50, 60], 100)).toEqual({ placed: [{ y: 100, newPage: false }, { y: 150, newPage: false }], end: 210 });
+describe("which pieces of a question share a page", () => {
+  it("keeps a short question in one piece, feedback included", () => {
+    expect(questionGroups(12, [40, 30], 9, false)).toEqual([[12, 40, 30, 9]]);
+    expect(questionGroups(12, [40], 0, false)).toEqual([[12, 40]]);
   });
-  it("continues on the next page when the next piece would pass the bottom", () => {
-    const { placed, end } = flowPieces([150, 150], 60);
+  it("lets an extended answer continue, with its heading on the first piece and its feedback whole", () => {
+    expect(questionGroups(12, [150, 150, 4.6], 9, true)).toEqual([[12, 150], [150], [4.6], [9]]);
+  });
+  it("copes with an extended question that has no answer or no feedback", () => {
+    expect(questionGroups(12, [], 9, true)).toEqual([[12], [9]]);
+    expect(questionGroups(12, [50], 0, true)).toEqual([[12, 50]]);
+  });
+  it("gives one height per piece drawn", () => {
+    for (const extended of [false, true]) expect(questionGroups(12, [1, 2, 3], 9, extended).flat()).toEqual([12, 1, 2, 3, 9]);
+  });
+});
+
+describe("flowing groups down the page", () => {
+  it("stacks pieces that fit without a page break", () => {
+    expect(flowGroups([[50], [60]], 100)).toEqual({ placed: [{ y: 100, newPage: false }, { y: 150, newPage: false }], end: 210 });
+  });
+  it("moves a whole group to the next page when its last piece would pass the bottom", () => {
+    const { placed, end } = flowGroups([[10, 40, 10]], 230);
+    expect(placed).toEqual([{ y: TOP, newPage: true }, { y: TOP + 10, newPage: false }, { y: TOP + 50, newPage: false }]);
+    expect(end).toBe(TOP + 60);
+  });
+  it("continues an extended answer on the next page", () => {
+    const { placed, end } = flowGroups([[150], [150]], 60);
     expect(placed).toEqual([{ y: 60, newPage: false }, { y: TOP, newPage: true }]);
     expect(end).toBe(TOP + 150);
   });
   it("runs a long transcript over as many pages as it needs", () => {
-    const { placed } = flowPieces(Array.from({ length: 150 }, () => 4.6), 200);
+    const { placed } = flowGroups(Array.from({ length: 150 }, () => [LINE_H]), 200);
     expect(placed.filter((p) => p.newPage)).toHaveLength(3);
-    for (const p of placed) expect(p.y + 4.6).toBeLessThanOrEqual(BOTTOM);
+    for (const p of placed) expect(p.y + LINE_H).toBeLessThanOrEqual(BOTTOM);
   });
-  it("never moves a piece that is already at the top of a page", () => {
-    expect(flowPieces([400], TOP).placed).toEqual([{ y: TOP, newPage: false }]);
+  it("never moves a group that is already at the top of a page", () => {
+    expect(flowGroups([[400]], TOP).placed).toEqual([{ y: TOP, newPage: false }]);
   });
-  it("ends where it started when there is nothing to place", () => expect(flowPieces([], 42)).toEqual({ placed: [], end: 42 }));
+  it("ends where it started when there is nothing to place", () => expect(flowGroups([], 42)).toEqual({ placed: [], end: 42 }));
 });
 
 describe("keeping a block whole", () => {
@@ -59,4 +95,27 @@ describe("keeping a block whole", () => {
     expect(needsNewPage(200, 40)).toBe(false);
     expect(needsNewPage(TOP, 400)).toBe(false);
   });
+});
+
+describe("the question wording printed on the sheet", () => {
+  it("leaves off a tag in square brackets at the start", () => {
+    expect(printedQuestionText("[Standard tier] Name the state of matter shown.")).toBe("Name the state of matter shown.");
+    expect(printedQuestionText(" [Higher] [AO2]  Calculate the Rf value.")).toBe("Calculate the Rf value.");
+  });
+  it("keeps square brackets that are part of the question", () => {
+    expect(printedQuestionText("Calculate the energy. [3 marks]")).toBe("Calculate the energy. [3 marks]");
+    expect(printedQuestionText("Name the state.")).toBe("Name the state.");
+  });
+});
+
+describe("the key word line", () => {
+  it("labels one term, even one of two words", () => {
+    expect(keywordLine("insoluble")).toBe("Key word: insoluble");
+    expect(keywordLine(" boiling point. ")).toBe("Key word: boiling point");
+  });
+  it("labels several terms in the plural", () => {
+    expect(keywordLine("condenses, evaporates")).toBe("Key words: condenses, evaporates");
+    expect(keywordLine("solute and solvent")).toBe("Key words: solute and solvent");
+  });
+  it("prints nothing when there is no key word", () => expect(keywordLine("  ")).toBe(""));
 });
