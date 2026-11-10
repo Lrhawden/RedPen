@@ -12,15 +12,22 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { supabase } from "@/integrations/supabase/client";
 import { analysisCsv, buildAnalysis, marksCsv, type AQuestion, type AStudent } from "@/lib/analysis";
 import { pilotProfileStats, pilotStats, type PilotStats } from "@/lib/pilot";
+import { fetchAllPages, fetchInChunks, PILOT_JOB_CHUNK_SIZE } from "@/lib/query-pagination";
 
 export const assessmentAnswersQuery = (assessmentId: string) => ({
   queryKey: ["assessment_answers", assessmentId],
   queryFn: async () => {
-    const { data, error } = await supabase.from("answers")
-      .select("id, question_id, script_id, marks, exam_marks, teacher_marks, pilot_marks, needs_review, transcription_edited, scripts!inner(student_id, assessment_id, status, model_profile, marking_mode, run_started_at), passes(role, pass_type, marks)")
-      .eq("scripts.assessment_id", assessmentId);
-    if (error) throw error;
-    return data.map((a) => {
+    // A class of 30 on a 34-question paper is 1,020 answers: one request would silently drop the rest.
+    const rows = await fetchAllPages(async (from, to) => {
+      const { data, error } = await supabase.from("answers")
+        .select("id, question_id, script_id, marks, exam_marks, teacher_marks, pilot_marks, needs_review, transcription_edited, scripts!inner(student_id, assessment_id, status, model_profile, marking_mode, run_started_at), passes(role, pass_type, marks)")
+        .eq("scripts.assessment_id", assessmentId)
+        .order("id")
+        .range(from, to);
+      if (error) throw error;
+      return data;
+    });
+    return rows.map((a) => {
       const s = a.scripts as unknown as { student_id: string | null; status: string | null; model_profile: string; marking_mode: string; run_started_at: string };
       return { ...a, student_id: s.student_id, status: s.status, model_profile: s.model_profile, marking_mode: s.marking_mode, run_started_at: s.run_started_at, strict_marks: a.passes.find((p) => p.pass_type === "mark" && p.role === "Strict")?.marks ?? null };
     });
@@ -147,11 +154,17 @@ function PilotReport({ assessmentId, answers, students, questions }: { assessmen
   const runKey = [...new Map(answers.map((a) => [a.script_id, a.run_started_at])).entries()].map(([id, at]) => `${id}:${at}`).join("|");
   const { data: creditsByScript = {} } = useQuery({ queryKey: ["pilot-run-credits", assessmentId, runKey], enabled: answers.length > 0, queryFn: async () => {
     const scriptIds = [...new Set(answers.map((a) => a.script_id))];
-    const { data: jobs, error: jobError } = await supabase.from("ai_jobs").select("id, script_id").in("script_id", scriptIds);
-    if (jobError) throw jobError;
-    const ids = (jobs ?? []).map((j) => j.id);
-    const { data: calls, error: callError } = ids.length ? await supabase.from("ai_calls").select("job_id, cost_credits, created_at").in("job_id", ids).limit(20000) : { data: [], error: null };
-    if (callError) throw callError;
+    const jobs = await fetchAllPages(async (from, to) => {
+      const { data, error } = await supabase.from("ai_jobs").select("id, script_id").in("script_id", scriptIds).order("id").range(from, to);
+      if (error) throw error;
+      return data;
+    });
+    const ids = jobs.map((j) => j.id);
+    const calls = await fetchInChunks(ids, PILOT_JOB_CHUNK_SIZE, (chunk) => fetchAllPages(async (from, to) => {
+      const { data, error } = await supabase.from("ai_calls").select("job_id, cost_credits, created_at").in("job_id", chunk).order("id").range(from, to);
+      if (error) throw error;
+      return data;
+    }));
     const result: Record<string, number> = {};
     for (const scriptId of scriptIds) {
       const started = answers.find((a) => a.script_id === scriptId)?.run_started_at;
