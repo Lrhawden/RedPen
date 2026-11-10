@@ -59,7 +59,7 @@ export function Analysis({ assessmentId, title, className, rigour, pilotMode, st
   return (
     <div className="grid gap-6">
       {!pilotMode && hasPilot && <PilotReport assessmentId={assessmentId} answers={answers} students={students} questions={questions} />}
-      <MarkedPapers assessmentId={assessmentId} title={title} className={className} rigour={rigour} students={students} questions={questions} maxMarks={maxMarks} fname={fname} />
+      <MarkedPapers assessmentId={assessmentId} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} />
       <section className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => csvDownload(`${fname} marks.csv`, marksCsv(students, questions, marked, rigour))}><Download className="h-4 w-4" />Marks (CSV)</Button>
         <Button variant="outline" onClick={() => csvDownload(`${fname} analysis.csv`, analysisCsv(an))}><Download className="h-4 w-4" />Analysis (CSV)</Button>
@@ -108,7 +108,7 @@ export function Analysis({ assessmentId, title, className, rigour, pilotMode, st
   );
 }
 
-function MarkedPapers({ assessmentId, title, className, rigour, students, questions, maxMarks, fname }: { assessmentId: string; title: string; className: string; rigour: string; students: AStudent[]; questions: (AQuestion & { question_text: string })[]; maxMarks: number; fname: string }) {
+function MarkedPapers({ assessmentId, title, className, students, questions, maxMarks, fname }: { assessmentId: string; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string })[]; maxMarks: number; fname: string }) {
   const [perStudent, setPerStudent] = useState("combined");
   const [feedbackOnly, setFeedbackOnly] = useState(false);
   const [attach, setAttach] = useState(false);
@@ -121,7 +121,7 @@ function MarkedPapers({ assessmentId, title, className, rigour, students, questi
       const scripts = await m.loadScripts(assessmentId, students);
       if (!scripts.length) { toast.error("No marked scripts yet."); return; }
       const author = await m.loadAuthor().catch(() => "");
-      const out = await m.markedPapers({ title, className, rigour, questions, maxMarks, author }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
+      const out = await m.markedPapers({ title, className, questions, maxMarks, author }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
       if (out.combined) download(`${fname} marked papers.pdf`, out.combined);
       else await downloadZip(`${fname} marked papers.zip`, out.perStudent);
     } catch { toast.error("Couldn't make the marked papers."); }

@@ -5,7 +5,7 @@
  */
 import type { jsPDF as JsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
-import { effectiveMark, examMark } from "./analysis";
+import { effectiveMark } from "./analysis";
 import { ANSWER_INDENT, BASELINE, BODY_PT, CONTENT_W as W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_PT, FOOTER_Y, IMAGE_GAP, LINE_H, MARGIN as M, NAME_PT, ORIGINAL_MARGIN, PAGE_H, PARA_GAP, QUESTION_GAP, TOP, fitImage, flowGroups, isExtendedAnswer, keywordLine, printedQuestionText, questionGroups } from "./marked-papers-layout";
 import { PAPER_FONT, PDF_FONT } from "./pdf-fonts";
 import { addPaperFonts } from "./pdf-fonts.browser";
@@ -13,7 +13,7 @@ import { fontRuns, setPdfProducer, wrapText } from "./pdf-text";
 
 export interface PaperOptions { feedbackOnly: boolean; attachOriginals: boolean }
 interface Q { id: string; number: string; max_marks: number; question_text: string; type?: string | null }
-interface Ctx { title: string; className: string; rigour: string; questions: Q[]; maxMarks: number; author?: string }
+interface Ctx { title: string; className: string; questions: Q[]; maxMarks: number; author?: string }
 interface StudentScript {
   name: string;
   answers: { question_id: string; transcription: string; reading_status: string; marks: number | null; exam_marks: number | null; teacher_marks: number | null; feedback: string; keyword: string }[];
@@ -82,7 +82,6 @@ async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperO
     const total = s.answers.reduce((n, a) => n + effectiveMark(a), 0);
     t.text(`${total} / ${ctx.maxMarks}`, M + W, y + 6, "bold", "right");
     notes.push(`${ctx.maxMarks ? Math.round((total / ctx.maxMarks) * 100) : 0}%`);
-    if (ctx.rigour !== "exam") notes.push(`${s.answers.reduce((n, a) => n + examMark(a, ctx.rigour), 0)} / ${ctx.maxMarks} at exam standard`);
   }
   y += 9;
   t.size(BODY_PT);
