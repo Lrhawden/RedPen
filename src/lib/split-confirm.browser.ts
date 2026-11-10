@@ -1,7 +1,7 @@
 /** Browser-only: turn a checked batch into scripts, crops, answers and reading jobs. */
 import { supabase } from "@/integrations/supabase/client";
 import type { Assessment, Batch, BatchPage, Paper, PaperPage, Question, Region } from "./data";
-import { hasIdentityBand, wholePageBands } from "./answer-images";
+import { CONTEXT_WIDTH, hasIdentityBand, wholePageBands } from "./answer-images";
 import { alignedRegion, autoBlankCrop, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
@@ -98,6 +98,7 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
     // identity bands; ordinary pages are sent whole so printed question numbers stay visible.
     const identityBand = hasIdentityBand(list.map((p) => p.kind));
     const regionPages = new Set(regions.map((r) => r.page_number));
+    let prevContext: string | null = null;
     for (const s of sp) {
       if (template && (s.template_page_number == null || !regionPages.has(s.template_page_number))) continue;
       const bp = list.find((p) => p.id === s.batch_page_id);
@@ -115,8 +116,18 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
       const bands = wholePageBands(identityBand);
       const top_path = await half(bands.top.from, bands.top.to, "top");
       const bottom_path = await half(bands.bottom.from, bands.bottom.to, "bottom");
+      jobs.push({ scriptId: script.id, payload: { script_page_id: s.id, template_page_number: s.template_page_number, top_path, bottom_path, ...(prevContext ? { prev_context_path: prevContext } : {}) } });
+      // Whole-page reading only: keep a small copy of this page's end for the reader of the next page.
+      prevContext = null;
+      if (!template) {
+        const c = document.createElement("canvas");
+        const sh = (bands.bottom.to - bands.bottom.from) * img.height;
+        c.width = Math.min(CONTEXT_WIDTH, img.width); c.height = Math.round(sh * (c.width / img.width));
+        c.getContext("2d")!.drawImage(img, 0, bands.bottom.from * img.height, img.width, sh, 0, 0, c.width, c.height);
+        const path = `${assessment.teacher_id}/${script.id}/page_${s.id}_context.jpg`;
+        if (!(await supabase.storage.from("crops").upload(path, await toBlob(c, 0.8), { upsert: true, contentType: "image/jpeg" })).error) prevContext = path;
+      }
       img.close();
-      jobs.push({ scriptId: script.id, payload: { script_page_id: s.id, template_page_number: s.template_page_number, top_path, bottom_path } });
     }
 
     const { data: insertedAnswers, error: aErr } = await supabase.from("answers").insert(questions.map((q) => ({

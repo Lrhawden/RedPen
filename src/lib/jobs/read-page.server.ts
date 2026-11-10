@@ -13,6 +13,8 @@ const FOCUS_B = "Take extra care with numbers, decimal points, powers of ten, un
 
 const LOCATE = `WHERE EACH QUESTION IS
 For every answer also give "where": the image that shows that question part most completely (1 = top part, 2 = bottom part), and how far down that image the question part runs. Give "top" and "bottom" as percentages of that image's height: 0 is the top edge of the image, 50 is halfway down, 100 is the bottom edge. These are not pixel positions and can never be more than 100. Start at the first printed line of that question part and end just below its answer space.`;
+const CONTEXT_NOTE = "CONTEXT ONLY: the next image is the end of the previous page of this student's paper, shown small. Use it only to work out which question continues onto the page you are transcribing, when that page does not print the question number itself. Do not transcribe anything from it, and do not count it when numbering the images.";
+const PAGE_NOTE = "THE PAGE TO TRANSCRIBE: its top part, then its bottom part.";
 const WHERE_EXAMPLE = ',"where":{"image":1,"top":0,"bottom":100}';
 
 const PROMPT = (layout: string, locate = false) => `You are transcribing a student's handwritten exam answers. You are NOT marking. You have deliberately not been given the correct answers or the mark scheme: write down exactly what the student wrote, mistakes included.
@@ -53,7 +55,7 @@ function redact(text: string, names: string[]) {
   return t;
 }
 
-interface Payload { template_page_number?: number | null; script_page_id?: string; top_path?: string; bottom_path?: string }
+interface Payload { template_page_number?: number | null; script_page_id?: string; top_path?: string; bottom_path?: string; prev_context_path?: string }
 type Reader = { role: string; key: "readerA" | "readerB"; focus: string };
 type Question = { id: string; number: string; order_index: number; type: string | null };
 type Answer = { id: string; question_id: string; transcription_edited: boolean; reading_status: string };
@@ -83,6 +85,7 @@ export async function readPage({ admin, job }: JobContext) {
   const { data: checkpoints } = await admin.from("passes").select("answer_id, role, model, transcription, raw").eq("job_id", job.id).eq("pass_type", "read");
 
   const content: Part[] = [];
+  let wholePage: Part[] = [];
   const partsByQ = new Map<string, Part[]>();
   let expected: Question[] = [];
   const flagged = new Set<string>();
@@ -104,7 +107,10 @@ export async function readPage({ admin, job }: JobContext) {
     expected = questions.filter((q) => (ids.has(q.id) || regionIds.has(q.id)) && ansByQ.get(q.id)?.reading_status !== "blank_auto");
   } else {
     if (!p.top_path || !p.bottom_path) throw new Error("Page images missing");
-    content.push(await image(admin, p.top_path), await image(admin, p.bottom_path));
+    // A page that continues a question often does not print its number, so show the reader where the previous page ended.
+    const before = p.prev_context_path ? await image(admin, p.prev_context_path).catch(() => null) : null;
+    wholePage = [...(before ? [{ type: "text" as const, text: CONTEXT_NOTE }, before, { type: "text" as const, text: PAGE_NOTE }] : []), await image(admin, p.top_path), await image(admin, p.bottom_path)];
+    content.push(...wholePage);
     content.push({ type: "text", text: `Question numbers on this paper: ${questions.map((q) => q.number).join(", ")}. Only include questions answered on this page.` });
     expected = questions.filter((q) => ansByQ.get(q.id)?.reading_status !== "blank_auto");
   }
@@ -195,7 +201,7 @@ export async function readPage({ admin, job }: JobContext) {
     secondScope = profile === "premium" ? expected : expected.filter((q) => (template || first.map.has(norm(q.number))) && needsSecondReader(q, first.map.get(norm(q.number))));
     const secondParts = template
       ? secondScope.flatMap((q) => partsByQ.get(q.id) ?? [])
-      : [...content.slice(0, 2), { type: "text" as const, text: `Locate and read only these questions: ${secondScope.map((q) => q.number).join(", ")}. Do not return other questions.` }];
+      : [...wholePage, { type: "text" as const, text: `Locate and read only these questions: ${secondScope.map((q) => q.number).join(", ")}. Do not return other questions.` }];
     if (secondScope.length) {
       const second = await runScope(secondParts, template ? LAYOUT_TEMPLATE : LAYOUT_WHOLE, secondScope, "", B);
       byReader.push(second.map);

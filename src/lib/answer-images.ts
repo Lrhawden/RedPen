@@ -16,6 +16,13 @@ export function wholePageBands(identityBand = true) {
 }
 
 /**
+ * Width in pixels of the small copy of a page's bottom half that the next page's reader is shown,
+ * so it can tell which question continues onto a page that does not print the question number.
+ * Small on purpose: only the printed layout has to be legible, not the handwriting.
+ */
+export const CONTEXT_WIDTH = 800;
+
+/**
  * Whether a student's pages were printed by ScanMark, so carry its identity strip.
  * One readable ScanMark page stamp is enough: a page from the same set whose stamp
  * failed to scan still has the strip and must still lose it.
