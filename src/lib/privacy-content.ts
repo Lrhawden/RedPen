@@ -42,11 +42,11 @@ export const DPIA_RISKS: { risk: string; mitigation: string }[] = [
 
 export async function dpiaPdf(): Promise<Uint8Array> {
   const { jsPDF } = await import("jspdf");
-  const [{ default: reg }, { default: bold }] = await Promise.all([import("@/assets/NotoSans-Regular.ttf.asset.json"), import("@/assets/NotoSans-Bold.ttf.asset.json")]);
+  const [{ default: reg }, { default: bold }] = await Promise.all([import("@/assets/NotoSans-Regular.ttf?url"), import("@/assets/NotoSans-Bold.ttf?url")]);
   const b64 = async (u: string) => { const b = new Uint8Array(await (await fetch(u)).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
   const doc = new jsPDF({ unit: "mm", format: "a4" });
-  doc.addFileToVFS("R.ttf", await b64(reg.url)); doc.addFont("R.ttf", "Noto", "normal");
-  doc.addFileToVFS("B.ttf", await b64(bold.url)); doc.addFont("B.ttf", "Noto", "bold");
+  doc.addFileToVFS("R.ttf", await b64(reg)); doc.addFont("R.ttf", "Noto", "normal");
+  doc.addFileToVFS("B.ttf", await b64(bold)); doc.addFont("B.ttf", "Noto", "bold");
   let y = 20; const M = 18, W = 174;
   const need = (h: number) => { if (y + h > 280) { doc.addPage(); y = 20; } };
   const para = (t: string, size = 10, style: "normal" | "bold" = "normal", indent = 0) => {

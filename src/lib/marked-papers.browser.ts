@@ -1,8 +1,8 @@
 /** Browser-only: marked papers PDF (one block per question, never split) with a Unicode font. */
 import type { jsPDF as JsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
-import regularFont from "@/assets/NotoSans-Regular.ttf.asset.json";
-import boldFont from "@/assets/NotoSans-Bold.ttf.asset.json";
+import regularFont from "@/assets/NotoSans-Regular.ttf?url";
+import boldFont from "@/assets/NotoSans-Bold.ttf?url";
 import { effectiveMark, examMark } from "./analysis";
 
 export interface PaperOptions { feedbackOnly: boolean; attachOriginals: boolean }
@@ -25,7 +25,7 @@ async function b64(url: string) {
 }
 async function newDoc(): Promise<JsPDF> {
   const { jsPDF } = await import("jspdf");
-  fonts.r ??= await b64(regularFont.url); fonts.b ??= await b64(boldFont.url);
+  fonts.r ??= await b64(regularFont); fonts.b ??= await b64(boldFont);
   const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
   doc.addFileToVFS("NotoSans-Regular.ttf", fonts.r); doc.addFont("NotoSans-Regular.ttf", "Noto", "normal");
   doc.addFileToVFS("NotoSans-Bold.ttf", fonts.b); doc.addFont("NotoSans-Bold.ttf", "Noto", "bold");
