@@ -1,0 +1,187 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { requireAppAdmin } from "./admin-access";
+
+/** Enqueue a database-held worker request so closing the browser cannot kill it. */
+export const kickWorker = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { chainWorker } = await import("./jobs/worker-config.server");
+    const { monthlyCredits, BUDGET_MESSAGE } = await import("./budget.server");
+    const { budgetLevel } = await import("./budget");
+    const { data: profile } = await supabaseAdmin.from("profiles").select("monthly_credit_limit").eq("id", context.userId).single();
+    if (profile?.monthly_credit_limit != null) {
+      const spent = await monthlyCredits(supabaseAdmin, context.userId);
+      if (budgetLevel(spent, Number(profile.monthly_credit_limit)) !== "stopped") {
+        await supabaseAdmin.from("ai_jobs").update({ status: "queued", run_after: new Date().toISOString(), error: null, locked_at: null }).eq("teacher_id", context.userId).eq("status", "queued").eq("error", BUDGET_MESSAGE);
+      }
+    }
+    await chainWorker(supabaseAdmin, 0);
+    return { queued: true };
+  });
+
+const enqueueInput = z.object({
+  kind: z.enum(["extract_paper", "expand_scheme", "propose_regions"]),
+  paperId: z.string().uuid(),
+  payload: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const stopSchemeExpansion = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: { paperId: string }) => z.object({ paperId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: paper, error: ownershipError } = await context.supabase.from("papers").select("id").eq("id", data.paperId).maybeSingle();
+    if (ownershipError || !paper) throw new Error("Paper not found");
+    const { supabaseAdmin: admin } = await import("@/integrations/supabase/client.server");
+    const { error } = await admin.from("ai_jobs").update({ status: "cancelled", error: null, locked_at: null })
+      .eq("paper_id", paper.id).eq("teacher_id", context.userId).eq("kind", "expand_scheme").in("status", ["queued", "running"]);
+    if (error) throw new Error("Couldn't stop expansion");
+    return { ok: true };
+  });
+
+export const budgetStatus = createServerFn({ method: "GET" })
+  .middleware([requireAppAdmin])
+  .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { monthlyCredits } = await import("./budget.server");
+    const { budgetLevel } = await import("./budget");
+    const { data: profile } = await supabaseAdmin.from("profiles").select("monthly_credit_limit").eq("id", context.userId).single();
+    const spent = await monthlyCredits(supabaseAdmin, context.userId);
+    const limit = profile?.monthly_credit_limit == null ? null : Number(profile.monthly_credit_limit);
+    return { spent, limit, level: budgetLevel(spent, limit) };
+  });
+
+export const enqueuePaperJob = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: z.input<typeof enqueueInput>) => enqueueInput.parse(d))
+  .handler(async ({ data, context }) => {
+    // Ownership check through RLS as the signed-in teacher
+    const { data: paper } = await context.supabase.from("papers").select("id").eq("id", data.paperId).maybeSingle();
+    if (!paper) throw new Error("Paper not found");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: job, error } = await supabaseAdmin
+      .from("ai_jobs")
+      .insert({ teacher_id: context.userId, paper_id: data.paperId, kind: data.kind, payload: data.payload as never })
+      .select("id")
+      .single();
+    if (error) throw new Error("Couldn't queue the job");
+    return { jobId: job.id };
+  });
+
+export const retryJob = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: { jobId: string }) => z.object({ jobId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: job } = await context.supabase.from("ai_jobs").select("id, status").eq("id", data.jobId).maybeSingle();
+    if (!job) throw new Error("Job not found");
+    if (job.status !== "failed") return { ok: true };
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    // An explicit owner retry also lifts a credit/policy pause.
+    await supabaseAdmin.from("system_state").delete().eq("key", "ai_pause");
+    await supabaseAdmin
+      .from("ai_jobs")
+      .update({ status: "queued", attempts: 0, error: null, run_after: new Date().toISOString() })
+      .eq("id", data.jobId);
+    return { ok: true };
+  });
+
+const readJobsInput = z.object({
+  assessmentId: z.string().uuid(),
+  jobs: z.array(z.object({ scriptId: z.string().uuid(), payload: z.record(z.string(), z.unknown()) })).max(2000),
+});
+
+/** Queue read_page jobs for confirmed scripts. Ownership is checked through RLS first. */
+export const enqueueReadJobs = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: z.input<typeof readJobsInput>) => readJobsInput.parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: a } = await context.supabase.from("assessments").select("id, paper_id").eq("id", data.assessmentId).maybeSingle();
+    if (!a) throw new Error("Assessment not found");
+    const ids = [...new Set(data.jobs.map((j) => j.scriptId))];
+    const { data: owned } = ids.length ? await context.supabase.from("scripts").select("id").eq("assessment_id", a.id).in("id", ids) : { data: [] };
+    if ((owned ?? []).length !== ids.length) throw new Error("Script not found");
+    if (!data.jobs.length) return { queued: 0 };
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    // Replace any not-yet-run reading jobs for these scripts
+    await supabaseAdmin.from("ai_jobs").delete().in("script_id", ids).eq("kind", "read_page").eq("status", "queued");
+    const { error } = await supabaseAdmin.from("ai_jobs").insert(
+      data.jobs.map((j) => ({ teacher_id: context.userId, paper_id: a.paper_id, script_id: j.scriptId, kind: "read_page", payload: j.payload as never })),
+    );
+    if (error) throw new Error("Couldn't queue reading");
+    return { queued: data.jobs.length };
+  });
+
+/** Re-queue a script's failed reading jobs and put it back into reading. */
+export const retryScript = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: { scriptId: string }) => z.object({ scriptId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: s } = await context.supabase.from("scripts").select("id").eq("id", data.scriptId).maybeSingle();
+    if (!s) throw new Error("Script not found");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await supabaseAdmin.from("system_state").delete().eq("key", "ai_pause");
+    const { data: failed } = await supabaseAdmin.from("ai_jobs").update({ status: "queued", attempts: 0, error: null, run_after: new Date().toISOString() })
+      .eq("script_id", s.id).eq("status", "failed").select("kind");
+    const { BUDGET_MESSAGE } = await import("./budget.server");
+    const { data: budgetPaused } = await supabaseAdmin.from("ai_jobs").update({ status: "queued", attempts: 0, error: null, run_after: new Date().toISOString() }).eq("script_id", s.id).eq("status", "queued").eq("error", BUDGET_MESSAGE).select("kind");
+    const kinds = new Set([...(failed ?? []), ...(budgetPaused ?? [])].map((j) => j.kind));
+    const status = kinds.has("read_page") ? "reading" : kinds.has("mark_script") ? "marking" : kinds.has("referee") ? "refereeing" : kinds.has("feedback") ? "feedback" : "reading";
+    await supabaseAdmin.from("scripts").update({ status, error: null }).eq("id", s.id);
+    return { ok: true };
+  });
+
+/** Re-mark a script, either keeping transcriptions or re-reading everything. Teacher marks are cleared; pilot marks kept. */
+export const remarkScript = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: { scriptId: string; mode: "keep_transcriptions" | "full"; profile?: "economy" | "premium"; markingMode?: "standard" | "thorough" | "quick" }) => z.object({ scriptId: z.string().uuid(), mode: z.enum(["keep_transcriptions", "full"]), profile: z.enum(["economy", "premium"]).optional(), markingMode: z.enum(["standard", "thorough", "quick"]).optional() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: s } = await context.supabase.from("scripts").select("id, teacher_id, assessments(paper_id)").eq("id", data.scriptId).maybeSingle();
+    if (!s) throw new Error("Script not found");
+    const paperId = (s.assessments as unknown as { paper_id: string } | null)?.paper_id ?? null;
+    const runConfig = { run_started_at: new Date().toISOString(), ...(data.profile ? { model_profile: data.profile } : {}), ...(data.markingMode ? { marking_mode: data.markingMode } : {}) };
+    const { supabaseAdmin: admin } = await import("@/integrations/supabase/client.server");
+    await admin.from("ai_jobs").delete().eq("script_id", s.id).in("kind", ["mark_script", "referee", "feedback"]).in("status", ["queued", "failed"]);
+    const { data: ans } = await admin.from("answers").select("id, transcription_edited").eq("script_id", s.id);
+    const ids = (ans ?? []).map((a) => a.id);
+    await admin.from("answers").update({ marks: null, exam_marks: null, verdict: null, reason: null, agreement: null, review_reasons: [], needs_review: false, calc_check: "na", teacher_marks: null, feedback: "", keyword: "" }).eq("script_id", s.id);
+    if (ids.length) await admin.from("passes").delete().in("answer_id", ids).in("pass_type", ["mark", "referee"]);
+    await admin.from("script_feedback").delete().eq("script_id", s.id);
+    if (data.mode === "full") {
+      const unedited = (ans ?? []).filter((a) => !a.transcription_edited).map((a) => a.id);
+      if (unedited.length) {
+        await admin.from("answers").update({ transcription: "", alt_transcription: "", reading_status: "pending", reading_flags: [] }).in("id", unedited);
+        await admin.from("passes").delete().in("answer_id", unedited).eq("pass_type", "read");
+      }
+      const { count } = await admin.from("ai_jobs").update({ status: "queued", attempts: 0, error: null, result: null, run_after: new Date().toISOString() }, { count: "exact" }).eq("script_id", s.id).eq("kind", "read_page");
+      if (!count) throw new Error("This script has no pages to read. Confirm its pages again.");
+      await admin.from("scripts").update({ ...runConfig, status: "reading", error: null, total_marks: null, exam_total: null, needs_review_count: 0, reviewed_at: null }).eq("id", s.id);
+    } else {
+      await admin.from("scripts").update({ ...runConfig, status: "marking", error: null, total_marks: null, exam_total: null, needs_review_count: 0, reviewed_at: null }).eq("id", s.id);
+      await admin.from("ai_jobs").insert({ teacher_id: s.teacher_id, script_id: s.id, paper_id: paperId, kind: "mark_script", payload: {} });
+    }
+    return { ok: true };
+  });
+
+/** Rewrite feedback for a script (teacher marks are used where set). */
+export const rewriteFeedback = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: { scriptId: string }) => z.object({ scriptId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: s } = await context.supabase.from("scripts").select("id, teacher_id, status, assessments(paper_id)").eq("id", data.scriptId).maybeSingle();
+    if (!s) throw new Error("Script not found");
+    if (!["marked", "reviewed"].includes(s.status ?? "")) throw new Error("This script hasn't finished marking yet");
+    const { supabaseAdmin: admin } = await import("@/integrations/supabase/client.server");
+    await admin.from("ai_jobs").insert({ teacher_id: s.teacher_id, script_id: s.id, paper_id: (s.assessments as unknown as { paper_id: string } | null)?.paper_id ?? null, kind: "feedback", payload: {} });
+    await admin.from("scripts").update({ status: "feedback" }).eq("id", s.id);
+    return { ok: true };
+  });
+
+/** After a teacher deletes a student, class, assessment or paper: remove the queued files now. */
+export const purgeDeletedFiles = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .handler(async () => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { drainPurge } = await import("./retention.server");
+    return { purged: await drainPurge(supabaseAdmin) };
+  });

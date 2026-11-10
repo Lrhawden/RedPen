@@ -1,0 +1,138 @@
+/** Browser-only: turn a checked batch into scripts, crops, answers and reading jobs. */
+import { supabase } from "@/integrations/supabase/client";
+import type { Assessment, Batch, BatchPage, Paper, PaperPage, Question, Region } from "./data";
+import { wholePageBands } from "./answer-images";
+import { alignedRegion, autoBlankCrop, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
+
+export const ANSWER_KINDS = new Set(["personalised", "answer"]);
+
+interface Input {
+  assessment: Assessment; paper: Paper; batch: Batch; pages: BatchPage[];
+  questions: Question[]; regions: Region[]; paperPages: PaperPage[];
+  enqueue: (jobs: { scriptId: string; payload: Record<string, unknown> }[]) => Promise<unknown>;
+  onProgress: (msg: string) => void;
+  reopenBlankKeys?: Set<string>;
+}
+
+const toBlob = (c: HTMLCanvasElement, q: number) => new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't encode crop"))), "image/jpeg", q));
+
+async function loadImage(path: string) {
+  const { data, error } = await supabase.storage.from("scans").download(path);
+  if (error || !data) throw new Error("Couldn't read a scanned page.");
+  return createImageBitmap(data);
+}
+
+export async function confirmSplit({ assessment, paper, batch, pages, questions, regions, paperPages, enqueue, onProgress, reopenBlankKeys = new Set() }: Input) {
+  const template = paper.layout_mode === "template";
+  const byStudent = new Map<string, BatchPage[]>();
+  for (const p of pages) if (p.student_id && p.kind && ANSWER_KINDS.has(p.kind)) byStudent.set(p.student_id, [...(byStudent.get(p.student_id) ?? []), p]);
+  const regionsByQ = new Map<string, Region[]>();
+  for (const r of regions) regionsByQ.set(r.question_id, [...(regionsByQ.get(r.question_id) ?? []), r]);
+  const pageAspect = new Map(paperPages.map((p) => [p.page_number, p.width && p.height ? p.height / p.width : 297 / 210]));
+  const jobs: { scriptId: string; payload: Record<string, unknown> }[] = [];
+  const scriptIds: string[] = [];
+  let n = 0;
+
+  for (const [studentId, list] of byStudent) {
+    onProgress(`Preparing script ${++n} of ${byStudent.size}…`);
+    list.sort((a, b) => (a.template_page_number ?? 1e9) - (b.template_page_number ?? 1e9) || a.page_index - b.page_index);
+    const { data: script, error } = await supabase.from("scripts")
+      .upsert({ teacher_id: assessment.teacher_id, assessment_id: assessment.id, student_id: studentId, status: "pending", error: null, model_profile: assessment.model_profile, marking_mode: assessment.passes ?? "standard", run_started_at: new Date().toISOString() }, { onConflict: "assessment_id,student_id" })
+      .select("id").single();
+    if (error || !script) throw new Error("Couldn't create a script.");
+    scriptIds.push(script.id);
+    await Promise.all([
+      supabase.from("answer_crops").delete().eq("script_id", script.id),
+      supabase.from("answers").delete().eq("script_id", script.id),
+    ]);
+    await supabase.from("script_pages").delete().eq("script_id", script.id);
+    const { data: sp, error: spErr } = await supabase.from("script_pages")
+      .insert(list.map((p) => ({ teacher_id: assessment.teacher_id, script_id: script.id, batch_page_id: p.id, template_page_number: p.template_page_number, image_path: p.image_path, thumb_path: p.thumb_path })))
+      .select("id, batch_page_id, template_page_number");
+    if (spErr || !sp) throw new Error("Couldn't save the script pages.");
+
+    const autoBlank = new Set<string>();
+    if (template) {
+      const pageFor = new Map<number, BatchPage>();
+      for (const p of list) if (p.template_page_number != null && !pageFor.has(p.template_page_number)) pageFor.set(p.template_page_number, p);
+      const images = new Map<string, ImageBitmap>();
+      const blanks = new Map<number, ImageBitmap>();
+      const crops = [];
+      for (const q of questions) {
+        const rs = regionsByQ.get(q.id) ?? [];
+        for (let ri = 0; ri < rs.length; ri++) {
+          const r = rs[ri]!;
+          const page = pageFor.get(r.page_number);
+          if (!page?.image_path) continue;
+          let img = images.get(page.id);
+          if (!img) { img = await loadImage(page.image_path); images.set(page.id, img); }
+          const rect = alignedRegion(page, r, paper, pageAspect.get(r.page_number) ?? 297 / 210);
+          const c = renderAnswerCrop(img, img.width, img.height, rect);
+          let flags = qualityFlags(c, wrongPrintedPage(page));
+          const paperPage = paperPages.find((p) => p.page_number === r.page_number);
+          if (paperPage?.url && !flags.includes("wrong_page") && !reopenBlankKeys.has(`${studentId}:${q.id}`)) {
+            let blank = blanks.get(r.page_number);
+            if (!blank) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(r.page_number, blank); }
+            const blankCrop = renderAnswerCrop(blank, blank.width, blank.height, { x: r.x, y: r.y, w: r.w, h: r.h });
+            if (autoBlankCrop(c, blankCrop)) flags = [...flags, "auto_blank"];
+          }
+          const path = `${assessment.teacher_id}/${script.id}/${q.id}_${ri}.jpg`;
+          const { error: upErr } = await supabase.storage.from("crops").upload(path, await toBlob(c, 0.85), { upsert: true, contentType: "image/jpeg" });
+          if (upErr) throw new Error("Couldn't save a crop.");
+          crops.push({ teacher_id: assessment.teacher_id, script_id: script.id, question_id: q.id, page_number: r.page_number, region_index: ri, image_path: path, flags });
+        }
+      }
+      images.forEach((i) => i.close());
+      blanks.forEach((i) => i.close());
+      if (crops.length) {
+        const { error: cErr } = await supabase.from("answer_crops").insert(crops);
+        if (cErr) throw new Error("Couldn't save the crops.");
+      }
+      for (const q of questions) {
+        const forQuestion = crops.filter((c) => c.question_id === q.id);
+        if (forQuestion.length > 0 && forQuestion.every((c) => c.flags.includes("auto_blank"))) autoBlank.add(q.id);
+      }
+    }
+
+    // Whole-page halves support booklet reading and template fallback. Identity bands are always removed.
+    const regionPages = new Set(regions.map((r) => r.page_number));
+    for (const s of sp) {
+      if (template && (s.template_page_number == null || !regionPages.has(s.template_page_number))) continue;
+      const bp = list.find((p) => p.id === s.batch_page_id);
+      if (!bp?.image_path) continue;
+      const img = await loadImage(bp.image_path);
+      const half = async (from: number, to: number, tag: string) => {
+        const c = document.createElement("canvas");
+        c.width = img.width; c.height = Math.round((to - from) * img.height);
+        c.getContext("2d")!.drawImage(img, 0, from * img.height, img.width, c.height, 0, 0, c.width, c.height);
+        const path = `${assessment.teacher_id}/${script.id}/page_${s.id}_${tag}.jpg`;
+        const { error: upErr } = await supabase.storage.from("crops").upload(path, await toBlob(c, 0.85), { upsert: true, contentType: "image/jpeg" });
+        if (upErr) throw new Error("Couldn't save a page image.");
+        return path;
+      };
+      const bands = wholePageBands();
+      const top_path = await half(bands.top.from, bands.top.to, "top");
+      const bottom_path = await half(bands.bottom.from, bands.bottom.to, "bottom");
+      img.close();
+      jobs.push({ scriptId: script.id, payload: { script_page_id: s.id, template_page_number: s.template_page_number, top_path, bottom_path } });
+    }
+
+    const { data: insertedAnswers, error: aErr } = await supabase.from("answers").insert(questions.map((q) => ({
+      teacher_id: assessment.teacher_id, script_id: script.id, question_id: q.id,
+      ...(autoBlank.has(q.id)
+        ? { reading_status: "blank_auto", transcription: "", marks: 0, exam_marks: 0, verdict: "unattempted", reason: "No new ink compared with the blank paper.", agreement: "single" }
+        : { reading_status: "pending" }),
+    }))).select("id, question_id");
+    if (aErr) throw new Error("Couldn't create the answers.");
+    const ruleRows = (insertedAnswers ?? []).filter((a) => autoBlank.has(a.question_id)).map((a) => ({ teacher_id: assessment.teacher_id, answer_id: a.id, pass_type: "mark", role: "Rule", model: "rule", marks: 0, exam_marks: 0, verdict: "unattempted", reason: "No new ink compared with the blank paper." }));
+    if (ruleRows.length) await supabase.from("passes").insert(ruleRows);
+  }
+
+  onProgress("Queueing reading…");
+  const seen = new Set<string>();
+  const unique = jobs.filter((j) => { const k = `${j.scriptId}:${j.payload["script_page_id"]}`; return seen.has(k) ? false : (seen.add(k), true); });
+  await enqueue(unique);
+  if (scriptIds.length) await supabase.from("scripts").update({ status: "reading" }).in("id", scriptIds);
+  await supabase.from("batches").update({ status: "confirmed" }).eq("id", batch.id);
+  return { scripts: scriptIds.length, jobs: unique.length };
+}

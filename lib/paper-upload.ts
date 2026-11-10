@@ -1,0 +1,67 @@
+import { supabase } from "@/integrations/supabase/client";
+import type { Paper } from "@/lib/data";
+
+/** Text-based mark schemes average well over this; below it we treat the PDF as scanned. */
+export const SCANNED_CHARS_PER_PAGE = 200;
+
+async function put(path: string, body: Blob | string, contentType: string) {
+  const { error } = await supabase.storage.from("papers").upload(path, body, { upsert: true, contentType });
+  if (error) throw new Error("Upload failed. Please try again.");
+}
+
+/** Browser-side processing: store originals, render pages, extract text. Returns the extract job payload. */
+export async function processPaperUpload(paper: Paper, qp: File | null, ms: File, onProgress: (msg: string) => void) {
+  const { openPdf, extractText, renderPage } = await import("./pdf.browser");
+  const base = `${paper.teacher_id}/${paper.id}`;
+  const payload = { ms_text_path: null as string | null, ms_image_paths: [] as string[], qp_text_path: null as string | null, qp_image_paths: [] as string[] };
+
+  onProgress("Uploading mark scheme…");
+  await put(`${base}/mark-scheme.pdf`, ms, "application/pdf");
+  const msDoc = await openPdf(ms);
+  const msText = await extractText(msDoc);
+  if (msText.avgCharsPerPage < SCANNED_CHARS_PER_PAGE) {
+    const n = Math.min(msDoc.numPages, 40);
+    for (let i = 1; i <= n; i++) {
+      onProgress(`Reading scanned mark scheme page ${i} of ${n}…`);
+      const { blob } = await renderPage(msDoc, i, 1400);
+      const path = `${base}/ms-pages/${i}.jpg`;
+      await put(path, blob, "image/jpeg");
+      payload.ms_image_paths.push(path);
+    }
+  } else {
+    payload.ms_text_path = `${base}/ms-text.txt`;
+    await put(payload.ms_text_path, msText.text, "text/plain");
+  }
+
+  const updates: Partial<Paper> = { mark_scheme_pdf_path: `${base}/mark-scheme.pdf` };
+  if (qp) {
+    onProgress("Uploading question paper…");
+    await put(`${base}/question-paper.pdf`, qp, "application/pdf");
+    const qpDoc = await openPdf(qp);
+    await supabase.from("paper_pages").delete().eq("paper_id", paper.id);
+    const rows = [];
+    for (let i = 1; i <= qpDoc.numPages; i++) {
+      onProgress(`Preparing question paper page ${i} of ${qpDoc.numPages}…`);
+      const { blob, width, height } = await renderPage(qpDoc, i, 1600);
+      const path = `${base}/pages/${i}.jpg`;
+      await put(path, blob, "image/jpeg");
+      rows.push({ teacher_id: paper.teacher_id, paper_id: paper.id, page_number: i, image_path: path, width, height });
+    }
+    const { error } = await supabase.from("paper_pages").insert(rows);
+    if (error) throw new Error("Couldn't save the pages.");
+    const qpText = await extractText(qpDoc);
+    if (qpText.avgCharsPerPage >= SCANNED_CHARS_PER_PAGE) {
+      payload.qp_text_path = `${base}/qp-text.txt`;
+      await put(payload.qp_text_path, qpText.text, "text/plain");
+    } else {
+      payload.qp_image_paths = rows.map((r) => r.image_path);
+    }
+    updates.question_pdf_path = `${base}/question-paper.pdf`;
+    updates.layout_mode = "template";
+  } else {
+    updates.layout_mode = "whole_page";
+  }
+  const { error } = await supabase.from("papers").update(updates).eq("id", paper.id);
+  if (error) throw new Error("Couldn't save the paper.");
+  return payload;
+}

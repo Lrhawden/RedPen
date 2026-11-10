@@ -1,0 +1,57 @@
+/** Marking rules shared by markers, referee and feedback. Exact wording from the ScanMark brief. */
+export const COMMON_RULES = [
+  "Mark positively: credit what the student has shown they know. Do not deduct for things beyond the marking points.",
+  "Apply exactly the same standard to every script.",
+  "Words in round brackets are not required for the mark. A slash (/) separates acceptable alternatives. Words wrapped in _underscores_ were underlined in the mark scheme and are essential.",
+  '"Allow" or "accept" = give credit. "Ignore" = neither credit nor penalise. "Do not accept" or "insufficient" = no credit for that point.',
+  "List rule: if the student gives more answers than asked for, each wrong answer cancels a correct one; neutral extra answers are ignored.",
+  "Contradiction: a correct point that is contradicted elsewhere in the same answer does not score.",
+  "Crossed-out work is marked only if it has not been replaced by another answer.",
+  "Spelling: accept phonetic spelling unless it could be confused with a different scientific term (e.g. reflection / refraction).",
+  "Calculations: a correct final answer with no working gets full marks unless the question asks for working. Accept answers that round correctly from the correct value. A unit mark is independent of the numerical answer.",
+  "Error carried forward (ECF): only where the mark scheme allows it, usually later steps of a calculation that correctly use an earlier wrong value.",
+  "Levels of response (extended answers): start at the lowest level and work up, choose the level that best fits, then the mark within it by quality. Nothing relevant scores 0.",
+];
+
+export const BOARD_RULES: Record<string, string[]> = {
+  AQA: ['An answer using "it" only scores if it is clear what "it" refers to.'],
+  Edexcel: [
+    "Mark the first script exactly as you mark the last.",
+    "The mark scheme rewards concepts rather than exact model answers: credit any response that clearly shows the concept unless a note excludes it.",
+    'If you are in doubt about how the mark scheme applies, use verdict "unsure" so the teacher checks it.',
+  ],
+  OCR: [
+    "Accept alternative wording and reverse arguments where the mark scheme indicates them.",
+    "Give benefit of the doubt only where an answer is genuinely ambiguous and leans correct.",
+  ],
+};
+
+export type Rigour = "supportive" | "standard" | "exam";
+export const RIGOUR: Record<Rigour, { mark: string; feedback: string }> = {
+  supportive: {
+    mark: "SUPPORTIVE: give the mark when the correct physics idea is clearly present, even in everyday words or with an imprecise term. Still withhold marks for wrong physics and for the mark scheme's explicit 'do not accept' notes about wrong ideas. Ignore spelling unless the word could be a different scientific term.",
+    feedback: "Short sentences, plain words, reading age about 11, one clear action per question. Where a mark was given despite an imprecise word, still teach the proper key word, e.g. \"Mark given. Next time use the key word 'perpendicular'.\"",
+  },
+  standard: {
+    mark: "STANDARD: credit scientific wording that means the same as a marking point. Ignore minor spelling errors. Imprecise or everyday terms that could mean something else do not score.",
+    feedback: "Clear, specific and encouraging. Name the missing idea and exactly how to fix it.",
+  },
+  exam: {
+    mark: "EXAM-STRICT: apply the board rules exactly as an examiner would. Essential key words are required; vague or everyday language does not score.",
+    feedback: "Examiner-style. Name the missing marking point and the exact key words required. Mention exam technique (units, showing working, command words) where relevant.",
+  },
+};
+
+export const ROLES = {
+  Strict: "YOUR ROLE: STRICT MARKER. Check each answer against the marking points, the also-accept list and the do-not-accept list. Credit only what is actually written.",
+  Meaning: "YOUR ROLE: MEANING MARKER. For each answer, first work out what the student means as a precise physics statement, then decide whether that meaning satisfies each marking point, even if the wording is unusual or informal. The do-not-accept notes and board rules still override you.",
+  Sceptic: "YOUR ROLE: SCEPTIC. Look actively for reasons marks should not be given: contradictions, list-rule breaches, wrong physics alongside right physics, an unclear 'it', missing essential words, wrong or missing units, arithmetic slips. Then award the marks that survive. Do not withhold a mark without a specific reason.",
+} as const;
+export type MarkerRole = keyof typeof ROLES;
+
+export const PRECEDENCE = "When guidance conflicts: (1) the mark scheme's 'do not accept' and 'ignore' notes, (2) the board rules, (3) the marking points, 'allow' notes and also-accept list, (4) your own judgement that a wording is equivalent.";
+
+export const TRANSCRIPT_NOTE = "These transcriptions were made by separate readers who did NOT see the mark scheme. Mark exactly what is written: do not assume the student meant something different. [a/b] means the readers could not tell which; [?] means unreadable; other [square brackets] describe drawings. If a mark depends on an unclear part, use verdict 'unsure'. reading 'teacher' means the teacher has checked that transcription.";
+
+export const boardRulesText = (board: string) => [...COMMON_RULES, ...(BOARD_RULES[board] ?? [])].map((r) => `- ${r}`).join("\n");
+export const rigourOf = (r: string | null | undefined): Rigour => (r === "supportive" || r === "exam" ? r : "standard");

@@ -1,0 +1,74 @@
+/** Pure: combine independent marker passes, recompute verdicts, decide review flags. */
+export type Verdict = "correct" | "partial" | "incorrect" | "unattempted" | "unsure";
+export interface Pass { marks: number; exam_marks: number; verdict: Verdict; reason: string }
+export type Resolved =
+  | { dispute: false; marks: number; exam_marks: number; reason: string; agreement: "single" | "unanimous" | "majority" }
+  | { dispute: true };
+
+const majority = (xs: number[]) => {
+  const counts = new Map<number, number>();
+  for (const x of xs) counts.set(x, (counts.get(x) ?? 0) + 1);
+  for (const [v, n] of counts) if (n > xs.length / 2) return v;
+  return undefined;
+};
+
+export function clampMarks(marks: number, exam: number, max: number) {
+  const m = Math.min(max, Math.max(0, Math.round(Number.isFinite(marks) ? marks : 0)));
+  const e = Math.min(m, Math.max(0, Math.round(Number.isFinite(exam) ? exam : 0)));
+  return { marks: m, exam_marks: e };
+}
+
+export function resolveMarks(passes: Pass[], readingStatus: string): Resolved {
+  if (passes.length === 1) { const p = passes[0]!; return { dispute: false, marks: p.marks, exam_marks: Math.min(p.exam_marks, p.marks), reason: p.reason, agreement: "single" }; }
+  const legible = readingStatus !== "differ" && readingStatus !== "illegible" && readingStatus !== "not_found";
+  const unsure = passes.some((p) => p.verdict === "unsure");
+  const ms = passes.map((p) => p.marks);
+  const spread = Math.max(...ms) - Math.min(...ms);
+  const m = majority(ms), e = majority(passes.map((p) => p.exam_marks));
+  if (!unsure && legible && spread === 0 && e !== undefined) return { dispute: false, marks: ms[0]!, exam_marks: Math.min(e, ms[0]!), reason: passes[0]!.reason, agreement: "unanimous" };
+  if (!unsure && legible && m !== undefined && spread <= 1 && e !== undefined) return { dispute: false, marks: m, exam_marks: Math.min(m, e), reason: passes.find((p) => p.marks === m)!.reason, agreement: "majority" };
+  return { dispute: true };
+}
+
+export function verdictFor(marks: number, max: number, transcription: string): Exclude<Verdict, "unsure"> {
+  if (marks >= max && max > 0) return "correct";
+  if (marks === 0) return transcription.trim() ? "incorrect" : "unattempted";
+  return "partial";
+}
+
+export function reviewReasons(o: { refereed: boolean; unsure: boolean; type: string | null; reading: string; calcFail: boolean }): string[] {
+  const r: string[] = [];
+  if (o.refereed) r.push("markers disagreed");
+  if (o.unsure) r.push("AI unsure");
+  if (o.type === "extended") r.push("6-mark question");
+  if (o.type === "graph_diagram") r.push("graph or diagram");
+  if (o.reading === "differ") r.push("readers disagree");
+  if (o.reading === "unclear") r.push("unclear handwriting");
+  if (o.reading === "illegible") r.push("hard to read");
+  if (o.reading === "not_found") r.push("answer not found");
+  if (o.calcFail) r.push("calculation doesn't add up");
+  return r;
+}
+
+/** Script totals. exam rigour: a teacher mark is the exam mark too. */
+export function effectiveMarks(a: { marks: number | null; exam_marks: number | null; teacher_marks: number | null }, rigour: string) {
+  const marks = a.teacher_marks ?? a.marks ?? 0;
+  return { marks, exam_marks: a.teacher_marks != null && rigour === "exam" ? a.teacher_marks : Math.min(a.exam_marks ?? 0, marks) };
+}
+
+export function scriptTotals(answers: { marks: number | null; exam_marks: number | null; teacher_marks: number | null; needs_review: boolean }[], rigour: string) {
+  let total = 0, exam = 0, review = 0;
+  for (const a of answers) {
+    const eff = effectiveMarks(a, rigour);
+    total += eff.marks;
+    exam += eff.exam_marks;
+    if (a.needs_review && a.teacher_marks == null) review++;
+  }
+  return { total_marks: total, exam_total: exam, needs_review_count: review };
+}
+
+/** Thorough ≈ 2 readers × pages + 3 markers + referee + feedback per script. */
+export function estimateRequests(passes: string | null, pagesPerScript: number, scripts: number) {
+  const per = passes === "quick" ? pagesPerScript + 1 + 1 : 2 * pagesPerScript + 3 + 1 + 1;
+  return per * scripts;
+}

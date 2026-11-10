@@ -1,0 +1,171 @@
+/** Browser-only scan processing: split spreads, clean phone photos, detect QR and store pages. */
+import { supabase } from "@/integrations/supabase/client";
+import type { Batch } from "./data";
+import { parseQr } from "./qr-payload";
+import { assignPages, boxOf, pageQualityIssues, rotatePoint, rotationFromCorners, spreadDetection, type Pt } from "./scan-analysis";
+import type { ScanResult } from "./scan.worker";
+import { canvasBlob, cleanUpPage, splitPageCanvases } from "./page-cleanup.browser";
+import type { StampCorner } from "./stamp";
+
+export const SCAN_WIDTH = 2000;
+
+let worker: Worker | null = null;
+let seq = 0;
+function analyse(data: Uint8ClampedArray, w: number, h: number): Promise<ScanResult> {
+  worker ??= new Worker(new URL("./scan.worker.ts", import.meta.url), { type: "module" });
+  const id = ++seq;
+  return new Promise((resolve, reject) => {
+    const w0 = worker!;
+    const onMsg = (e: MessageEvent<ScanResult>) => { if (e.data.id === id) { w0.removeEventListener("message", onMsg); resolve(e.data); } };
+    w0.addEventListener("message", onMsg);
+    w0.addEventListener("error", reject, { once: true });
+    w0.postMessage({ id, data, w, h }, [data.buffer]);
+  });
+}
+
+/** 400 px wide copy for lists; full pages load only on zoom. */
+function thumbnail(src: HTMLCanvasElement, width: number) {
+  const c = document.createElement("canvas");
+  c.width = Math.min(width, src.width); c.height = Math.round((src.height / src.width) * c.width);
+  c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+function rotateCanvas(src: HTMLCanvasElement, deg: 0 | 90 | 180 | 270) {
+  if (!deg) return src;
+  const c = document.createElement("canvas");
+  c.width = deg === 180 ? src.width : src.height;
+  c.height = deg === 180 ? src.height : src.width;
+  const ctx = c.getContext("2d")!;
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((deg * Math.PI) / 180);
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
+  return c;
+}
+
+/** Every page source in the batch, in order, as lazily rendered canvases. */
+async function* pageSources(paths: string[]) {
+  const { openPdf, renderToCanvas } = await import("./pdf.browser");
+  for (const path of paths) {
+    const { data: blob, error } = await supabase.storage.from("scans").download(path);
+    if (error || !blob) throw new Error("Couldn't read an uploaded file.");
+    if (/\.pdf$/i.test(path) || blob.type === "application/pdf") {
+      const doc = await openPdf(new File([blob], "scan.pdf"));
+      for (let i = 1; i <= doc.numPages; i++) yield () => renderToCanvas(doc, i, SCAN_WIDTH);
+    } else {
+      yield async () => {
+        const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+        const c = document.createElement("canvas");
+        c.width = SCAN_WIDTH;
+        c.height = Math.round((bmp.height / bmp.width) * SCAN_WIDTH);
+        const ctx = c.getContext("2d")!;
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(bmp, 0, 0, c.width, c.height);
+        bmp.close();
+        return c;
+      };
+    }
+  }
+}
+
+export interface QrInfo {
+  payload: ReturnType<typeof parseQr>;
+  box: { x: number; y: number; w: number; h: number } | null;
+  corners: { tl: Pt; tr: Pt; br: Pt; bl: Pt } | null;
+  blank: boolean;
+}
+
+async function stampCornerFor(batch: Batch): Promise<StampCorner> {
+  const { data: assessment } = await supabase.from("assessments").select("paper_id").eq("id", batch.assessment_id).single();
+  if (!assessment) return "top_right";
+  const { data: paper } = await supabase.from("papers").select("stamp_corner").eq("id", assessment.paper_id).single();
+  return (paper?.stamp_corner ?? "top_right") as StampCorner;
+}
+
+/** Resumable: pages that already have batch_pages rows are skipped. */
+export async function processBatch(batch: Batch, studentIds: Set<string>, onProgress: (done: number, total: number | null) => void) {
+  await supabase.from("batches").update({ status: "processing", error: null }).eq("id", batch.id);
+  try {
+    const stampCorner = await stampCornerFor(batch);
+    const { data: existing } = await supabase.from("batch_pages").select("page_index").eq("batch_id", batch.id);
+    const have = new Set((existing ?? []).map((r) => r.page_index));
+    let sourceIndex = 0, pageIndex = 0;
+    for await (const render of pageSources(batch.file_paths)) {
+      onProgress(sourceIndex++, null);
+      const original = await render();
+      const originalCtx = original.getContext("2d", { willReadFrequently: true })!;
+      const originalData = originalCtx.getImageData(0, 0, original.width, original.height);
+      const spread = spreadDetection(originalData.data, original.width, original.height);
+      const parts = spread.landscape && spread.clearGutter ? splitPageCanvases(original) : [original];
+      for (const part of parts) {
+        const i = pageIndex++;
+        if (have.has(i)) continue;
+        const ctx = part.getContext("2d", { willReadFrequently: true })!;
+        const img = ctx.getImageData(0, 0, part.width, part.height);
+        let res = await analyse(img.data, part.width, part.height);
+        let rotation: 0 | 90 | 180 | 270 = 0;
+        let upright = part;
+        let corners = res.corners;
+        if (corners) {
+          rotation = rotationFromCorners(corners.tl, corners.tr);
+          upright = rotateCanvas(part, rotation);
+          corners = {
+            tl: rotatePoint(corners.tl, part.width, part.height, rotation), tr: rotatePoint(corners.tr, part.width, part.height, rotation),
+            br: rotatePoint(corners.br, part.width, part.height, rotation), bl: rotatePoint(corners.bl, part.width, part.height, rotation),
+          };
+        }
+        const flags: string[] = [];
+        if (spread.landscape && !spread.clearGutter) flags.push("possible_spread");
+        const quality = pageQualityIssues(upright.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
+        if (quality.needsCleanup && !flags.includes("possible_spread")) {
+          try {
+            upright = await cleanUpPage(upright, corners, stampCorner);
+            const cleanedCtx = upright.getContext("2d", { willReadFrequently: true })!;
+            res = await analyse(cleanedCtx.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
+            corners = res.corners;
+            rotation = 0;
+            if (corners) {
+              rotation = rotationFromCorners(corners.tl, corners.tr);
+              const cleanedW = upright.width, cleanedH = upright.height;
+              upright = rotateCanvas(upright, rotation);
+              corners = {
+                tl: rotatePoint(corners.tl, cleanedW, cleanedH, rotation), tr: rotatePoint(corners.tr, cleanedW, cleanedH, rotation),
+                br: rotatePoint(corners.br, cleanedW, cleanedH, rotation), bl: rotatePoint(corners.bl, cleanedW, cleanedH, rotation),
+              };
+            }
+          } catch {
+            flags.push("cleanup_failed");
+          }
+        }
+        const qr = parseQr(res.text);
+        const box = corners ? boxOf([corners.tl, corners.tr, corners.br, corners.bl], upright.width, upright.height) : null;
+        const path = `${batch.teacher_id}/${batch.assessment_id}/${batch.id}/pages/${i}.jpg`;
+        const { error: upErr } = await supabase.storage.from("scans").upload(path, await canvasBlob(upright), { upsert: true, contentType: "image/jpeg" });
+        if (upErr) throw new Error("Couldn't save a page.");
+        const thumbPath = `${batch.teacher_id}/${batch.assessment_id}/${batch.id}/thumbs/${i}.jpg`;
+        const thumbOk = !(await supabase.storage.from("scans").upload(thumbPath, await canvasBlob(thumbnail(upright, 400), 0.8), { upsert: true, contentType: "image/jpeg" })).error;
+        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank };
+        const { error } = await supabase.from("batch_pages").insert({
+          teacher_id: batch.teacher_id, batch_id: batch.id, page_index: i, image_path: path, thumb_path: thumbOk ? thumbPath : null,
+          kind: res.blank ? "blank" : "unassigned", rotation, qr_payload: info as never, flags,
+        });
+        if (error && error.code !== "23505") throw new Error("Couldn't save a page.");
+      }
+    }
+    onProgress(sourceIndex, sourceIndex);
+    await assignBatch(batch, studentIds);
+    await supabase.from("batches").update({ status: "awaiting_confirmation", page_count: pageIndex }).eq("id", batch.id);
+  } catch (e) {
+    await supabase.from("batches").update({ status: "error", error: e instanceof Error ? e.message : "Processing failed" }).eq("id", batch.id);
+    throw e;
+  }
+}
+
+async function assignBatch(batch: Batch, studentIds: Set<string>) {
+  const { data: rows } = await supabase.from("batch_pages").select("*").eq("batch_id", batch.id).order("page_index");
+  if (!rows) return;
+  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank }; }), batch.assessment_id, studentIds);
+  await Promise.all(rows.map((r, i) => supabase.from("batch_pages").update({
+    ...out[i]!, flags: [...new Set([...r.flags, ...out[i]!.flags])], template_page_number: out[i]!.template_page_number,
+  }).eq("id", r.id)));
+}

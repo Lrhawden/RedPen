@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import { coverPayload, pagePayload, parseQr } from "./qr-payload";
+import { assignPages, cropQualityFlags, darkRatio, isBlank, pageCountMessage, rotatePoint, rotationFromCorners, sortFilesByName, splitIssues, spreadDetection } from "./scan-analysis";
+import { alignRect, bookletLines, computeAlignment, stampRect, STAMP_SIZE_FRAC } from "./stamp";
+
+const A = "11111111-1111-1111-1111-111111111111";
+describe("QR payloads", () => {
+  it("round-trips cover and page payloads", () => {
+    expect(parseQr(coverPayload(A, "s1"))).toEqual({ v: 1, t: "c", a: A, s: "s1" });
+    expect(parseQr(pagePayload(A, "s1", 3))).toEqual({ v: 1, t: "p", a: A, s: "s1", p: 3 });
+  });
+  it("rejects other versions and junk", () => {
+    expect(parseQr(JSON.stringify({ v: 2, t: "c", a: A, s: "s" }))).toBeNull();
+    expect(parseQr("https://example.com")).toBeNull();
+    expect(parseQr(JSON.stringify({ v: 1, t: "p", a: A, s: "s", p: 0 }))).toBeNull();
+  });
+});
+
+function page(w: number, h: number, darkPixels: number) {
+  const d = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let k = 0; k < darkPixels; k++) { const x = 10 + (k % 80), y = 10 + Math.floor(k / 80); const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = 0; }
+  return d;
+}
+describe("blank detection", () => {
+  it("under 0.25% dark pixels is blank", () => {
+    expect(isBlank(page(100, 100, 15), 100, 100)).toBe(true); // 15/8464 ≈ 0.18%
+    expect(isBlank(page(100, 100, 40), 100, 100)).toBe(false);
+  });
+  it("ignores a 4% border", () => {
+    const d = new Uint8ClampedArray(100 * 100 * 4).fill(255);
+    for (let x = 0; x < 100; x++) { const i = x * 4; d[i] = d[i + 1] = d[i + 2] = 0; }
+    expect(darkRatio(d, 100, 100)).toBe(0);
+  });
+});
+
+describe("orientation", () => {
+  it("detects page rotation from QR top edge", () => {
+    expect(rotationFromCorners({ x: 0, y: 0 }, { x: 10, y: 0 })).toBe(0);
+    expect(rotationFromCorners({ x: 10, y: 0 }, { x: 10, y: 10 })).toBe(270); // page turned 90° cw → rotate 270° cw
+    expect(rotationFromCorners({ x: 10, y: 10 }, { x: 0, y: 10 })).toBe(180);
+    expect(rotationFromCorners({ x: 0, y: 10 }, { x: 0, y: 0 })).toBe(90);
+  });
+  it("rotating corners by the detected angle makes the top edge horizontal", () => {
+    const tl = { x: 10, y: 0 }, tr = { x: 10, y: 10 }, deg = rotationFromCorners(tl, tr);
+    const a = rotatePoint(tl, 20, 30, deg), b = rotatePoint(tr, 20, 30, deg);
+    expect(b.y - a.y).toBe(0); expect(b.x > a.x).toBe(true);
+  });
+});
+
+describe("assignPages", () => {
+  const ids = new Set(["s1", "s2", "s3"]);
+  const c = (s: string) => ({ qr: { v: 1 as const, t: "c" as const, a: A, s }, blank: false });
+  const n = { qr: null, blank: false }, b = { qr: null, blank: true };
+  it("cover-sheet batch of 3 students numbers following pages", () => {
+    const out = assignPages([c("s1"), n, n, c("s2"), n, c("s3"), n, n, n], A, ids);
+    expect(out.map((p) => [p.student_id, p.template_page_number])).toEqual([["s1", null], ["s1", 1], ["s1", 2], ["s2", null], ["s2", 1], ["s3", null], ["s3", 1], ["s3", 2], ["s3", 3]]);
+  });
+  it("duplex blank backs are skipped and not numbered", () => {
+    const out = assignPages([c("s1"), b, n, b, n, b], A, ids);
+    expect(out.map((p) => p.kind)).toEqual(["cover", "blank", "answer", "blank", "answer", "blank"]);
+    expect(out[4]!.template_page_number).toBe(2);
+  });
+  it("personalised pages out of order keep their printed page numbers", () => {
+    const p = (s: string, n: number) => ({ qr: { v: 1 as const, t: "p" as const, a: A, s, p: n }, blank: false });
+    const out = assignPages([p("s2", 3), p("s1", 1), p("s2", 1), p("s1", 2)], A, ids);
+    expect(out.map((x) => `${x.student_id}:${x.template_page_number}`)).toEqual(["s2:3", "s1:1", "s2:1", "s1:2"]);
+  });
+  it("pages before any cover are unassigned; other assessments are flagged", () => {
+    const other = { qr: { v: 1 as const, t: "c" as const, a: "other", s: "s1" }, blank: false };
+    const out = assignPages([n, other, c("s1"), n], A, ids);
+    expect(out[0]).toMatchObject({ kind: "unassigned", student_id: null });
+    expect(out[1]!.flags).toEqual(["other_assessment"]);
+    expect(out[3]).toMatchObject({ student_id: "s1", template_page_number: 1 });
+  });
+});
+
+describe("splitIssues", () => {
+  it("reports count, duplicates and missing pages", () => {
+    expect(splitIssues([1, 2, 2, 4], 4)).toEqual({ countMismatch: false, duplicates: [2], missing: [3] });
+    expect(splitIssues([1, 2], 3).countMismatch).toBe(true);
+  });
+  it("gives the exact blocking page-count message", () => {
+    expect(pageCountMessage(6, 4)).toBe("Expected 6 pages, found 4");
+  });
+});
+
+describe("spread detection", () => {
+  it("detects a landscape two-page spread with a clear gutter", () => {
+    const d = new Uint8ClampedArray(200 * 100 * 4).fill(255);
+    for (let y = 20; y < 80; y++) for (const x of [30, 150]) { const i = (y * 200 + x) * 4; d[i] = d[i + 1] = d[i + 2] = 0; }
+    expect(spreadDetection(d, 200, 100)).toEqual({ landscape: true, clearGutter: true });
+  });
+  it("does not split portrait pages or a gutter full of writing", () => {
+    expect(spreadDetection(new Uint8ClampedArray(100 * 140 * 4).fill(255), 100, 140).landscape).toBe(false);
+    const d = new Uint8ClampedArray(200 * 100 * 4).fill(255);
+    for (let y = 10; y < 90; y++) for (let x = 20; x < 180; x++) { const i = (y * 200 + x) * 4; d[i] = d[i + 1] = d[i + 2] = 0; }
+    expect(spreadDetection(d, 200, 100).clearGutter).toBe(false);
+  });
+  it("flags an almost empty crop as background", () => {
+    expect(cropQualityFlags(new Uint8ClampedArray(100 * 100 * 4).fill(255), 100, 100)).toEqual(["mostly_background"]);
+  });
+});
+
+it("sorts files with numeric ordering", () => {
+  expect(sortFilesByName([{ name: "scan10.pdf" }, { name: "scan2.pdf" }, { name: "Scan1.jpg" }]).map((f) => f.name)).toEqual(["Scan1.jpg", "scan2.pdf", "scan10.pdf"]);
+});
+
+describe("stamp and alignment", () => {
+  it("places an 18 mm stamp in the chosen corner", () => {
+    const r = stampRect("top_right", 297 / 210);
+    expect(r.w).toBeCloseTo(18 / 210); expect(r.x + r.w).toBeCloseTo(1 - 7 / 210); expect(r.y).toBeCloseTo(7 / 297);
+    expect(stampRect("bottom_right", 297 / 210).y + stampRect("bottom_right", 297 / 210).h).toBeCloseTo(1 - 7 / 297);
+  });
+  it("maps a template region using QR offset and scale", () => {
+    const exp = { x: 0.8, y: 0.02, w: STAMP_SIZE_FRAC, h: 0.06 };
+    const det = { x: 0.81, y: 0.03, w: STAMP_SIZE_FRAC * 1.02, h: 0.06 * 1.02 };
+    const a = computeAlignment(exp, det);
+    const qr = alignRect(exp, a);
+    expect(qr.x).toBeCloseTo(det.x); expect(qr.y).toBeCloseTo(det.y); expect(qr.w).toBeCloseTo(det.w);
+    expect(alignRect({ x: 0.1, y: 0.5, w: 0.5, h: 0.1 }, computeAlignment(exp, exp))).toEqual({ x: 0.1, y: 0.5, w: 0.5, h: 0.1 });
+  });
+  it("booklet lines = max(3, marks + 2)", () => {
+    expect(bookletLines(1)).toBe(3); expect(bookletLines(4)).toBe(6);
+  });
+});

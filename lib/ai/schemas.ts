@@ -1,0 +1,89 @@
+import { z } from "zod";
+
+export const QUESTION_TYPES = ["multiple_choice", "short", "calculation", "extended", "graph_diagram"] as const;
+
+const intish = z.preprocess((v) => (typeof v === "string" && v.trim() !== "" ? Number(v) : v), z.number());
+
+export const extractPaperSchema = z.object({
+  title: z.string().nullable().optional().transform((v) => v ?? null),
+  stated_total: intish.nullable().optional().transform((v) => (v == null ? null : Math.round(v))),
+  questions: z
+    .array(
+      z.object({
+        number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()).pipe(z.string().min(1)),
+        max_marks: intish.transform((v) => Math.max(0, Math.round(v))),
+        type: z.enum(QUESTION_TYPES).catch("short"),
+        question_text: z.string().nullable().optional().transform((v) => v ?? ""),
+        mark_scheme: z.string().nullable().optional().transform((v) => v ?? ""),
+        topic: z.string().nullable().optional().transform((v) => v ?? null),
+        page_number: intish.nullable().optional().transform((v) => (v == null || !Number.isFinite(v) ? null : Math.round(v))),
+      }),
+    )
+    .min(1),
+});
+export type ExtractPaper = z.infer<typeof extractPaperSchema>;
+
+const strList = z.array(z.string()).nullable().optional().transform((v) => v ?? []);
+export const expandSchemeSchema = z.object({
+  questions: z.array(
+    z.object({
+      number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+      concept: z.string().nullable().optional().transform((v) => v ?? ""),
+      accept: strList,
+      reject: strList,
+      keywords: strList,
+    }),
+  ),
+});
+export type ExpandScheme = z.infer<typeof expandSchemeSchema>;
+
+export const proposeRegionsSchema = z.object({
+  regions: z
+    .array(
+      z.object({
+        number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+        box: z.array(intish).length(4),
+      }),
+    )
+    .default([]),
+});
+
+export const readPageSchema = z.object({
+  answers: z
+    .array(
+      z.object({
+        number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+        text: z.string().nullable().optional().transform((v) => v ?? ""),
+        legibility: z.enum(["clear", "some_uncertain", "illegible"]).catch("some_uncertain"),
+        answer_area_visible: z.boolean(),
+      }),
+    )
+    .default([]),
+});
+
+const verdictEnum = z.enum(["correct", "partial", "incorrect", "unattempted", "unsure"]).catch("unsure");
+const numStr = z.union([z.string(), z.number()]).nullable().optional().transform((v) => (v == null ? "" : String(v)));
+const markNum = intish.catch(0);
+export const markScriptSchema = z.object({
+  answers: z.array(z.object({
+    number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+    marks: markNum, exam_marks: markNum, verdict: verdictEnum,
+    reason: z.string().nullable().optional().transform((v) => v ?? ""),
+    calc: z.object({ equation: numStr, substitution: numStr, stated_answer: numStr, stated_unit: numStr }).nullable().optional().transform((v) => v ?? null),
+  })).default([]),
+});
+export const refereeSchema = z.object({
+  answers: z.array(z.object({
+    number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+    marks: markNum, exam_marks: markNum, verdict: verdictEnum,
+    reason: z.string().nullable().optional().transform((v) => v ?? ""),
+  })).default([]),
+});
+export const feedbackSchema = z.object({
+  questions: z.array(z.object({
+    number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+    feedback: z.string().nullable().optional().transform((v) => v ?? ""),
+    keyword: z.string().nullable().optional().transform((v) => v ?? ""),
+  })).default([]),
+  www: strList, ebi: strList,
+});
