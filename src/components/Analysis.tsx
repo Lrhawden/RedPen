@@ -1,0 +1,198 @@
+import { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, FileText, Save } from "lucide-react";
+import { toast } from "sonner";
+import { EmptyState } from "@/components/AppShell";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { supabase } from "@/integrations/supabase/client";
+import { analysisCsv, buildAnalysis, marksCsv, type AQuestion, type AStudent } from "@/lib/analysis";
+import { pilotProfileStats, pilotStats, type PilotStats } from "@/lib/pilot";
+
+export const assessmentAnswersQuery = (assessmentId: string) => ({
+  queryKey: ["assessment_answers", assessmentId],
+  queryFn: async () => {
+    const { data, error } = await supabase.from("answers")
+      .select("id, question_id, script_id, marks, exam_marks, teacher_marks, pilot_marks, needs_review, transcription_edited, scripts!inner(student_id, assessment_id, status, model_profile, marking_mode, run_started_at), passes(role, pass_type, marks)")
+      .eq("scripts.assessment_id", assessmentId);
+    if (error) throw error;
+    return data.map((a) => {
+      const s = a.scripts as unknown as { student_id: string | null; status: string | null; model_profile: string; marking_mode: string; run_started_at: string };
+      return { ...a, student_id: s.student_id, status: s.status, model_profile: s.model_profile, marking_mode: s.marking_mode, run_started_at: s.run_started_at, strict_marks: a.passes.find((p) => p.pass_type === "mark" && p.role === "Strict")?.marks ?? null };
+    });
+  },
+});
+
+const csvDownload = async (name: string, text: string) => {
+  const { download } = await import("@/lib/printables.browser");
+  download(name, new TextEncoder().encode("\uFEFF" + text), "text/csv;charset=utf-8");
+};
+const heat = (p: number | null) => (p == null ? "bg-muted" : p >= 80 ? "bg-primary/70 text-primary-foreground" : p >= 60 ? "bg-primary/40" : p >= 40 ? "bg-mark-soft" : p >= 20 ? "bg-destructive/25" : "bg-destructive/50");
+
+interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string })[]; maxMarks: number }
+
+export function Analysis({ assessmentId, title, className, rigour, pilotMode, students, questions, maxMarks }: Props) {
+  const { data: answers = [] } = useQuery(assessmentAnswersQuery(assessmentId));
+  const [threshold, setThreshold] = useState(40);
+  const marked = answers.filter((a) => a.status === "marked" || a.status === "reviewed");
+  const hasPilot = answers.some((a) => a.pilot_marks != null);
+  if (!marked.length) return (
+    <div className="grid gap-6">
+      {!pilotMode && hasPilot && <PilotReport assessmentId={assessmentId} answers={answers} students={students} questions={questions} />}
+      <EmptyState title="Nothing to analyse yet" body="Class analysis will appear once scripts are marked." />
+    </div>
+  );
+  const an = buildAnalysis(students, questions, marked, rigour, threshold);
+  const fname = title.replace(/[^\w\- ]+/g, "").trim() || "assessment";
+
+  return (
+    <div className="grid gap-6">
+      {!pilotMode && hasPilot && <PilotReport assessmentId={assessmentId} answers={answers} students={students} questions={questions} />}
+      <MarkedPapers assessmentId={assessmentId} title={title} className={className} rigour={rigour} students={students} questions={questions} maxMarks={maxMarks} fname={fname} />
+      <section className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={() => csvDownload(`${fname} marks.csv`, marksCsv(students, questions, marked, rigour))}><Download className="h-4 w-4" />Marks (CSV)</Button>
+        <Button variant="outline" onClick={() => csvDownload(`${fname} analysis.csv`, analysisCsv(an))}><Download className="h-4 w-4" />Analysis (CSV)</Button>
+      </section>
+
+      <p className="text-sm text-muted-foreground">Analysis uses exam-standard marks.</p>
+      <section className="grid gap-2">
+        <h2 className="text-lg font-medium">Students by question</h2>
+        <div className="overflow-x-auto rounded-lg border bg-card">
+          <table className="text-xs tabular-nums">
+            <thead><tr><th className="sticky left-0 bg-card p-2 text-left">Student</th>{questions.map((q) => <th key={q.id} className="p-1 font-medium">{q.number}</th>)}<th className="p-2">Total</th></tr></thead>
+            <tbody>
+              {an.rows.map((r) => (
+                <tr key={r.student.id} className="border-t">
+                  <td className="sticky left-0 whitespace-nowrap bg-card p-2">{r.student.first_name} {r.student.last_name}</td>
+                  {r.cellPct.map((p, i) => <td key={i} className={`min-w-10 p-1 text-center ${heat(p)}`} title={`${r.cells[i] ?? "–"} / ${questions[i]!.max_marks}`}>{p == null ? "–" : `${Math.round(p)}`}</td>)}
+                  <td className="p-2 text-center font-medium">{Math.round(r.pct)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-muted-foreground">Each cell shows the % of that question's marks.</p>
+      </section>
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <section className="grid content-start gap-2">
+          <h2 className="text-lg font-medium">Weakest questions</h2>
+          <ol className="grid gap-1 text-sm">{an.weakest.map((p) => <li key={p.question.id} className="flex justify-between rounded-md border bg-card p-2"><span>{p.question.number}{p.question.topic ? ` · ${p.question.topic}` : ""}</span><span className="tabular-nums">{p.avg} / {p.question.max_marks} ({p.pct}%)</span></li>)}</ol>
+        </section>
+        <section className="grid content-start gap-2">
+          <h2 className="text-lg font-medium">By topic</h2>
+          <ul className="grid gap-1 text-sm">{an.perTopic.map((t) => <li key={t.topic} className="flex justify-between rounded-md border bg-card p-2"><span>{t.topic}</span><span className="tabular-nums">{t.pct}%</span></li>)}</ul>
+        </section>
+        <section className="grid content-start gap-2">
+          <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-medium">Students below</h2>
+            <Input type="number" min={0} max={100} value={threshold} onChange={(e) => setThreshold(Math.max(0, Math.min(100, Number(e.target.value) || 0)))} className="h-8 w-20" aria-label="Threshold percentage" /><span>%</span></div>
+          {an.below.length ? <ul className="grid gap-1 text-sm">{an.below.map((r) => <li key={r.student.id} className="flex justify-between rounded-md border bg-card p-2"><span>{r.student.first_name} {r.student.last_name}</span><span className="tabular-nums">{r.total} / {an.max} ({r.pct}%)</span></li>)}</ul> : <p className="text-sm text-muted-foreground">No one is below {threshold}%.</p>}
+        </section>
+        <section className="grid content-start gap-2">
+          <h2 className="text-lg font-medium">Every question</h2>
+          <ul className="grid max-h-80 gap-1 overflow-y-auto text-sm">{an.perQuestion.map((p) => <li key={p.question.id} className="flex justify-between rounded-md border bg-card p-2"><span>{p.question.number}</span><span className="tabular-nums">{p.avg} / {p.question.max_marks}</span></li>)}</ul>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function MarkedPapers({ assessmentId, title, className, rigour, students, questions, maxMarks, fname }: { assessmentId: string; title: string; className: string; rigour: string; students: AStudent[]; questions: (AQuestion & { question_text: string })[]; maxMarks: number; fname: string }) {
+  const [perStudent, setPerStudent] = useState("combined");
+  const [feedbackOnly, setFeedbackOnly] = useState(false);
+  const [attach, setAttach] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  async function make() {
+    setBusy("Loading scripts…");
+    try {
+      const m = await import("@/lib/marked-papers.browser");
+      const { download, downloadZip } = await import("@/lib/printables.browser");
+      const scripts = await m.loadScripts(assessmentId, students);
+      if (!scripts.length) { toast.error("No marked scripts yet."); return; }
+      const out = await m.markedPapers({ title, className, rigour, questions, maxMarks }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
+      if (out.combined) download(`${fname} marked papers.pdf`, out.combined);
+      else await downloadZip(`${fname} marked papers.zip`, out.perStudent);
+    } catch { toast.error("Couldn't make the marked papers."); }
+    finally { setBusy(null); }
+  }
+  return (
+    <section className="grid gap-3 rounded-lg border bg-card p-4">
+      <h2 className="text-lg font-medium">Marked papers</h2>
+      <RadioGroup value={perStudent} onValueChange={setPerStudent} className="flex flex-wrap gap-4">
+        <div className="flex items-center gap-2"><RadioGroupItem value="combined" id="mp-c" /><Label htmlFor="mp-c">One PDF for the class</Label></div>
+        <div className="flex items-center gap-2"><RadioGroupItem value="zip" id="mp-z" /><Label htmlFor="mp-z">ZIP, one PDF per student</Label></div>
+      </RadioGroup>
+      <div className="flex flex-wrap gap-4">
+        <div className="flex items-center gap-2"><Checkbox id="mp-f" checked={feedbackOnly} onCheckedChange={(v) => setFeedbackOnly(!!v)} /><Label htmlFor="mp-f">Feedback only (hide marks)</Label></div>
+        <div className="flex items-center gap-2"><Checkbox id="mp-a" checked={attach} onCheckedChange={(v) => setAttach(!!v)} /><Label htmlFor="mp-a">Attach original pages at the end</Label></div>
+      </div>
+      <div><Button onClick={make} disabled={!!busy}><FileText className="h-4 w-4" />{busy ?? "Download marked papers"}</Button></div>
+    </section>
+  );
+}
+
+type AnswerRow = Awaited<ReturnType<ReturnType<typeof assessmentAnswersQuery>["queryFn"]>>[number];
+function PilotReport({ assessmentId, answers, students, questions }: { assessmentId: string; answers: AnswerRow[]; students: AStudent[]; questions: AQuestion[] }) {
+  const qc = useQueryClient();
+  const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown"; };
+  const pilotRows = answers.map((a) => {
+    const q = questions.find((x) => x.id === a.question_id);
+    return { answer_id: a.id, script_id: a.script_id, student: name(a.student_id), question: q?.number ?? "?", type: q?.type ?? null, pilot_marks: a.pilot_marks, marks: a.marks, strict_marks: a.strict_marks, transcription_edited: a.transcription_edited, model_profile: a.model_profile, marking_mode: a.marking_mode };
+  });
+  const stats: PilotStats = pilotStats(pilotRows);
+  const runKey = [...new Map(answers.map((a) => [a.script_id, a.run_started_at])).entries()].map(([id, at]) => `${id}:${at}`).join("|");
+  const { data: creditsByScript = {} } = useQuery({ queryKey: ["pilot-run-credits", assessmentId, runKey], enabled: answers.length > 0, queryFn: async () => {
+    const scriptIds = [...new Set(answers.map((a) => a.script_id))];
+    const { data: jobs, error: jobError } = await supabase.from("ai_jobs").select("id, script_id").in("script_id", scriptIds);
+    if (jobError) throw jobError;
+    const ids = (jobs ?? []).map((j) => j.id);
+    const { data: calls, error: callError } = ids.length ? await supabase.from("ai_calls").select("job_id, cost_credits, created_at").in("job_id", ids).limit(20000) : { data: [], error: null };
+    if (callError) throw callError;
+    const result: Record<string, number> = {};
+    for (const scriptId of scriptIds) {
+      const started = answers.find((a) => a.script_id === scriptId)?.run_started_at;
+      const ownJobs = new Set((jobs ?? []).filter((j) => j.script_id === scriptId).map((j) => j.id));
+      result[scriptId] = (calls ?? []).filter((c) => c.job_id && ownJobs.has(c.job_id) && (!started || c.created_at >= started)).reduce((n, c) => n + Number(c.cost_credits ?? 0), 0);
+    }
+    return result;
+  } });
+  const comparisons = pilotProfileStats(pilotRows, creditsByScript);
+  const { data: saved = [] } = useQuery({ queryKey: ["pilot_reports", assessmentId], queryFn: async () => (await supabase.from("pilot_reports").select("id, created_at").eq("assessment_id", assessmentId).order("created_at", { ascending: false })).data ?? [] });
+  async function save() {
+    const { error } = await supabase.from("pilot_reports").insert({ assessment_id: assessmentId, stats: { ...stats, comparisons } as never });
+    if (error) { toast.error("Couldn't save the report."); return; }
+    toast.success("Pilot report saved.");
+    qc.invalidateQueries({ queryKey: ["pilot_reports", assessmentId] });
+  }
+  const f = (p: number | null) => (p == null ? "–" : `${p}%`);
+  return (
+    <section className="grid gap-4 rounded-lg border border-primary/40 bg-card p-4">
+      <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-medium">Pilot report</h2><span className="text-sm text-muted-foreground">{stats.compared} answers compared</span>
+        <Button size="sm" variant="outline" className="ml-auto" onClick={save}><Save className="h-4 w-4" />Save report</Button></div>
+      <div className="overflow-x-auto rounded-md border">
+        <table className="w-full text-sm"><thead><tr className="bg-muted text-left"><th className="p-2">Profile · mode</th><th className="p-2">Teacher agreement</th><th className="p-2">Reading accuracy*</th><th className="p-2">Estimated credits / script</th></tr></thead>
+          <tbody>{comparisons.map((c) => <tr key={c.key} className="border-t"><td className="p-2 capitalize">{c.profile} · {c.mode} ({c.scripts})</td><td className="p-2">{f(c.exactPct)}</td><td className="p-2">{f(c.readingAccuracyPct)}</td><td className="p-2 tabular-nums">{c.creditsPerScript?.toFixed(3) ?? "–"}</td></tr>)}</tbody></table>
+      </div>
+      <p className="text-xs text-muted-foreground">* Reading accuracy is the percentage of readings you did not edit, a comparison proxy rather than independent adjudication. Catalogue-estimated credits cover the current run, including retries; measured gateway charges can differ.</p>
+      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
+        {[["Exact agreement", f(stats.exactPct)], ["Within 1 mark", f(stats.within1Pct)], ["Strict marker alone", f(stats.strictExactPct)], ["Final AI mark", f(stats.ensembleExactPct)], ["Readings you edited", f(stats.editedPct)]].map(([k, v]) => (
+          <div key={k} className="rounded-md bg-muted p-3"><dt className="text-muted-foreground">{k}</dt><dd className="font-display text-2xl">{v}</dd></div>
+        ))}
+      </dl>
+      {stats.byType.length > 0 && <p className="text-sm">Exact agreement by type: {stats.byType.map((t) => `${t.type.replace("_", " ")} ${f(t.exactPct)} (${t.compared})`).join(" · ")}</p>}
+      {stats.disagreements.length > 0 && (
+        <table className="text-sm">
+          <thead><tr className="text-left text-muted-foreground"><th className="p-1">Student</th><th className="p-1">Question</th><th className="p-1">You</th><th className="p-1">AI</th></tr></thead>
+          <tbody>{stats.disagreements.map((d) => (
+            <tr key={d.answer_id} className="border-t"><td className="p-1"><Link to="/assessments/$assessmentId/scripts/$scriptId" params={{ assessmentId, scriptId: d.script_id }} search={{ q: d.question }} className="underline-offset-4 hover:underline">{d.student}</Link></td><td className="p-1">{d.question}</td><td className="p-1 tabular-nums">{d.teacher}</td><td className="p-1 tabular-nums">{d.ai}</td></tr>
+          ))}</tbody>
+        </table>
+      )}
+      {saved.length > 0 && <p className="text-xs text-muted-foreground">Saved {saved.length} time{saved.length === 1 ? "" : "s"}, last on {new Date(saved[0]!.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}.</p>}
+    </section>
+  );
+}

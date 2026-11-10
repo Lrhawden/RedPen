@@ -1,0 +1,282 @@
+import { useEffect, useMemo, useState } from "react";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { Loader2, MoreHorizontal, ZoomIn } from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { supabase } from "@/integrations/supabase/client";
+import { batchPagesQuery, type Assessment, type Batch, type Paper, type PaperPage, type Question, type Region, type Student } from "@/lib/data";
+import { pageCountMessage, splitIssues } from "@/lib/scan-analysis";
+import { enqueueReadJobs, kickWorker, budgetStatus } from "@/lib/jobs.functions";
+import { estimateClassSet } from "@/lib/cost-estimate";
+import { budgetLevel } from "@/lib/budget";
+import type { StampCorner } from "@/lib/stamp";
+
+ type Page = Awaited<ReturnType<ReturnType<typeof batchPagesQuery>["queryFn"] & {}>>[number];
+const ANSWER = new Set(["personalised", "answer"]);
+
+interface Props { batch: Batch; assessment: Assessment; paper: Paper; students: Student[]; questions: Question[]; regions: Region[]; paperPages: PaperPage[] }
+
+export function SplitCheck({ batch, assessment, paper, students, questions, regions, paperPages }: Props) {
+  const qc = useQueryClient();
+  const { data } = useSuspenseQuery(batchPagesQuery(batch.id));
+  const [pages, setPages] = useState<Page[]>(data);
+  useEffect(() => setPages(data), [data]);
+  const [zoom, setZoom] = useState<Page | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [assignAll, setAssignAll] = useState("");
+  const [reopenBlankKeys, setReopenBlankKeys] = useState<Set<string>>(new Set());
+  const enqueue = useServerFn(enqueueReadJobs);
+  const kick = useServerFn(kickWorker);
+  const getBudget = useServerFn(budgetStatus);
+  const [costCheck, setCostCheck] = useState<{ estimate: ReturnType<typeof estimateClassSet>; monthly: { spent: number; limit: number | null } } | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }));
+  const expected = paper.layout_mode === "template" ? paperPages.length || null : null;
+  const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown"; };
+
+  const groups = useMemo(() => {
+    const m = new Map<string, Page[]>();
+    for (const p of pages) if (p.student_id && p.kind && ANSWER.has(p.kind)) m.set(p.student_id, [...(m.get(p.student_id) ?? []), p]);
+    for (const l of m.values()) l.sort((a, b) => (a.template_page_number ?? 1e9) - (b.template_page_number ?? 1e9) || a.page_index - b.page_index);
+    return m;
+  }, [pages]);
+  const blockers = useMemo(() => {
+    const out: string[] = [];
+    for (const [sid, list] of groups) {
+      const iss = splitIssues(list.map((p) => p.template_page_number), expected);
+      if (iss.countMismatch && expected != null) out.push(`${name(sid)}: ${pageCountMessage(expected, list.length)}`);
+      if (iss.duplicates.length) out.push(`${name(sid)}: page ${iss.duplicates.join(", ")} appears twice`);
+      if (iss.missing.length) out.push(`${name(sid)}: missing page ${iss.missing.join(", ")}`);
+    }
+    if (pages.some((p) => p.flags.includes("possible_spread"))) out.push("Split each landscape two-page spread into left and right pages.");
+    if (pages.some((p) => p.flags.includes("cleanup_failed"))) out.push("Clean up each flagged photo so the whole A4 page is visible.");
+    return out;
+  }, [groups, pages, expected]);
+  const unassigned = pages.filter((p) => p.kind === "unassigned");
+  const setAside = pages.filter((p) => p.kind === "blank" || p.kind === "extra" || p.kind === "cover");
+  const missing = students.filter((s) => !groups.has(s.id));
+
+  async function patch(ids: string[], values: Partial<Page>[] | Partial<Page>) {
+    const list = Array.isArray(values) ? values : ids.map(() => values);
+    setPages((ps) => ps.map((p) => { const i = ids.indexOf(p.id); return i < 0 ? p : { ...p, ...list[i] }; }));
+    const res = await Promise.all(ids.map((id, i) => supabase.from("batch_pages").update(list[i] as never).eq("id", id)));
+    if (res.some((r) => r.error)) { toast.error("Couldn't save the change."); qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] }); }
+  }
+  const nextNumber = (sid: string) => Math.max(0, ...(groups.get(sid) ?? []).map((p) => p.template_page_number ?? 0)) + 1;
+  const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: nextNumber(sid), flags: [] });
+
+  function onDragEnd(sid: string, e: DragEndEvent) {
+    const list = groups.get(sid)!;
+    if (!e.over || e.active.id === e.over.id) return;
+    const next = arrayMove(list, list.findIndex((p) => p.id === e.active.id), list.findIndex((p) => p.id === e.over!.id));
+    void patch(next.map((p) => p.id), next.map((_, i) => ({ template_page_number: i + 1 })));
+  }
+
+  async function recover(p: Page, action: "split" | "cleanup") {
+    setBusy(action === "split" ? "Splitting…" : "Cleaning up…");
+    try {
+      const m = await import("@/lib/page-cleanup.browser");
+      if (action === "split") await m.splitBatchPage(p);
+      else await m.cleanUpBatchPage(p, paper.stamp_corner as StampCorner);
+      await qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] });
+      toast.success(action === "split" ? "Split into left and right pages." : "Page cleaned up.");
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't fix this page."); }
+    finally { setBusy(null); }
+  }
+
+  async function confirm() {
+    if (blockers.length) { toast.error(blockers[0]); return; }
+    if (paper.layout_mode === "template" && !regions.length) { toast.error("The paper has no answer regions."); return; }
+    setBusy("Estimating…");
+    try {
+      const [{ data: history, error }, monthly] = await Promise.all([
+        supabase.from("ai_calls").select("kind, role, input_tokens, output_tokens").eq("teacher_id", assessment.teacher_id).eq("ok", true).order("created_at", { ascending: false }).limit(2000),
+        getBudget(),
+      ]);
+      if (error) throw error;
+      const pageTotal = [...groups.values()].reduce((n, list) => n + list.length, 0);
+      const estimate = estimateClassSet({ profile: assessment.model_profile === "economy" ? "economy" : "premium", mode: assessment.passes === "quick" || assessment.passes === "thorough" ? assessment.passes : "standard", scripts: groups.size, pagesPerScript: groups.size ? pageTotal / groups.size : 1, questionsPerScript: questions.length, history: (history ?? []).filter((h): h is { kind: string; role: string; input_tokens: number | null; output_tokens: number | null } => !!h.kind && !!h.role) });
+      setCostCheck({ estimate, monthly });
+    } catch { toast.error("Couldn't estimate the class-set credits."); }
+    finally { setBusy(null); }
+  }
+
+  async function startMarking() {
+    setBusy("Starting…");
+    try {
+      const { confirmSplit } = await import("@/lib/split-confirm.browser");
+      const r = await confirmSplit({ assessment, paper, batch, pages, questions, regions, paperPages, reopenBlankKeys, enqueue: (jobs) => enqueue({ data: { assessmentId: assessment.id, jobs } }), onProgress: setBusy });
+      void kick().catch(() => console.warn("Worker will start on the next scheduled check"));
+      toast.success(`${r.scripts} script${r.scripts === 1 ? "" : "s"} ready for reading`);
+      qc.invalidateQueries({ queryKey: ["batches", assessment.id] });
+      qc.invalidateQueries({ queryKey: ["scripts", assessment.id] });
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't start marking."); }
+    finally { setBusy(null); }
+  }
+
+  const thumb = (p: Page, sid: string | null) => <Thumb key={p.id} p={p} sid={sid} students={students} onZoom={() => setZoom(p)} onNumber={(n) => patch([p.id], { template_page_number: n })}
+    onMove={(s) => moveTo(p, s)} onKind={(k) => patch([p.id], { kind: k, ...(k === "unassigned" ? { student_id: null, template_page_number: null } : { template_page_number: null }) })}
+    onSplit={() => recover(p, "split")} onCleanup={() => recover(p, "cleanup")} />;
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">{groups.size} student{groups.size === 1 ? "" : "s"} · {pages.length} pages. Check each row and the answer crops, then confirm.</p>
+        <Button onClick={confirm} disabled={!!busy || groups.size === 0 || blockers.length > 0}>{busy ? <><Loader2 className="h-4 w-4 animate-spin" />{busy}</> : "Confirm and start marking"}</Button>
+      </div>
+
+      {blockers.length > 0 && <div role="alert" className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm">
+        <h3 className="mb-2 font-medium">Resolve these page problems before marking</h3>
+        <ul className="list-disc space-y-1 pl-5">{blockers.map((x) => <li key={x}>{x}</li>)}</ul>
+      </div>}
+
+      {unassigned.length > 0 && (
+        <div className="rounded-lg border border-mark bg-mark-soft p-4">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <h3 className="font-medium">Unassigned ({unassigned.length})</h3>
+            <div className="ml-auto flex items-center gap-2">
+              <Select value={assignAll} onValueChange={setAssignAll}><SelectTrigger className="h-8 w-48"><SelectValue placeholder="Assign all to…" /></SelectTrigger>
+                <SelectContent>{students.map((s) => <SelectItem key={s.id} value={s.id}>{s.first_name} {s.last_name}</SelectItem>)}</SelectContent></Select>
+              <Button size="sm" disabled={!assignAll} onClick={() => { const start = nextNumber(assignAll); void patch(unassigned.map((p) => p.id), unassigned.map((_, i) => ({ student_id: assignAll, kind: "answer", template_page_number: start + i, flags: [] }))); }}>Assign</Button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-3">{unassigned.map((p) => thumb(p, null))}</div>
+        </div>
+      )}
+
+      {[...groups.entries()].sort((a, b) => name(a[0]).localeCompare(name(b[0]))).map(([sid, list]) => {
+        const iss = splitIssues(list.map((p) => p.template_page_number), expected);
+        return (
+          <div key={sid} className="rounded-lg border bg-card p-4">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h3 className="font-medium">{name(sid)}</h3>
+              <span className="text-sm text-muted-foreground">{list.length} page{list.length === 1 ? "" : "s"}</span>
+              {iss.countMismatch && expected != null && <Badge variant="destructive">{pageCountMessage(expected, list.length)}</Badge>}
+              {iss.duplicates.length > 0 && <Badge variant="destructive">Page {iss.duplicates.join(", ")} twice</Badge>}
+              {iss.missing.length > 0 && <Badge variant="outline">Missing {iss.missing.join(", ")}</Badge>}
+            </div>
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onDragEnd(sid, e)}>
+              <SortableContext items={list.map((p) => p.id)} strategy={horizontalListSortingStrategy}>
+                <div className="flex flex-wrap gap-3">{list.map((p) => thumb(p, sid))}</div>
+              </SortableContext>
+            </DndContext>
+            {paper.layout_mode === "template" && <CropPreview studentId={sid} pages={list} questions={questions} regions={regions} paper={paper} paperPages={paperPages} reopened={reopenBlankKeys} onReopen={(key) => setReopenBlankKeys((old) => new Set(old).add(key))} />}
+          </div>
+        );
+      })}
+
+      {pages.some((p) => p.flags.includes("other_assessment")) && <p className="text-sm text-destructive">Some pages belong to a different assessment. They are in Unassigned.</p>}
+
+      {missing.length > 0 && (
+        <div className="rounded-lg border bg-card p-4 text-sm">
+          <h3 className="mb-2 font-medium">No scan found</h3>
+          <p className="text-muted-foreground">{missing.map((s) => `${s.first_name} ${s.last_name}`).join(", ")}</p>
+        </div>
+      )}
+
+      {setAside.length > 0 && (
+        <details className="rounded-lg border bg-card p-4">
+          <summary className="cursor-pointer text-sm font-medium">Cover sheets, blank and extra pages ({setAside.length})</summary>
+          <div className="mt-3 flex flex-wrap gap-3">{setAside.map((p) => thumb(p, p.student_id))}</div>
+        </details>
+      )}
+
+      <Dialog open={!!costCheck} onOpenChange={(o) => !o && setCostCheck(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Confirm estimated marking credits</DialogTitle><DialogDescription>{groups.size} script{groups.size === 1 ? "" : "s"} · {assessment.model_profile === "economy" ? "Economy" : "Premium"} · {assessment.passes === "quick" ? "Quick" : assessment.passes === "standard" ? "Standard" : "Thorough"}</DialogDescription></DialogHeader>
+          {costCheck && <div className="grid gap-3 text-sm">
+            <p className="font-display text-3xl">About {costCheck.estimate.credits.toFixed(3)} credits</p>
+            <p className="text-muted-foreground">A planning estimate from page and question counts, re-priced for this profile. {costCheck.estimate.historicalRoles} of {costCheck.estimate.totalRoles} roles use your real previous call averages; the rest use conservative defaults. Actual retries and disputes vary.</p>
+            <p>{costCheck.monthly.spent.toFixed(3)} estimated credits already used this month{costCheck.monthly.limit == null ? "; no monthly limit set." : ` of ${costCheck.monthly.limit}.`}</p>
+            {budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "warning" && <p role="alert" className="rounded-md border border-mark bg-mark-soft p-3">This class set may take you above 80% of your monthly limit.</p>}
+            {budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "stopped" && <p role="alert" className="rounded-md border border-destructive bg-destructive/10 p-3">This estimate would reach your monthly limit. Raise the limit in Settings or choose a lower-cost profile before starting.</p>}
+          </div>}
+          <DialogFooter><Button variant="outline" onClick={() => setCostCheck(null)}>Back</Button><Button disabled={!!busy || !costCheck || budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "stopped"} onClick={() => { setCostCheck(null); void startMarking(); }}>Confirm and start marking</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!zoom} onOpenChange={(o) => !o && setZoom(null)}>
+        <DialogContent className="max-h-[95vh] max-w-4xl overflow-auto">
+          <DialogTitle className="sr-only">Scanned page</DialogTitle>
+          {zoom?.url && <img src={zoom.url} alt={`Scanned page ${zoom.page_index + 1}`} className="w-full" />}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function CropPreview({ studentId, pages, questions, regions, paper, paperPages, reopened, onReopen }: { studentId: string; pages: Page[]; questions: Question[]; regions: Region[]; paper: Paper; paperPages: PaperPage[]; reopened: Set<string>; onReopen: (key: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<import("@/lib/answer-crops.browser").CropPreview[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    setLoading(true); setError("");
+    import("@/lib/answer-crops.browser").then((m) => m.previewAnswerCrops({ pages, questions, regions, paper, paperPages })).then((crops) => {
+      if (live) setItems(crops); else crops.forEach((c) => URL.revokeObjectURL(c.url));
+    }).catch((e) => { if (live) setError(e instanceof Error ? e.message : "Couldn't preview crops"); }).finally(() => { if (live) setLoading(false); });
+    return () => { live = false; setItems((old) => { old.forEach((c) => URL.revokeObjectURL(c.url)); return []; }); };
+  }, [open, pages, questions, regions, paper, paperPages]);
+  return <details className="mt-4 border-t pt-3" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer text-sm font-medium">Answer crops labelled by question</summary>
+    {open && <div className="mt-3">
+      {loading && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Preparing answer crops…</p>}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{items.map((c) => <figure key={`${c.questionId}-${c.regionIndex}`} className="rounded border p-2">
+        <img src={c.url} alt={`Question ${c.number} answer crop`} className="h-32 w-full bg-background object-contain" loading="lazy" />
+        <figcaption className="mt-1 flex flex-wrap items-center gap-1 text-xs"><span>Question {c.number} · page {c.pageNumber}</span>{c.flags.filter((f) => f !== "auto_blank").map((f) => <Badge key={f} variant="destructive">{f === "mostly_background" ? "Mostly background" : "Wrong page"}</Badge>)}{c.flags.includes("auto_blank") && (reopened.has(`${studentId}:${c.questionId}`)
+          ? <Button size="sm" variant="ghost" className="h-6 px-1 text-xs" disabled>Will be read</Button>
+          : <><Badge variant="secondary">auto: blank</Badge><Button size="sm" variant="ghost" className="h-6 px-1 text-xs" onClick={() => onReopen(`${studentId}:${c.questionId}`)}>Treat as answered</Button></>)}</figcaption>
+      </figure>)}</div>
+      {!loading && !items.length && !error && <p className="text-sm text-muted-foreground">No crops can be made until the missing pages are assigned.</p>}
+    </div>}
+  </details>;
+}
+
+function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, onCleanup }: {
+  p: Page; sid: string | null; students: Student[]; onZoom: () => void; onNumber: (n: number) => void; onMove: (sid: string) => void; onKind: (k: string) => void; onSplit: () => void; onCleanup: () => void;
+}) {
+  const sortable = useSortable({ id: p.id, disabled: !sid || !p.kind || !ANSWER.has(p.kind) });
+  const [num, setNum] = useState(String(p.template_page_number ?? ""));
+  useEffect(() => setNum(String(p.template_page_number ?? "")), [p.template_page_number]);
+  const label = p.kind === "cover" ? "Cover" : p.kind === "blank" ? "Blank" : p.kind === "extra" ? "Extra" : null;
+  const flag = p.flags.includes("other_assessment") ? "Other assessment" : p.flags.includes("unknown_student") ? "Unknown student" : p.flags.includes("possible_spread") ? "Two-page spread" : p.flags.includes("cleanup_failed") ? "Clean-up needed" : null;
+  return (
+    <div ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }} className="w-28">
+      <div className="relative overflow-hidden rounded border bg-muted touch-none" {...sortable.attributes} {...sortable.listeners}>
+        {p.thumbUrl ? <img src={p.thumbUrl} alt={`Scan page ${p.page_index + 1}`} className="block aspect-[1/1.414] w-full object-cover object-top" loading="lazy" draggable={false} /> : <div className="aspect-[1/1.414]" />}
+        <button className="absolute right-1 top-1 rounded bg-background/90 p-1" aria-label="Zoom" onPointerDown={(e) => e.stopPropagation()} onClick={onZoom}><ZoomIn className="h-3.5 w-3.5" /></button>
+        {flag && <span className="absolute bottom-1 left-1 rounded bg-destructive px-1 text-[10px] text-destructive-foreground">{flag}</span>}
+      </div>
+      <div className="mt-1 flex items-center gap-1">
+        {label ? <span className="flex-1 text-xs text-muted-foreground">{label}</span> : (
+          <Input aria-label="Page number" className="h-7 flex-1 px-1 text-xs" inputMode="numeric" value={num} disabled={!sid} placeholder="p"
+            onChange={(e) => setNum(e.target.value)} onBlur={() => { const n = parseInt(num, 10); if (n >= 1 && n !== p.template_page_number) onNumber(n); else setNum(String(p.template_page_number ?? "")); }} />
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Page options"><MoreHorizontal className="h-3.5 w-3.5" /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent className="max-h-80 overflow-y-auto">
+            {p.flags.includes("possible_spread") && <DropdownMenuItem onClick={onSplit}>Split into two pages</DropdownMenuItem>}
+            {(p.flags.includes("cleanup_failed") || p.flags.includes("possible_spread")) && <DropdownMenuItem onClick={onCleanup}>Clean up page</DropdownMenuItem>}
+            <DropdownMenuLabel>Move to</DropdownMenuLabel>
+            {students.filter((s) => s.id !== sid || !p.kind || !ANSWER.has(p.kind)).map((s) => <DropdownMenuItem key={s.id} onClick={() => onMove(s.id)}>{s.first_name} {s.last_name}</DropdownMenuItem>)}
+            <DropdownMenuSeparator />
+            {p.kind !== "blank" && <DropdownMenuItem onClick={() => onKind("blank")}>Mark blank</DropdownMenuItem>}
+            {p.kind !== "extra" && <DropdownMenuItem onClick={() => onKind("extra")}>Mark extra</DropdownMenuItem>}
+            {p.kind !== "unassigned" && <DropdownMenuItem onClick={() => onKind("unassigned")}>Unassign</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  );
+}
