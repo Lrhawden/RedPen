@@ -1,40 +1,42 @@
-import { describe, expect, it } from "vitest";
-import { MODELS, estimateCostCredits, geminiReasoningFor, modelFamily, reasoningEffortFor, responseCost, servedModelId } from "./models";
+import { describe, it, expect } from "vitest";
+import { CLAUDE, MODEL_PRICES, estimateCostUsd, modelFamily, reasoningEffortFor, supportsRefusalFallback } from "./models";
 
-describe("model independence", () => {
-  it("Reader A and Reader B are different model families", () => expect(modelFamily(MODELS.readerA)).not.toBe(modelFamily(MODELS.readerB)));
-  it("Marker A and Marker B are different model families", () => expect(modelFamily(MODELS.markerA)).not.toBe(modelFamily(MODELS.markerB)));
+describe("model catalogue", () => {
+  it("names the tier of each model", () => {
+    expect(modelFamily(CLAUDE.opus)).toBe("opus");
+    expect(modelFamily(CLAUDE.sonnet)).toBe("sonnet");
+    expect(modelFamily(CLAUDE.haiku)).toBe("haiku");
+  });
+  it("has a price for every model a job can use", () => {
+    for (const id of Object.values(CLAUDE)) expect(MODEL_PRICES[id], id).toBeDefined();
+  });
+  it("asks for a refusal fallback everywhere except Haiku, which has none", () => {
+    expect(supportsRefusalFallback(CLAUDE.opus)).toBe(true);
+    expect(supportsRefusalFallback(CLAUDE.sonnet)).toBe(true);
+    expect(supportsRefusalFallback(CLAUDE.haiku)).toBe(false);
+  });
 });
 
-describe("servedModelId", () => {
-  it("keeps a full id from the response", () => expect(servedModelId("openai/gpt-6-astra", "google/gemini-3.1-pro-preview")).toBe("google/gemini-3.1-pro-preview"));
-  it("adds the vendor prefix to a bare id", () => expect(servedModelId("openai/gpt-6-astra", "gpt-6-astra-2026-09")).toBe("openai/gpt-6-astra-2026-09"));
-  it("falls back to the requested id", () => expect(servedModelId("openai/gpt-6-astra", "")).toBe("openai/gpt-6-astra"));
-});
-
-describe("reasoning and costs", () => {
-  it("Strict and Sceptic markers use medium effort", () => {
+describe("request configuration and cost", () => {
+  it("uses medium reasoning for Strict and Sceptic markers", () => {
     expect(reasoningEffortFor("mark_script", "Strict")).toBe("medium");
     expect(reasoningEffortFor("mark_script", "Sceptic")).toBe("medium");
   });
-  it("readers and extraction stay low", () => {
+  it("uses low reasoning for other requests", () => {
     expect(reasoningEffortFor("read_page", "readerA")).toBe("low");
-    expect(reasoningEffortFor("extract_paper", "Extract")).toBe("low");
-    expect(geminiReasoningFor("read_page")).toEqual({ reasoning: { effort: "low" } });
-    expect(geminiReasoningFor("mark_script")).toEqual({});
+    expect(reasoningEffortFor("extract_paper", "extract")).toBe("low");
+    expect(reasoningEffortFor("mark_script", "Meaning")).toBe("low");
   });
-  it("estimates costs in credits from verified token prices", () => expect(estimateCostCredits(MODELS.markerA, 1000, 100)).toBeCloseTo(0.06));
-  it("accounts for cached tokens", () => expect(estimateCostCredits(MODELS.markerA, 1000, 100, 500)).toBeCloseTo(0.042));
-  it("adds gateway cache-write charges", () => expect(estimateCostCredits(MODELS.markerA, 1000, 100, 0, 200)).toBeCloseTo(0.07));
-  it("uses the requested cheaper feedback model", () => expect(MODELS.feedback).toBe("google/gemini-3.1-flash-lite"));
-  it("uses long-context rates", () => expect(estimateCostCredits(MODELS.readerB, 200001, 100)).toBeCloseTo(3.207216));
-  it("does not invent unknown usage or model costs", () => {
-    expect(estimateCostCredits(MODELS.readerA, undefined, 100)).toBeNull();
-    expect(estimateCostCredits("unknown", 100, 100)).toBeNull();
+  it("estimates cost in US dollars from list prices", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100)).toBeCloseTo(0.006, 7));
+  it("prices cached input at the cache-read rate", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100, 500)).toBeCloseTo(0.0041, 7));
+  it("prices cache writes at 1.25 times input", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100, 0, 200)).toBeCloseTo(0.0062, 7));
+  it("uses Haiku's long-prompt rates above 100,000 input tokens", () => {
+    expect(estimateCostUsd(CLAUDE.haiku, 100_000, 100)).toBeCloseTo(0.01005, 7);
+    expect(estimateCostUsd(CLAUDE.haiku, 100_001, 100)).toBeCloseTo(0.0502505, 7);
   });
-  it("only records dollars when explicitly denominated as USD", () => {
-    expect(responseCost({ cost: 10, cost_currency: "credits" })).toEqual({ usd: null, credits: 10 });
-    expect(responseCost({ cost_usd: 0.05 })).toEqual({ usd: 0.05, credits: null });
-    expect(responseCost({ cost: 10 })).toEqual({ usd: null, credits: null });
+  it("prices a call served by a refusal-fallback model", () => expect(estimateCostUsd("claude-opus-4-8", 1000, 100)).toBeCloseTo(0.0075, 7));
+  it("does not invent missing costs", () => {
+    expect(estimateCostUsd(CLAUDE.opus, undefined, 100)).toBeNull();
+    expect(estimateCostUsd("unknown", 100, 100)).toBeNull();
   });
 });

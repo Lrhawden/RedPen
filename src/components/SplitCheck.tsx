@@ -105,7 +105,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
       const pageTotal = [...groups.values()].reduce((n, list) => n + list.length, 0);
       const estimate = estimateClassSet({ profile: assessment.model_profile === "economy" ? "economy" : "premium", mode: assessment.passes === "quick" || assessment.passes === "thorough" ? assessment.passes : "standard", scripts: groups.size, pagesPerScript: groups.size ? pageTotal / groups.size : 1, questionsPerScript: questions.length, history: (history ?? []).filter((h): h is { kind: string; role: string; input_tokens: number | null; output_tokens: number | null } => !!h.kind && !!h.role) });
       setCostCheck({ estimate, monthly });
-    } catch { toast.error("Couldn't estimate the class-set credits."); }
+    } catch { toast.error("Couldn't estimate the class-set cost."); }
     finally { setBusy(null); }
   }
 
@@ -191,11 +191,11 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
 
       <Dialog open={!!costCheck} onOpenChange={(o) => !o && setCostCheck(null)}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Confirm estimated marking credits</DialogTitle><DialogDescription>{groups.size} script{groups.size === 1 ? "" : "s"} · {assessment.model_profile === "economy" ? "Economy" : "Premium"} · {assessment.passes === "quick" ? "Quick" : assessment.passes === "standard" ? "Standard" : "Thorough"}</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Confirm estimated marking cost</DialogTitle><DialogDescription>{groups.size} script{groups.size === 1 ? "" : "s"} · {assessment.model_profile === "economy" ? "Economy" : "Premium"} · {assessment.passes === "quick" ? "Quick" : assessment.passes === "standard" ? "Standard" : "Thorough"}</DialogDescription></DialogHeader>
           {costCheck && <div className="grid gap-3 text-sm">
-            <p className="font-display text-3xl">About {costCheck.estimate.credits.toFixed(3)} credits</p>
+            <p className="font-display text-3xl">About US${costCheck.estimate.credits.toFixed(3)}</p>
             <p className="text-muted-foreground">A planning estimate from page and question counts, re-priced for this profile. {costCheck.estimate.historicalRoles} of {costCheck.estimate.totalRoles} roles use your real previous call averages; the rest use conservative defaults. Actual retries and disputes vary.</p>
-            <p>{costCheck.monthly.spent.toFixed(3)} estimated credits already used this month{costCheck.monthly.limit == null ? "; no monthly limit set." : ` of ${costCheck.monthly.limit}.`}</p>
+            <p>US${costCheck.monthly.spent.toFixed(3)} estimated AI spend already this month{costCheck.monthly.limit == null ? "; no monthly limit set." : ` of US$${costCheck.monthly.limit}.`}</p>
             {budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "warning" && <p role="alert" className="rounded-md border border-mark bg-mark-soft p-3">This class set may take you above 80% of your monthly limit.</p>}
             {budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "stopped" && <p role="alert" className="rounded-md border border-destructive bg-destructive/10 p-3">This estimate would reach your monthly limit. Raise the limit in Settings or choose a lower-cost profile before starting.</p>}
           </div>}

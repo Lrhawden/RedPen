@@ -1,5 +1,5 @@
 import { callModel } from "../ai/call-model.server";
-import { MODELS } from "../ai/models";
+import { PAPER_MODELS } from "../ai/profiles";
 import { proposeRegionsSchema } from "../ai/schemas";
 import { boxToRect } from "../regions";
 import type { JobContext } from "./types";
@@ -35,8 +35,8 @@ export async function proposeRegions({ admin, job }: JobContext) {
           teacherId: job.teacher_id,
           jobId: job.id,
           kind: "propose_regions",
-          role: "readerA",
-          model: MODELS.readerA,
+          role: "regions",
+          model: PAPER_MODELS.regions,
           system: "You locate answer spaces on exam pages. Reply with JSON only.",
           parts: [
             { type: "text", text: PROMPT },

@@ -1,5 +1,5 @@
 import { callModel, type Part } from "../ai/call-model.server";
-import { MODELS } from "../ai/models";
+import { PAPER_MODELS } from "../ai/profiles";
 import { extractPaperSchema } from "../ai/schemas";
 import type { JobContext } from "./types";
 
@@ -63,7 +63,7 @@ export async function extractPaper({ admin, job }: JobContext) {
     jobId: job.id,
     kind: "extract_paper",
     role: "extract",
-    model: MODELS.extract,
+    model: PAPER_MODELS.extract,
     system: "You extract structured data from exam documents. Reply with JSON only.",
     parts,
     schema: extractPaperSchema,

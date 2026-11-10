@@ -1,5 +1,5 @@
 /** Single source for the privacy page and the DPIA summary PDF. */
-export const PRIVACY_UPDATED = "8 November 2026";
+export const PRIVACY_UPDATED = "10 November 2026";
 export const CONTACT = "L Hawden — scirevisionlm@gmail.com";
 export interface Section { title: string; items: string[] }
 export const PRIVACY_SECTIONS: Section[] = [
@@ -11,9 +11,9 @@ export const PRIVACY_SECTIONS: Section[] = [
     "The lawful basis is the school's public task of educating and assessing students. The school is the data controller.",
   ] },
   { title: "Who processes the data", items: [
-    "Lovable Cloud (database, file storage and sign-in): stores all of the above in private storage. Each teacher can only reach their own data.",
-    "Lovable AI Gateway passes requests to OpenAI and Google. Readers receive per-question answer images or overlapping answer-booklet page sections without the identity header and footer, and question numbers; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
-    "OpenAI requests explicitly set store: false. Google requests use the gateway's Chat Completions endpoint, with no separate provider storage setting configured by ScanMark. The gateway's current model catalogue labels these selected endpoints zero-retention; this is not a written assurance covering all deployed-app traffic or training. The operator must confirm the applicable provider terms before using real student data.",
+    "Supabase (database, file storage and sign-in): stores all of the above in private storage. Each teacher can only reach their own data.",
+    "Anthropic (Claude AI models) receives requests directly from ScanMark. Readers receive per-question answer images or overlapping answer-booklet page sections without the identity header and footer, and question numbers; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
+    "ScanMark has no separate data-retention arrangement with Anthropic, so Anthropic's standard commercial API terms on retention and model training apply. If one Claude model declines a request on safety grounds, Anthropic may answer it with another of its own models. The operator must confirm those terms before using real student data.",
     "Postmark, only if the school uses scan by email: it receives the emailed scan and passes it straight to ScanMark.",
     "Hosting region: to be confirmed with the operator before use with real student data.",
   ] },

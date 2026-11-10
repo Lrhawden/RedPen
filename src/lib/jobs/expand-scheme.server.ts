@@ -1,5 +1,5 @@
 import { callModel } from "../ai/call-model.server";
-import { MODELS } from "../ai/models";
+import { PAPER_MODELS } from "../ai/profiles";
 import { expandSchemeSchema, type ExpandScheme } from "../ai/schemas";
 import { mergeGuidance } from "../scheme-merge";
 import type { JobContext } from "./types";
@@ -37,13 +37,13 @@ export async function expandScheme({ admin, job }: JobContext) {
   const board = paper?.board ?? "GCSE";
   const qJson = JSON.stringify(qs.map(({ id: _id, ...q }) => q));
 
-  const run = (role: "markerA" | "referee", focus: string) =>
+  const run = (role: "expandA" | "expandB", focus: string) =>
     callModel({
       teacherId: job.teacher_id,
       jobId: job.id,
       kind: "expand_scheme",
       role,
-      model: MODELS[role],
+      model: PAPER_MODELS[role],
       system: "You are an experienced GCSE examiner. Reply with JSON only.",
       parts: [{ type: "text", text: PROMPT(board, focus, qJson) }],
       schema: expandSchemeSchema,
@@ -51,8 +51,8 @@ export async function expandScheme({ admin, job }: JobContext) {
       signal: watcher.signal,
     });
   const results = await Promise.allSettled([
-    run("markerA", "Cover the range of correct wordings a mixed-ability class would produce."),
-    run("referee", "Focus especially on borderline answers and the near-misses students commonly write."),
+    run("expandA", "Cover the range of correct wordings a mixed-ability class would produce."),
+    run("expandB", "Focus especially on borderline answers and the near-misses students commonly write."),
   ]);
   const ok = results.filter((r): r is PromiseFulfilledResult<ExpandScheme> => r.status === "fulfilled").map((r) => r.value);
   watcher.signal.throwIfAborted();

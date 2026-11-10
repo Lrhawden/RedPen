@@ -174,10 +174,10 @@ function PilotReport({ assessmentId, answers, students, questions }: { assessmen
       <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-medium">Pilot report</h2><span className="text-sm text-muted-foreground">{stats.compared} answers compared</span>
         <Button size="sm" variant="outline" className="ml-auto" onClick={save}><Save className="h-4 w-4" />Save report</Button></div>
       <div className="overflow-x-auto rounded-md border">
-        <table className="w-full text-sm"><thead><tr className="bg-muted text-left"><th className="p-2">Profile · mode</th><th className="p-2">Teacher agreement</th><th className="p-2">Reading accuracy*</th><th className="p-2">Estimated credits / script</th></tr></thead>
+        <table className="w-full text-sm"><thead><tr className="bg-muted text-left"><th className="p-2">Profile · mode</th><th className="p-2">Teacher agreement</th><th className="p-2">Reading accuracy*</th><th className="p-2">Estimated cost / script (US$)</th></tr></thead>
           <tbody>{comparisons.map((c) => <tr key={c.key} className="border-t"><td className="p-2 capitalize">{c.profile} · {c.mode} ({c.scripts})</td><td className="p-2">{f(c.exactPct)}</td><td className="p-2">{f(c.readingAccuracyPct)}</td><td className="p-2 tabular-nums">{c.creditsPerScript?.toFixed(3) ?? "–"}</td></tr>)}</tbody></table>
       </div>
-      <p className="text-xs text-muted-foreground">* Reading accuracy is the percentage of readings you did not edit, a comparison proxy rather than independent adjudication. Catalogue-estimated credits cover the current run, including retries; measured gateway charges can differ.</p>
+      <p className="text-xs text-muted-foreground">* Reading accuracy is the percentage of readings you did not edit, a comparison proxy rather than independent adjudication. Costs are estimated from Anthropic list prices and cover the current run, including retries; your invoice can differ.</p>
       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
         {[["Exact agreement", f(stats.exactPct)], ["Within 1 mark", f(stats.within1Pct)], ["Strict marker alone", f(stats.strictExactPct)], ["Final AI mark", f(stats.ensembleExactPct)], ["Readings you edited", f(stats.editedPct)]].map(([k, v]) => (
           <div key={k} className="rounded-md bg-muted p-3"><dt className="text-muted-foreground">{k}</dt><dd className="font-display text-2xl">{v}</dd></div>

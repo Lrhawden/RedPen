@@ -1,4 +1,4 @@
-import { estimateCostCredits } from "./ai/models";
+import { estimateCostUsd } from "./ai/models";
 import { modelsFor, type MarkingMode, type ModelProfile } from "./ai/profiles";
 
 export interface CallAverage {
@@ -27,7 +27,7 @@ const fallback: Record<string, { input: number; output: number }> = {
   "feedback/Feedback": { input: 4500, output: 900 },
 };
 
-/** Planning estimate: historical token averages, re-priced using the selected profile's models. */
+/** Planning estimate: historical token averages, re-priced using the selected profile's models. Credits are US dollars at list prices. */
 export function estimateClassSet({ profile, mode, scripts, pagesPerScript, questionsPerScript, history }: EstimateInput) {
   const models = modelsFor(profile);
   const scale = Math.max(1, questionsPerScript / 12);
@@ -68,7 +68,7 @@ export function estimateClassSet({ profile, mode, scripts, pagesPerScript, quest
     if (!spec.calls) continue;
     const avg = average(spec.kind, spec.role);
     if (avg.historical) historicalRoles++;
-    credits += (estimateCostCredits(spec.model, avg.input, avg.output) ?? 0) * spec.calls;
+    credits += (estimateCostUsd(spec.model, avg.input, avg.output) ?? 0) * spec.calls;
   }
   return { credits: Math.round(credits * 1e6) / 1e6, historicalRoles, totalRoles: specs.filter((s) => s.calls > 0).length };
 }

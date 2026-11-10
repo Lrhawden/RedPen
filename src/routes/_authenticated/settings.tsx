@@ -41,7 +41,7 @@ function Settings() {
     const days = Math.round(Number(form.retention_days));
     if (!Number.isFinite(days) || days < 1 || days > 3650) { toast.error("Retention must be between 1 and 3650 days."); return; }
     const creditLimit = form.monthly_credit_limit.trim() ? Number(form.monthly_credit_limit) : null;
-    if (creditLimit != null && (!Number.isFinite(creditLimit) || creditLimit <= 0)) { toast.error("Monthly credit limit must be greater than zero."); return; }
+    if (creditLimit != null && (!Number.isFinite(creditLimit) || creditLimit <= 0)) { toast.error("Monthly spend limit must be greater than zero."); return; }
     setBusy(true);
     const { error } = await supabase.from("profiles").update({
       full_name: form.full_name.trim(),
@@ -104,10 +104,10 @@ function Settings() {
             </div>
           </div>
           <div className="grid gap-1.5 sm:max-w-xs">
-            <Label htmlFor="mcl">Monthly credit limit (optional)</Label>
+            <Label htmlFor="mcl">Monthly AI spend limit in US$ (optional)</Label>
             <Input id="mcl" type="number" min={1} step="any" value={form.monthly_credit_limit} onChange={(e) => set("monthly_credit_limit")(e.target.value)} placeholder="No limit" />
             <p className="text-xs text-muted-foreground">Warning at 80%; new marking calls pause at 100%. Calls already running may finish.</p>
-            {monthly && <p className={`text-sm ${monthly.level === "stopped" ? "text-destructive" : monthly.level === "warning" ? "text-mark" : "text-muted-foreground"}`}>{monthly.spent.toFixed(3)} estimated credits used this month{monthly.limit == null ? "; no limit set" : ` of ${monthly.limit}`}.</p>}
+            {monthly && <p className={`text-sm ${monthly.level === "stopped" ? "text-destructive" : monthly.level === "warning" ? "text-mark" : "text-muted-foreground"}`}>US${monthly.spent.toFixed(3)} estimated AI spend this month{monthly.limit == null ? "; no limit set" : ` of US$${monthly.limit}`}.</p>}
           </div>
           <div className="grid gap-1.5 sm:max-w-xs">
             <Label htmlFor="rd">Keep scans for (days)</Label>

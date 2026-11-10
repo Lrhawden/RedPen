@@ -142,7 +142,7 @@ async function runOne(admin: JobContext["admin"], job: AiJob): Promise<"done" | 
       return "blocked";
     }
     if (e instanceof AiBlockedError) {
-      const msg = e.status === 402 ? "AI credits have run out. Top up, then press Retry." : "AI access is blocked for this workspace. Ask an admin, then press Retry.";
+      const msg = e.status === 402 ? "The Anthropic account has a billing problem. Fix it, then press Retry." : e.status === 401 ? "The AI key is missing or invalid. Ask an admin, then press Retry." : "AI access is blocked for this key. Ask an admin, then press Retry.";
       await admin.from("system_state").upsert({ key: "ai_pause", value: { status: e.status, at: new Date().toISOString() } });
       await admin.from("ai_jobs").update({ status: "failed", error: msg, locked_at: null }).eq("id", job.id);
       if (job.script_id) await admin.from("scripts").update({ status: "error", error: msg }).eq("id", job.script_id);

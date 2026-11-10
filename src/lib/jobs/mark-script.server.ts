@@ -109,7 +109,7 @@ ${JSON.stringify(guidance(c, scope))}
 Return only JSON, every question number exactly once:
 {"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":"","reason":"","calc":{"equation":"","substitution":"","stated_answer":"","stated_unit":""}}]}`;
   const initialMarkers = c.mode === "quick" ? MARKERS.slice(0, 1) : MARKERS;
-  const sceptic = { role: "Sceptic" as const, key: "markerA" as const };
+  const sceptic = { role: "Sceptic" as const, key: "sceptic" as const };
   const answerIds = markable.map((q) => c.ans.get(q.id)!.id);
   const { data: before } = answerIds.length ? await admin.from("passes").select("answer_id, role").eq("job_id", job.id).eq("pass_type", "mark").in("answer_id", answerIds) : { data: [] };
 
@@ -122,10 +122,10 @@ Return only JSON, every question number exactly once:
     const images = await cropsFor(admin, c, scope.filter((q) => q.type === "graph_diagram").map((q) => q.id), "Images are attached only for graph/diagram questions.");
     const prompt = `${sharedFor(scope)}\n${ROLES[m.role]}\nTHIS STUDENT'S TRANSCRIPT\n${JSON.stringify(transcripts)}`;
     const meta = await callModelMeta({
-      teacherId: c.teacherId, jobId: job.id, kind: "mark_script", role: m.role, model: m.role === "Sceptic" ? c.models.sceptic : c.models[m.key], profile: c.profile,
+      teacherId: c.teacherId, jobId: job.id, kind: "mark_script", role: m.role, model: c.models[m.key], profile: c.profile,
       system: "You are a careful GCSE science examiner. Reply with JSON only.",
       parts: [{ type: "text", text: prompt }, ...images], schema: markScriptSchema,
-      maxTokens: Math.min(7000, 2 * (200 + scope.reduce((n, q) => n + (q.type === "calculation" ? 240 : 160), 0))), imageDetail: "low",
+      maxTokens: Math.min(7000, 2 * (200 + scope.reduce((n, q) => n + (q.type === "calculation" ? 240 : 160), 0))),
     });
     const byNum = new Map(meta.data.answers.map((x) => [norm(x.number), x]));
     const rows = scope.map((q) => {
@@ -237,7 +237,7 @@ Return only JSON: {"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":""
     const prompt = `${shared}\nYOUR ROLE: SENIOR EXAMINER SETTLING MARKER DISAGREEMENTS. If you still cannot decide, use verdict 'unsure'.\nTHIS STUDENT'S DISPUTED ANSWERS AND MARKER VIEWS\n${JSON.stringify(list)}`;
     const refMeta = await callModelMeta({ teacherId: c.teacherId, jobId: job.id, kind: "referee", role: "Referee", model: c.models.referee, profile: c.profile,
       system: "You are a senior GCSE science examiner. Reply with JSON only.", parts: [{ type: "text", text: prompt }, ...images], schema: refereeSchema,
-      maxTokens: Math.min(5000, 2 * (200 + disputed.length * 140)), imageDetail: "low" });
+      maxTokens: Math.min(5000, 2 * (200 + disputed.length * 140)) });
     const byNum = new Map(refMeta.data.answers.map((x) => [norm(x.number), x]));
     const rows: Record<string, unknown>[] = [];
     for (const q of disputed) {

@@ -130,7 +130,7 @@ export async function readPage({ admin, job }: JobContext) {
       teacherId: job.teacher_id, jobId: job.id, kind: "read_page", role: reader.key, model: models[reader.key], profile,
       system: "You transcribe handwriting exactly. Reply with JSON only.",
       parts: [{ type: "text", text: PROMPT(layout) }, { type: "text", text: `READER ROLE\n${reader.focus}` }, ...parts],
-      schema: readPageSchema, maxTokens: Math.min(4000, 2 * (150 + scope.length * 100)), imageDetail: "low",
+      schema: readPageSchema, maxTokens: Math.min(4000, 2 * (150 + scope.length * 100)),
     });
     const map = outputMap(meta.data);
     const ids = scope.map((q) => ansByQ.get(q.id)?.id).filter((x): x is string => !!x);

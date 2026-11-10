@@ -1,7 +1,7 @@
-import type { ModelMessage } from "ai";
+import type Anthropic from "@anthropic-ai/sdk";
 
 /** A correction carries no images and does not resend the original prompt. */
-export function correctionMessages(previousReply: string, issues: string): ModelMessage[] {
+export function correctionMessages(previousReply: string, issues: string): Anthropic.Beta.BetaMessageParam[] {
   return [{
     role: "user",
     content: [{ type: "text", text: `Correct this previous reply into the required JSON.\n\nPrevious reply:\n${previousReply}\n\nValidation errors:\n${issues}\n\nReturn corrected JSON only.` }],
