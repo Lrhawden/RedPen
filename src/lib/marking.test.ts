@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calcCheck, normaliseSubstitution } from "./calcCheck";
-import { clampMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass } from "./resolveMarks";
+import { clampMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, marksDiffer } from "./resolveMarks";
 
 const p = (marks: number, exam_marks = marks, verdict: Pass["verdict"] = "partial"): Pass => ({ marks, exam_marks, verdict, reason: `r${marks}` });
 
@@ -59,4 +59,22 @@ import { estimateRequests } from "./resolveMarks";
 describe("estimateRequests", () => {
   it("thorough: 2 readers per page + 3 markers + referee + feedback", () => expect(estimateRequests("thorough", 4, 10)).toBe(130));
   it("quick: 1 reader per page + 1 marker + feedback", () => expect(estimateRequests("quick", 4, 10)).toBe(60));
+});
+
+describe("the 'markers disagreed' flag", () => {
+  it("is shown when the markers awarded different marks", () => {
+    expect(marksDiffer([{ marks: 1, exam_marks: 1 }, { marks: 0, exam_marks: 0 }, { marks: 1, exam_marks: 1 }])).toBe(true);
+    expect(reviewReasons({ refereed: true, marksDiffered: true, unsure: false, type: "short", reading: "agree", calcFail: false })).toEqual(["markers disagreed"]);
+  });
+  it("is not shown when every marker gave the same mark and the referee was called because one was unsure", () => {
+    const passes = [{ marks: 0, exam_marks: 0 }, { marks: 0, exam_marks: 0 }, { marks: 0, exam_marks: 0 }];
+    expect(marksDiffer(passes)).toBe(false);
+    expect(reviewReasons({ refereed: true, marksDiffered: marksDiffer(passes), unsure: true, type: "multiple_choice", reading: "unclear", calcFail: false })).toEqual(["AI unsure", "unclear handwriting"]);
+  });
+  it("counts a difference in exam marks alone as a disagreement", () => {
+    expect(marksDiffer([{ marks: 2, exam_marks: 2 }, { marks: 2, exam_marks: 1 }])).toBe(true);
+  });
+  it("treats a missing mark as zero", () => {
+    expect(marksDiffer([{ marks: null, exam_marks: null }, { marks: 0, exam_marks: 0 }])).toBe(false);
+  });
 });

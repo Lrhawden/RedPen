@@ -36,9 +36,15 @@ export function verdictFor(marks: number, max: number, transcription: string): E
   return "partial";
 }
 
-export function reviewReasons(o: { refereed: boolean; unsure: boolean; type: string | null; reading: string; calcFail: boolean }): string[] {
+/** Whether the markers actually awarded different marks. An answer can also reach the referee because a marker was unsure or the reading was unclear. */
+export function marksDiffer(passes: { marks: number | null; exam_marks: number | null }[]): boolean {
+  return new Set(passes.map((p) => `${p.marks ?? 0}/${p.exam_marks ?? 0}`)).size > 1;
+}
+
+export function reviewReasons(o: { refereed: boolean; marksDiffered?: boolean; unsure: boolean; type: string | null; reading: string; calcFail: boolean }): string[] {
   const r: string[] = [];
-  if (o.refereed) r.push("markers disagreed");
+  // Only say the markers disagreed when their marks differed; identical marks sent up for a second look are covered by "AI unsure" or the reading flags.
+  if (o.refereed && o.marksDiffered !== false) r.push("markers disagreed");
   if (o.unsure) r.push("AI unsure");
   if (o.type === "extended") r.push("6-mark question");
   if (o.type === "graph_diagram") r.push("graph or diagram");

@@ -8,7 +8,7 @@ import { boardRulesText, PRECEDENCE, RIGOUR, rigourOf, ROLES, TRANSCRIPT_NOTE, t
 import { maxSentences, maxWords } from "../ai/retry";
 import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
-import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict } from "../resolveMarks";
+import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict, marksDiffer } from "../resolveMarks";
 import { image } from "./read-page.server";
 import type { Admin, JobContext } from "./types";
 
@@ -60,9 +60,9 @@ const MARKERS: { role: MarkerRole; key: "markerA" | "markerB" }[] = [
 type MarkOut = { marks: number; exam_marks: number; verdict: Verdict; reason: string; calc: { substitution: string; stated_answer: string } | null };
 
 /** Final write for one answer once its marks are settled. */
-function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string }) {
+function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean }) {
   const calcFail = r.calc === "fail" && r.marks >= q.max_marks;
-  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", unsure: r.unsure, type: q.type, reading: a.reading_status, calcFail }), ...a.reading_flags];
+  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), unsure: r.unsure, type: q.type, reading: a.reading_status, calcFail }), ...a.reading_flags];
   return {
     marks: r.marks, exam_marks: r.exam_marks, reason: maxWords(r.reason, 25), agreement: r.agreement,
     verdict: verdictFor(r.marks, q.max_marks, a.transcription),
@@ -235,7 +235,7 @@ Return only JSON: {"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":""
       const { marks, exam_marks } = clampMarks(x?.marks ?? fallback.marks ?? 0, x?.exam_marks ?? fallback.exam_marks ?? 0, q.max_marks);
       const reason = maxWords(x?.reason ?? "The referee did not return this question.", 25);
       rows.push({ teacher_id: c.teacherId, job_id: job.id, answer_id: a.id, pass_type: "referee", role: "Referee", model: refMeta.model, marks, exam_marks, verdict: x?.verdict ?? "unsure", reason });
-      await admin.from("answers").update(finalRow(c, q, a, { marks, exam_marks, reason, agreement: "refereed", unsure: !x || x.verdict === "unsure" || own.some((p) => p.verdict === "unsure"), calc: a.calc_check })).eq("id", a.id);
+      await admin.from("answers").update(finalRow(c, q, a, { marks, exam_marks, reason, agreement: "refereed", marksDiffered: marksDiffer(own), unsure: !x || x.verdict === "unsure" || own.some((p) => p.verdict === "unsure"), calc: a.calc_check })).eq("id", a.id);
     }
     await admin.from("passes").delete().eq("job_id", job.id).eq("pass_type", "referee").in("answer_id", disputed.map((q) => c.ans.get(q.id)!.id));
     await admin.from("passes").insert(rows as never);
