@@ -3,13 +3,19 @@ import { readPageSchema } from "../ai/schemas";
 import { modelsFor, markingModeFor } from "../ai/profiles";
 import { combineReadings, type Reading } from "../combineReadings";
 import { needsSecondReader } from "../reader-policy";
+import jpeg from "jpeg-js";
+import { cutRows, stripHalf, stripRows, type Where } from "../answer-band";
 import type { Admin, JobContext } from "./types";
 
 const LAYOUT_TEMPLATE = "Each image is one question's answer area, labelled above it.";
 const LAYOUT_WHOLE = "Each page is split into two images, the top part then the bottom part, which overlap slightly. Don't repeat text that appears in both.";
 const FOCUS_B = "Take extra care with numbers, decimal points, powers of ten, units and symbols. Flag anything that could be read two ways.";
 
-const PROMPT = (layout: string) => `You are transcribing a student's handwritten exam answers. You are NOT marking. You have deliberately not been given the correct answers or the mark scheme: write down exactly what the student wrote, mistakes included.
+const LOCATE = `WHERE EACH QUESTION IS
+For every answer also give "where": the image that shows that question part most completely (1 = top part, 2 = bottom part), and how far down that image the question part runs. Give "top" and "bottom" as percentages of that image's height: 0 is the top edge of the image, 50 is halfway down, 100 is the bottom edge. These are not pixel positions and can never be more than 100. Start at the first printed line of that question part and end just below its answer space.`;
+const WHERE_EXAMPLE = ',"where":{"image":1,"top":0,"bottom":100}';
+
+const PROMPT = (layout: string, locate = false) => `You are transcribing a student's handwritten exam answers. You are NOT marking. You have deliberately not been given the correct answers or the mark scheme: write down exactly what the student wrote, mistakes included.
 ${layout}
 RULES
 - Copy exactly. Keep wrong numbers, wrong or missing units, spelling mistakes and missing words. Never correct, tidy or complete anything, even if you can see what they meant.
@@ -23,14 +29,18 @@ RULES
 - answer_area_visible: true only when the question's printed answer space is visible, even if it is empty. Use false when the question or its answer area is absent, cropped away, or from the wrong page.
 - Blank answer: use "" only when answer_area_visible is true and the visible answer space is empty.
 - legibility: "clear", "some_uncertain" or "illegible".
-Return only JSON: {"answers":[{"number":"","text":"","legibility":"clear","answer_area_visible":true}]}`;
+Return only JSON: {"answers":[{"number":"","text":"","legibility":"clear","answer_area_visible":true${locate ? WHERE_EXAMPLE : ""}}]}`;
 
 const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
 
-export async function image(admin: Admin, path: string): Promise<Part> {
+async function download(admin: Admin, path: string): Promise<Uint8Array> {
   const { data, error } = await admin.storage.from("crops").download(path);
   if (error || !data) throw new Error("Couldn't read an answer image");
-  const bytes = new Uint8Array(await data.arrayBuffer());
+  return new Uint8Array(await data.arrayBuffer());
+}
+
+export async function image(admin: Admin, path: string): Promise<Part> {
+  const bytes = await download(admin, path);
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return { type: "image", base64: btoa(bin), mime: "image/jpeg" };
@@ -121,7 +131,39 @@ export async function readPage({ admin, job }: JobContext) {
     return { model, map };
   };
 
-  const runScope = async (parts: Part[], layout: string, scope: Question[], suffix: string, reader: Reader): Promise<ScopeResult> => {
+  /**
+   * Whole-page reading has no answer regions, so cut each question's strip (printed question
+   * plus answer) out of the half it was read from and keep it as that question's image.
+   * A failure here must never fail the reading itself.
+   */
+  const saveStrips = async (scope: Question[], answers: { number: string; answer_area_visible: boolean; where?: Where | null | undefined }[]) => {
+    try {
+      const paths = [p.top_path, p.bottom_path];
+      const decoded = new Map<number, { width: number; height: number; data: Uint8Array }>();
+      const rows = [];
+      for (const q of scope) {
+        const found = answers.find((x) => norm(x.number) === norm(q.number));
+        const half = found?.answer_area_visible ? stripHalf(found.where) : null;
+        const source = half == null ? undefined : paths[half];
+        if (half == null || !found?.where || !source) continue;
+        let img = decoded.get(half);
+        if (!img) { img = jpeg.decode(await download(admin, source), { useTArray: true, maxMemoryUsageInMB: 512 }); decoded.set(half, img); }
+        const { y0, y1 } = stripRows(found.where, img.height);
+        const strip = jpeg.encode({ data: cutRows(img.data, img.width, y0, y1), width: img.width, height: y1 - y0 }, 82).data;
+        const path = `${job.teacher_id}/${script.id}/${q.id}_page.jpg`;
+        const { error } = await admin.storage.from("crops").upload(path, strip, { upsert: true, contentType: "image/jpeg" });
+        if (error) continue;
+        rows.push({ teacher_id: job.teacher_id, script_id: script.id, question_id: q.id, page_number: p.template_page_number ?? null, region_index: 0, image_path: path, flags: [] });
+      }
+      if (!rows.length) return;
+      await admin.from("answer_crops").delete().eq("script_id", script.id).in("question_id", rows.map((r) => r.question_id));
+      await admin.from("answer_crops").insert(rows);
+    } catch {
+      console.warn("[read] couldn't save the question strips for a page");
+    }
+  };
+
+  const runScope = async (parts: Part[], layout: string, scope: Question[], suffix: string, reader: Reader, locate = false): Promise<ScopeResult> => {
     const role = `${reader.role}${suffix}`;
     const saved = savedScope(role, scope);
     if (saved) return saved;
@@ -129,10 +171,11 @@ export async function readPage({ admin, job }: JobContext) {
     const meta = await callModelMeta({
       teacherId: job.teacher_id, jobId: job.id, kind: "read_page", role: reader.key, model: models[reader.key], profile,
       system: "You transcribe handwriting exactly. Reply with JSON only.",
-      parts: [{ type: "text", text: PROMPT(layout) }, { type: "text", text: `READER ROLE\n${reader.focus}` }, ...parts],
+      parts: [{ type: "text", text: PROMPT(layout, locate) }, ...(locate ? [{ type: "text" as const, text: LOCATE }] : []), { type: "text", text: `READER ROLE\n${reader.focus}` }, ...parts],
       schema: readPageSchema, maxTokens: Math.min(4000, 2 * (150 + scope.length * 100)),
     });
     const map = outputMap(meta.data);
+    if (locate) await saveStrips(scope, meta.data.answers);
     const ids = scope.map((q) => ansByQ.get(q.id)?.id).filter((x): x is string => !!x);
     await admin.from("passes").delete().eq("job_id", job.id).eq("pass_type", "read").eq("role", role).in("answer_id", ids);
     const rows = scope.map((q) => {
@@ -144,7 +187,8 @@ export async function readPage({ admin, job }: JobContext) {
     return { model: meta.model, map };
   };
 
-  const first = content.length ? await runScope(content, template ? LAYOUT_TEMPLATE : LAYOUT_WHOLE, expected, "", A) : { model: "", map: new Map<string, Reading>() };
+  // Without answer regions, Reader A also reports where each question is, which gives every question its own image.
+  const first = content.length ? await runScope(content, template ? LAYOUT_TEMPLATE : LAYOUT_WHOLE, expected, "", A, !template) : { model: "", map: new Map<string, Reading>() };
   let byReader = [first.map];
   let secondScope: Question[] = [];
   if (mode !== "quick") {

@@ -56,6 +56,8 @@ export const readPageSchema = z.object({
         text: z.string().nullable().optional().transform((v) => v ?? ""),
         legibility: z.enum(["clear", "some_uncertain", "illegible"]).catch("some_uncertain"),
         answer_area_visible: z.boolean(),
+        /** Whole-page reading only: where the question sits (see answer-band.ts). A malformed value is dropped, never an error. */
+        where: z.object({ image: z.coerce.number(), top: z.coerce.number(), bottom: z.coerce.number() }).nullable().optional().catch(undefined),
       }),
     )
     .default([]),
