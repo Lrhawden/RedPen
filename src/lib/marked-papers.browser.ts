@@ -1,12 +1,16 @@
-/** Browser-only: marked papers PDF (one block per question, never split) with a Unicode font. */
+/**
+ * Browser-only: marked papers PDF with a Unicode font. One block per question, never split, except an
+ * extended answer, which is shown at full width and may continue on the next page (marked-papers-layout.ts).
+ */
 import type { jsPDF as JsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
 import { effectiveMark, examMark } from "./analysis";
+import { BOTTOM, CONTENT_W as W, CROP_MAX_H, CROP_W, EXTENDED_MAX_H, MARGIN as M, MARK_W, PAGE_H, fitImage, flowPieces, isExtendedAnswer, needsNewPage } from "./marked-papers-layout";
 import { PDF_FONT } from "./pdf-fonts";
 import { addPdfFonts } from "./pdf-fonts.browser";
 
 export interface PaperOptions { feedbackOnly: boolean; attachOriginals: boolean }
-interface Q { id: string; number: string; max_marks: number; question_text: string }
+interface Q { id: string; number: string; max_marks: number; question_text: string; type?: string | null }
 interface Ctx { title: string; className: string; rigour: string; questions: Q[]; maxMarks: number }
 interface StudentScript {
   name: string;
@@ -16,7 +20,7 @@ interface StudentScript {
   www: string; ebi: string;
 }
 
-const PAGE_H = 297, M = 15, W = 180, BOTTOM = PAGE_H - 15, MARK_W = 22, CROP_W = W - MARK_W - 4, CROP_MAX_H = 70;
+const LINE_H = 4.6;
 async function newDoc(): Promise<JsPDF> {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
@@ -33,7 +37,6 @@ async function loadImg(bucket: string, path: string): Promise<Img | null> {
   bmp.close();
   return img;
 }
-const fit = (i: Img) => { let w = CROP_W, h = (i.h / i.w) * w; if (h > CROP_MAX_H) { h = CROP_MAX_H; w = (i.w / i.h) * h; } return { w, h }; };
 
 const GREEN: [number, number, number] = [225, 241, 228], AMBER: [number, number, number] = [252, 239, 214], RED: [number, number, number] = [250, 224, 222], GREY: [number, number, number] = [110, 110, 110], INK: [number, number, number] = [30, 34, 40];
 
@@ -76,25 +79,52 @@ async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperO
     const imgs = (await Promise.all(s.crops.filter((c) => c.question_id === q.id).sort((x, z) => (x.region_index ?? 0) - (z.region_index ?? 0)).map((c) => loadImg("crops", c.path)))).filter((i): i is Img => !!i);
     doc.setFontSize(8); const qLines = (doc.splitTextToSize(`${q.number}  ${q.question_text}`.trim(), CROP_W) as string[]).slice(0, 3);
     const notFound = a.reading_status === "not_found" && a.teacher_marks == null;
-    doc.setFontSize(10); const tLines = notFound ? (doc.splitTextToSize("Answer not found — teacher check required", CROP_W) as string[]) : imgs.length ? [] : (doc.splitTextToSize(a.transcription || "(no answer)", CROP_W) as string[]);
+    const extended = isExtendedAnswer(q);
+    // An extended answer has the whole width; a short one leaves room for the mark box beside it.
+    const answerW = extended ? W : CROP_W;
+    doc.setFontSize(10); const tLines = notFound ? (doc.splitTextToSize("Answer not found — teacher check required", answerW) as string[]) : imgs.length ? [] : (doc.splitTextToSize(a.transcription || "(no answer)", answerW) as string[]);
     const fbText = a.feedback.trim(); const kw = a.keyword.trim();
     doc.setFontSize(9); const fbLines = fbText ? (doc.splitTextToSize(fbText, W - 6) as string[]) : [];
     const kwLines = kw ? (doc.splitTextToSize(kw, W - 6) as string[]) : [];
-    const sizes = imgs.map(fit);
-    const answerH = (imgs.length ? sizes.reduce((n, z) => n + z.h + 2, 0) : 0) + (imgs.length && !tLines.length ? 0 : tLines.length * 4.6 + 2);
+    const sizes = imgs.map((i) => fitImage(i.w, i.h, answerW, extended ? EXTENDED_MAX_H : CROP_MAX_H));
     const fbH = fbLines.length || kwLines.length ? 6 + (fbLines.length + kwLines.length) * 4.2 : 0;
-    const blockH = qLines.length * 3.6 + 2 + Math.max(answerH, opt.feedbackOnly ? 0 : 14) + (fbH ? fbH + 2 : 0) + 6;
-    if (y + blockH > BOTTOM && y > M + 1) { doc.addPage(); y = M; }
-
-    doc.setFont(PDF_FONT, "normal"); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(qLines, M, y + 3); y += qLines.length * 3.6 + 2;
-    const top = y;
-    if (imgs.length) for (const [i, im] of imgs.entries()) { const z = sizes[i]!; doc.addImage(im.data, im.fmt, M, y, z.w, z.h, undefined, "NONE"); y += z.h + 2; }
-    if (tLines.length) { doc.setFontSize(10); doc.setTextColor(...INK); doc.text(tLines, M, y + 4); y += tLines.length * 4.6 + 2; }
-    if (!opt.feedbackOnly && !notFound) {
+    const showMark = !opt.feedbackOnly && !notFound;
+    const markBox = (top: number) => {
       const m = effectiveMark(a);
       doc.setFillColor(...(m >= q.max_marks ? GREEN : m === 0 ? RED : AMBER)); doc.roundedRect(M + W - MARK_W, top, MARK_W, 14, 2, 2, "F");
       doc.setTextColor(...INK); doc.setFont(PDF_FONT, "bold"); doc.setFontSize(13); doc.text(`${m} / ${q.max_marks}`, M + W - MARK_W / 2, top + 9, { align: "center" });
-      y = Math.max(y, top + 14);
+    };
+    const questionText = () => { doc.setFont(PDF_FONT, "normal"); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(qLines, M, y + 3); };
+
+    if (extended) {
+      // The mark box sits beside the question text, so the answer below can use the full width.
+      const headH = Math.max(qLines.length * 3.6 + 2, showMark ? 16 : 0);
+      const pieces = [...sizes.map((z) => z.h + 2), ...tLines.map(() => LINE_H)];
+      // The heading stays with the first piece of the answer; the rest continues onto the next page as needed.
+      if (needsNewPage(y, headH + (pieces[0] ?? 0))) { doc.addPage(); y = M; }
+      questionText();
+      if (showMark) markBox(y);
+      y += headH;
+      const { placed, end } = flowPieces(pieces, y);
+      doc.setFont(PDF_FONT, "normal"); doc.setFontSize(10); doc.setTextColor(...INK);
+      for (const [i, p] of placed.entries()) {
+        if (p.newPage) doc.addPage();
+        const im = imgs[i];
+        if (im) { const z = sizes[i]!; doc.addImage(im.data, im.fmt, M, p.y, z.w, z.h, undefined, "NONE"); }
+        else doc.text(tLines[i - imgs.length]!, M, p.y + 4);
+      }
+      y = end + (tLines.length ? 2 : 0);
+      if (fbH && needsNewPage(y, fbH + 2)) { doc.addPage(); y = M; }
+    } else {
+      const answerH = (imgs.length ? sizes.reduce((n, z) => n + z.h + 2, 0) : 0) + (imgs.length && !tLines.length ? 0 : tLines.length * LINE_H + 2);
+      const blockH = qLines.length * 3.6 + 2 + Math.max(answerH, opt.feedbackOnly ? 0 : 14) + (fbH ? fbH + 2 : 0) + 6;
+      if (needsNewPage(y, blockH)) { doc.addPage(); y = M; }
+
+      questionText(); y += qLines.length * 3.6 + 2;
+      const top = y;
+      if (imgs.length) for (const [i, im] of imgs.entries()) { const z = sizes[i]!; doc.addImage(im.data, im.fmt, M, y, z.w, z.h, undefined, "NONE"); y += z.h + 2; }
+      if (tLines.length) { doc.setFontSize(10); doc.setTextColor(...INK); doc.text(tLines, M, y + 4); y += tLines.length * LINE_H + 2; }
+      if (showMark) { markBox(top); y = Math.max(y, top + 14); }
     }
     if (fbH) {
       y += 1;
