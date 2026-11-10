@@ -51,3 +51,17 @@ describe("a reply cut off at its output cap", () => {
     expect(requests[2]!.max_tokens).toBe(requests[1]!.max_tokens);
   });
 });
+
+describe("a part marked for caching", () => {
+  beforeEach(() => { requests.length = 0; replies.length = 0; logged.length = 0; process.env["ANTHROPIC_API_KEY"] = "test"; });
+
+  it("is sent with a cache marker on that block only", async () => {
+    replies.push({ stop_reason: "end_turn", text: '{"a":1}' });
+    await callModel({ ...args, parts: [{ type: "text", text: "the whole mark scheme", cache: true }, { type: "text", text: "this student" }] });
+    expect(requests[0]!.messages[0]!.content).toEqual([
+      { type: "text", text: "the whole mark scheme", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "this student" },
+    ]);
+  });
+});
+

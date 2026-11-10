@@ -1,5 +1,6 @@
 import { callModel, callModelMeta, type Part } from "../ai/call-model.server";
 import { markingOutputTokens } from "../ai/output-limits";
+import { guidanceForFeedback, scopedMarkingSuffix, sharedMarkingPrefix } from "../marking-prompt";
 import { modelsFor, markingModeFor, type MarkingMode, type ModelProfile, type ProfileModels } from "../ai/profiles";
 import { standardNeedsSceptic } from "../marking-policy";
 import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
@@ -92,23 +93,9 @@ export async function markScript({ admin, job }: JobContext) {
   const qs = c.qs.filter((q) => c.ans.has(q.id));
   const auto = autoDecisions(qs, c.ans);
   const markable = qs.filter((q) => !["not_found", "blank_auto"].includes(c.ans.get(q.id)!.reading_status) && !auto.has(q.id));
-  const sharedFor = (scope: Q[]) => `${header(c)}
-${PRECEDENCE}
-${TRANSCRIPT_NOTE}
-For every question give two marks:
-- marks: the mark at this class's rigour
-- exam_marks: what a ${c.board} examiner would award applying the board rules strictly
-At exam-strict rigour these are the same. exam_marks can never be higher than marks.
-- Blank answer in a visible answer area: verdict "unattempted", 0 marks. Missing and automatically handled areas are excluded before marking.
-- Unreadable, or genuinely unsure which marking points are met: verdict "unsure" with your best-estimate marks.
-- verdict describes marks: "correct" = full marks, "partial" = some marks, "incorrect" = attempted but 0.
-- Marks are whole numbers from 0 to max_marks.
-- reason: at most 25 words naming the marking points awarded and missed.
-- Include calc only for calculation questions: the equation, substitution exactly as written, stated final answer and unit. Omit calc otherwise.
-QUESTIONS, MARK SCHEME AND GUIDANCE
-${JSON.stringify(guidance(c, scope))}
-Return only JSON, every question number exactly once:
-{"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":"","reason":"","calc":{"equation":"","substitution":"","stated_answer":"","stated_unit":""}}]}`;
+  // The whole paper goes first and is identical for every script and marker, so it can be cached.
+  // Only what follows it (which questions, which role, this student's answers) changes.
+  const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, board: c.board, guidance: guidance(c, c.qs) });
   const initialMarkers = c.mode === "quick" ? MARKERS.slice(0, 1) : MARKERS;
   const sceptic = { role: "Sceptic" as const, key: "sceptic" as const };
   const answerIds = markable.map((q) => c.ans.get(q.id)!.id);
@@ -121,11 +108,11 @@ Return only JSON, every question number exactly once:
     if (saved.length === scope.length && new Set(saved.map((p) => p.answer_id)).size === scope.length && scopeIds.every((id) => saved.some((p) => p.answer_id === id))) return;
     const transcripts = scope.map((q) => { const a = c.ans.get(q.id)!; return { number: q.number, student_wrote: a.transcription, reading: a.reading_status }; });
     const images = await cropsFor(admin, c, scope.filter((q) => q.type === "graph_diagram").map((q) => q.id), "Images are attached only for graph/diagram questions.");
-    const prompt = `${sharedFor(scope)}\n${ROLES[m.role]}\nTHIS STUDENT'S TRANSCRIPT\n${JSON.stringify(transcripts)}`;
+    const suffix = scopedMarkingSuffix(ROLES[m.role], scope.map((q) => q.number), transcripts);
     const meta = await callModelMeta({
       teacherId: c.teacherId, jobId: job.id, kind: "mark_script", role: m.role, model: c.models[m.key], profile: c.profile,
       system: "You are a careful GCSE science examiner. Reply with JSON only.",
-      parts: [{ type: "text", text: prompt }, ...images], schema: markScriptSchema,
+      parts: [{ type: "text", text: shared, cache: true }, { type: "text", text: suffix }, ...images], schema: markScriptSchema,
       maxTokens: markingOutputTokens(2 * (200 + scope.reduce((n, q) => n + (q.type === "calculation" ? 240 : 160), 0))),
     });
     const byNum = new Map(meta.data.answers.map((x) => [norm(x.number), x]));
@@ -274,7 +261,7 @@ For each supplied question return:
 - keyword: if the wording was imprecise, the precise scientific term(s) to use; otherwise "".
 Also return www (2 points) and ebi (2 points), each at most 20 words, naming the question and physics idea where relevant.
 FULL QUESTIONS, MARK SCHEME AND GUIDANCE
-${JSON.stringify(guidance(c, markable))}
+${JSON.stringify(guidance(c, guidanceForFeedback(markable, items)))}
 Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":["",""],"ebi":["",""]}`;
   const prompt = `${shared}\nYOUR ROLE: GCSE SCIENCE TEACHER WRITING SHORT, KIND, PRECISE PRINTED FEEDBACK.\nTHIS STUDENT'S ANSWERS BELOW FULL EXAM MARKS\n${JSON.stringify(items)}`;
   let out: { questions: { number: string; feedback: string; keyword: string }[]; www: string[]; ebi: string[] } = { questions: [], www: [], ebi: [] };

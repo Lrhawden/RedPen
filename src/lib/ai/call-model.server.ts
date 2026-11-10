@@ -13,7 +13,12 @@ const THINKING_ROOM = 12_000;
 /** If a safety classifier declines a request, let the API re-run it on the model Anthropic recommends. */
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
-export type Part = { type: "text"; text: string } | { type: "image"; base64: string; mime: "image/jpeg" | "image/png" | "image/gif" | "image/webp" };
+/**
+ * `cache` marks the end of a stretch that is identical across many requests (a paper's mark scheme,
+ * say). Everything up to and including that block is then re-read at the cache rate. Put only
+ * unchanging text before it: one differing character earlier in the request defeats it.
+ */
+export type Part = { type: "text"; text: string; cache?: boolean } | { type: "image"; base64: string; mime: "image/jpeg" | "image/png" | "image/gif" | "image/webp" };
 
 export interface CallModelArgs<T> {
   teacherId: string;
@@ -157,7 +162,7 @@ export async function callModelMeta<T>(args: CallModelArgs<T>): Promise<{ data: 
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const content = args.parts.map((p) =>
     p.type === "text"
-      ? { type: "text" as const, text: p.text }
+      ? { type: "text" as const, text: p.text, ...(p.cache ? { cache_control: { type: "ephemeral" as const } } : {}) }
       : { type: "image" as const, source: { type: "base64" as const, media_type: p.mime, data: p.base64 } },
   );
   const messages: Messages = [{ role: "user", content }];
