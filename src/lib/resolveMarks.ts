@@ -25,6 +25,11 @@ export function resolveMarks(passes: Pass[], readingStatus: string): Resolved {
   const ms = passes.map((p) => p.marks);
   const spread = Math.max(...ms) - Math.min(...ms);
   const m = majority(ms), e = majority(passes.map((p) => p.exam_marks));
+  // Every marker gave the same mark and exam mark: there is nothing for a referee to settle, even if one of them
+  // was unsure. The answer is still flagged "AI unsure" for the teacher, because that flag comes from the verdicts.
+  if (legible && spread === 0 && new Set(passes.map((p) => p.exam_marks)).size === 1) {
+    return { dispute: false, marks: ms[0]!, exam_marks: Math.min(passes[0]!.exam_marks, ms[0]!), reason: passes[0]!.reason, agreement: "unanimous" };
+  }
   if (!unsure && legible && spread === 0 && e !== undefined) return { dispute: false, marks: ms[0]!, exam_marks: Math.min(e, ms[0]!), reason: passes[0]!.reason, agreement: "unanimous" };
   if (!unsure && legible && m !== undefined && spread <= 1 && e !== undefined) return { dispute: false, marks: m, exam_marks: Math.min(m, e), reason: passes.find((p) => p.marks === m)!.reason, agreement: "majority" };
   return { dispute: true };
