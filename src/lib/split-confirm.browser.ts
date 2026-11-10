@@ -2,6 +2,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Assessment, Batch, BatchPage, Paper, PaperPage, Question, Region } from "./data";
 import { CONTEXT_WIDTH, bandRows, hasIdentityBand, wholePageBands } from "./answer-images";
+import { NO_READING_JOBS_MESSAGE, partitionScriptsByReadingJobs } from "./split-status";
 import { alignedRegion, autoBlankCrop, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
@@ -149,7 +150,10 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
   const seen = new Set<string>();
   const unique = jobs.filter((j) => { const k = `${j.scriptId}:${j.payload["script_page_id"]}`; return seen.has(k) ? false : (seen.add(k), true); });
   await enqueue(unique);
-  if (scriptIds.length) await supabase.from("scripts").update({ status: "reading" }).in("id", scriptIds);
+  // A script none of whose pages produced a reading job would wait in "reading" for ever. Say so instead.
+  const statuses = partitionScriptsByReadingJobs(scriptIds, unique);
+  if (statuses.error.length) await supabase.from("scripts").update({ status: "error", error: NO_READING_JOBS_MESSAGE }).in("id", statuses.error);
+  if (statuses.reading.length) await supabase.from("scripts").update({ status: "reading", error: null }).in("id", statuses.reading);
   await supabase.from("batches").update({ status: "confirmed" }).eq("id", batch.id);
   return { scripts: scriptIds.length, jobs: unique.length };
 }
