@@ -1,29 +1,34 @@
-# Welcome to your Lovable project
+# ScanMark
 
-This project was built with [Lovable](https://lovable.dev).
+AI marking for GCSE science: scan a class set of papers and get them back marked, with feedback under every question.
 
-## Build with Lovable
+## How it is put together
 
-Open your project in the [Lovable editor](https://lovable.dev) and keep building.
+- **App:** TanStack Start (React, TypeScript, Tailwind), built with Vite.
+- **Data, files and sign-in:** Supabase.
+- **AI reading and marking:** Anthropic's API (Claude). Each AI job has its own model setting in `src/lib/ai/profiles.ts`.
+- **Hosting:** Netlify. See `netlify.toml`.
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: connect the project to GitHub and every change made in Lovable is committed straight to your repository.
-- **Full ownership**: this code is yours. Push to your repository and your changes sync back into Lovable, ready for your next prompt.
+`AGENTS.md` describes the architecture in more detail.
 
-## Development
+## Run it locally
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+You need [Bun](https://bun.sh) (or Node.js 22 with npm).
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+bun install
+cp .env.example .env   # then fill in the values
+bun run dev
 ```
 
-## Built with
+Other commands: `bun run test` (unit tests), `bun run build` (production build), `bun run lint`.
 
-- TanStack Start
-- TypeScript
-- React
-- Tailwind CSS
+## Set up a fresh Supabase project
+
+Paste the whole of `supabase/setup.sql` into the Supabase SQL Editor and run it once. It creates the tables, access rules and storage buckets, and limits sign-up to the administrator emails listed at the end of the file.
+
+Then, under Authentication > URL Configuration, set the Site URL to the address the app is hosted at.
+
+## Deploy
+
+Netlify builds and deploys from this repository using `netlify.toml`. The secrets it needs are listed in `.env.example`; add them under Project configuration > Environment variables in Netlify. They are never stored in this repository.

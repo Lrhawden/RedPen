@@ -20,7 +20,7 @@ export function appOrigin(): string {
 }
 
 export async function chainWorker(admin: Admin, depth: number): Promise<void> {
-  const secret = process.env["LOVABLE_CRON_SECRET"];
+  const secret = process.env["CRON_SECRET"];
   if (!secret) throw new Error("Worker configuration missing");
   const { error } = await admin.rpc("chain_worker", {
     p_url: `${appOrigin()}${WORKER_PATH}`,
