@@ -78,7 +78,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const nextNumber = (sid: string) => Math.max(0, ...(groups.get(sid) ?? []).map((p) => p.template_page_number ?? 0)) + 1;
   const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: nextNumber(sid), flags: [] });
 
-  // Pages printed by ScanMark carry their own page number. Ordinary pages are in whatever order the files arrived, so ask.
+  // Pages printed by Test-Marking carry their own page number. Ordinary pages are in whatever order the files arrived, so ask.
   const canSort = (list: Page[]) => paper.layout_mode === "whole_page" && list.length > 1 && list.length <= MAX_PAGES_TO_ORDER && list.every((p) => p.kind === "answer");
   async function sortByQuestion(sid: string, list: Page[], quiet = false) {
     if (!canSort(list)) return;

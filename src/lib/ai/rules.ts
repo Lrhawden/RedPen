@@ -1,4 +1,4 @@
-/** Marking rules shared by markers, referee and feedback. Exact wording from the ScanMark brief. */
+/** Marking rules shared by markers, referee and feedback. Exact wording from the Test-Marking brief. */
 export const COMMON_RULES = [
   "Mark positively: credit what the student has shown they know. Do not deduct for things beyond the marking points.",
   "Apply exactly the same standard to every script.",

@@ -11,9 +11,9 @@ export const Route = createFileRoute("/")({
   },
   head: () => ({
     meta: [
-      { title: "ScanMark — AI marking for GCSE science" },
+      { title: "Test-Marking — AI marking for GCSE science" },
       { name: "description", content: "Scan a class set of GCSE science papers and get them back marked, with feedback under every question." },
-      { property: "og:title", content: "ScanMark — AI marking for GCSE science" },
+      { property: "og:title", content: "Test-Marking — AI marking for GCSE science" },
       { property: "og:description", content: "Scan a class set of GCSE science papers and get them back marked, with feedback under every question." },
     ],
   }),
@@ -33,7 +33,7 @@ function Landing() {
             Scan the pile.<br />Get it back <span className="text-mark italic">marked</span>.
           </h1>
           <p className="mt-6 max-w-md text-lg text-muted-foreground">
-            ScanMark reads handwritten GCSE science papers, marks every answer against the mark scheme, and flags anything it's unsure of for you to check.
+            Test-Marking reads handwritten GCSE science papers, marks every answer against the mark scheme, and flags anything it's unsure of for you to check.
           </p>
           <div className="mt-8 flex gap-3">
             <Button asChild size="lg"><Link to="/auth">Get started</Link></Button>

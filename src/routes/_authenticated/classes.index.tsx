@@ -8,7 +8,7 @@ import { ClassDialog } from "@/components/ClassDialog";
 import { classesQuery, RIGOUR_OPTIONS } from "@/lib/data";
 
 export const Route = createFileRoute("/_authenticated/classes/")({
-  head: () => ({ meta: [{ title: "Classes — ScanMark" }, { name: "description", content: "Your classes and students." }, { property: "og:title", content: "Classes — ScanMark" }, { property: "og:description", content: "Your classes and students." }] }),
+  head: () => ({ meta: [{ title: "Classes — Test-Marking" }, { name: "description", content: "Your classes and students." }, { property: "og:title", content: "Classes — Test-Marking" }, { property: "og:description", content: "Your classes and students." }] }),
   loader: ({ context }) => context.queryClient.ensureQueryData(classesQuery),
   component: Classes,
 });

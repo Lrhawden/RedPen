@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/AppShell";
 import { classesQuery, profileQuery } from "@/lib/data";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
-  head: () => ({ meta: [{ title: "Dashboard — ScanMark" }, { name: "description", content: "Your ScanMark overview." }, { property: "og:title", content: "Dashboard — ScanMark" }, { property: "og:description", content: "Your ScanMark overview." }] }),
+  head: () => ({ meta: [{ title: "Dashboard — Test-Marking" }, { name: "description", content: "Your Test-Marking overview." }, { property: "og:title", content: "Dashboard — Test-Marking" }, { property: "og:description", content: "Your Test-Marking overview." }] }),
   loader: ({ context }) => context.queryClient.ensureQueryData(classesQuery),
   component: Dashboard,
 });

@@ -22,7 +22,7 @@ export type PaperJob = keyof typeof PAPER_MODELS;
 
 /** Jobs that run when a student's pages are uploaded, before any reading. */
 export const INTAKE_MODELS = {
-  /** Puts the uploaded pages into question order when they were not printed by ScanMark. */
+  /** Puts the uploaded pages into question order when they were not printed by Test-Marking. */
   pageOrder: CLAUDE.haiku,
 } as const satisfies Record<string, ClaudeModel>;
 

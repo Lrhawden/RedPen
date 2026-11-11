@@ -15,10 +15,10 @@ export const Route = createFileRoute("/auth")({
   },
   head: () => ({
     meta: [
-      { title: "Sign in — ScanMark" },
-      { name: "description", content: "Sign in to ScanMark to mark your class sets." },
-      { property: "og:title", content: "Sign in — ScanMark" },
-      { property: "og:description", content: "Sign in to ScanMark to mark your class sets." },
+      { title: "Sign in — Test-Marking" },
+      { name: "description", content: "Sign in to Test-Marking to mark your class sets." },
+      { property: "og:title", content: "Sign in — Test-Marking" },
+      { property: "og:description", content: "Sign in to Test-Marking to mark your class sets." },
     ],
   }),
   component: AuthPage,
@@ -107,7 +107,7 @@ function AuthPage() {
           )}
           <p className="mt-6 text-center text-sm text-muted-foreground">
             {mode === "signin" ? (
-              <>New to ScanMark? <button className="font-medium text-primary" onClick={() => { setMode("signup"); setSent(null); }}>Create an account</button></>
+              <>New to Test-Marking? <button className="font-medium text-primary" onClick={() => { setMode("signup"); setSent(null); }}>Create an account</button></>
             ) : (
               <button className="font-medium text-primary" onClick={() => { setMode("signin"); setSent(null); }}>Back to sign in</button>
             )}

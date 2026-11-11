@@ -30,7 +30,7 @@ export function Onboarding({ profile }: { profile: Profile }) {
         <div className="mb-8 flex justify-center"><Logo /></div>
         <form onSubmit={submit} className="paper grid gap-5 p-6 sm:p-8">
           <div>
-            <h1 className="text-2xl font-medium">Welcome to ScanMark</h1>
+            <h1 className="text-2xl font-medium">Welcome to Test-Marking</h1>
             <p className="mt-1 text-sm text-muted-foreground">Two quick details and you're ready.</p>
           </div>
           <div className="grid gap-1.5">

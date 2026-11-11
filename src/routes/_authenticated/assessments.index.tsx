@@ -13,7 +13,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { assessmentsQuery, classesQuery, papersQuery, profileQuery } from "@/lib/data";
 
 export const Route = createFileRoute("/_authenticated/assessments/")({
-  head: () => ({ meta: [{ title: "Assessments — ScanMark" }, { name: "description", content: "Link a class to a paper, print sheets and upload scans." }, { property: "og:title", content: "Assessments — ScanMark" }, { property: "og:description", content: "Link a class to a paper, print sheets and upload scans." }] }),
+  head: () => ({ meta: [{ title: "Assessments — Test-Marking" }, { name: "description", content: "Link a class to a paper, print sheets and upload scans." }, { property: "og:title", content: "Assessments — Test-Marking" }, { property: "og:description", content: "Link a class to a paper, print sheets and upload scans." }] }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(assessmentsQuery),
     context.queryClient.ensureQueryData(classesQuery),

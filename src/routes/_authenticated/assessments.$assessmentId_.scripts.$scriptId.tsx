@@ -22,7 +22,7 @@ import { kickWorker, remarkScript, rewriteFeedback } from "@/lib/jobs.functions"
 import { recalcScript, scriptReviewQuery, type ReviewAnswer, type ScriptReview } from "@/lib/review";
 
 export const Route = createFileRoute("/_authenticated/assessments/$assessmentId_/scripts/$scriptId")({
-  head: () => ({ meta: [{ title: "Review script — ScanMark" }, { name: "description", content: "Check the AI's marks, readings and feedback for one student." }, { property: "og:title", content: "Review script — ScanMark" }, { property: "og:description", content: "Check the AI's marks, readings and feedback for one student." }] }),
+  head: () => ({ meta: [{ title: "Review script — Test-Marking" }, { name: "description", content: "Check the AI's marks, readings and feedback for one student." }, { property: "og:title", content: "Review script — Test-Marking" }, { property: "og:description", content: "Check the AI's marks, readings and feedback for one student." }] }),
   loader: async ({ context, params }) => {
     const a = await context.queryClient.ensureQueryData(assessmentQuery(params.assessmentId));
     if (!a) throw notFound();

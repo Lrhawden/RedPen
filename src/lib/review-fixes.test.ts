@@ -19,14 +19,14 @@ describe("booklet identity exclusions", () => {
     expect(b.top.to).toBeGreaterThan(b.bottom.from);
   });
 });
-describe("ordinary pages, not printed by ScanMark", () => {
+describe("ordinary pages, not printed by Test-Marking", () => {
   it("are sent whole, so a question number printed at the top of the page is kept", () => {
     const b = wholePageBands(false);
     expect(b.top.from).toBe(0);
     expect(b.bottom.to).toBe(1);
     expect(b.top.to).toBeGreaterThan(b.bottom.from);
   });
-  it("a set with no ScanMark page stamp has no identity band", () => {
+  it("a set with no Test-Marking page stamp has no identity band", () => {
     expect(hasIdentityBand(["answer", "answer"])).toBe(false);
     expect(hasIdentityBand([])).toBe(false);
   });

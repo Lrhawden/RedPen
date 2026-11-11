@@ -24,7 +24,9 @@ interface StudentScript {
 
 const PAGE_W = 210;
 const INK: [number, number, number] = [26, 26, 26];
-const APP_NAME = "ScanMark";
+const APP_NAME = "Test-Marking";
+// The PDF producer field only has room for the 11 characters of "jsPDF x.y.z", so it gets the name without the hyphen.
+const PRODUCER_NAME = "TestMarking";
 
 async function newDoc(): Promise<JsPDF> {
   const { jsPDF } = await import("jspdf");
@@ -167,7 +169,7 @@ export async function loadAuthor(): Promise<string> {
 /** Sets the details shown under File, Info and returns the finished file. */
 function finish(doc: JsPDF, title: string, author: string | undefined): Uint8Array {
   doc.setProperties({ title, creator: APP_NAME, ...(author ? { author } : {}) });
-  return setPdfProducer(new Uint8Array(doc.output("arraybuffer")), APP_NAME);
+  return setPdfProducer(new Uint8Array(doc.output("arraybuffer")), PRODUCER_NAME);
 }
 
 /** Loads everything needed for the marked papers. */

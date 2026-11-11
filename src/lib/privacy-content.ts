@@ -3,7 +3,7 @@ export const PRIVACY_UPDATED = "10 November 2026";
 export const CONTACT = "L Hawden — scirevisionlm@gmail.com";
 export interface Section { title: string; items: string[] }
 export const PRIVACY_SECTIONS: Section[] = [
-  { title: "What ScanMark processes and why", items: [
+  { title: "What Test-Marking processes and why", items: [
     "Teacher accounts (name, school, email) so you can sign in and keep your work private.",
     "Class lists (student names and optional candidate numbers) so scripts can be matched to students and returned.",
     "Scans of students' written answers, cut into per-question images for template papers or overlapping page sections for answer booklets, so the handwriting can be read and marked.",
@@ -12,14 +12,14 @@ export const PRIVACY_SECTIONS: Section[] = [
   ] },
   { title: "Who processes the data", items: [
     "Supabase (database, file storage and sign-in): stores all of the above in private storage. Each teacher can only reach their own data.",
-    "Anthropic (Claude AI models) receives requests directly from ScanMark. Readers receive per-question answer images or overlapping page sections, and question numbers. Pages printed by ScanMark are sent without their identity header and footer; pages not printed by ScanMark are sent whole, and are also sent once, with the question numbers only, to put them in order; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
-    "ScanMark has no separate data-retention arrangement with Anthropic, so Anthropic's standard commercial API terms on retention and model training apply. If one Claude model declines a request on safety grounds, Anthropic may answer it with another of its own models. The operator must confirm those terms before using real student data.",
-    "Postmark, only if the school uses scan by email: it receives the emailed scan and passes it straight to ScanMark.",
+    "Anthropic (Claude AI models) receives requests directly from Test-Marking. Readers receive per-question answer images or overlapping page sections, and question numbers. Pages printed by Test-Marking are sent without their identity header and footer; pages not printed by Test-Marking are sent whole, and are also sent once, with the question numbers only, to put them in order; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
+    "Test-Marking has no separate data-retention arrangement with Anthropic, so Anthropic's standard commercial API terms on retention and model training apply. If one Claude model declines a request on safety grounds, Anthropic may answer it with another of its own models. The operator must confirm those terms before using real student data.",
+    "Postmark, only if the school uses scan by email: it receives the emailed scan and passes it straight to Test-Marking.",
     "Hosting region: to be confirmed with the operator before use with real student data.",
   ] },
   { title: "Student names and AI", items: [
-    "Class lists and student identity fields are not included in AI requests. ScanMark-generated identity bands are removed from the page sections sent for reading. Pages not printed by ScanMark are sent whole, so a page that shows a student's name must be left out or have the name covered before it is uploaded. Template regions must exclude identity boxes.",
-    "A name written inside an answer area, or anywhere on a page not printed by ScanMark, could still be visible to the AI. Teachers must check pages for personal details before processing. Readers are instructed not to copy personal details, and matching student names are removed from returned transcriptions before saving.",
+    "Class lists and student identity fields are not included in AI requests. Test-Marking-generated identity bands are removed from the page sections sent for reading. Pages not printed by Test-Marking are sent whole, so a page that shows a student's name must be left out or have the name covered before it is uploaded. Template regions must exclude identity boxes.",
+    "A name written inside an answer area, or anywhere on a page not printed by Test-Marking, could still be visible to the AI. Teachers must check pages for personal details before processing. Readers are instructed not to copy personal details, and matching student names are removed from returned transcriptions before saving.",
     "No images, transcriptions or prompts are written to logs. Only usage figures (tokens, time, cost) are recorded.",
   ] },
   { title: "How long data is kept", items: [
@@ -52,7 +52,7 @@ export async function dpiaPdf(): Promise<Uint8Array> {
     const lines = doc.splitTextToSize(t, W - indent) as string[]; need(lines.length * size * 0.45 + 2);
     doc.text(lines, M + indent, y); y += lines.length * size * 0.45 + 2;
   };
-  para("ScanMark — DPIA summary", 18, "bold"); para(`For the school's data protection officer · ${PRIVACY_UPDATED}`, 9); y += 4;
+  para("Test-Marking — DPIA summary", 18, "bold"); para(`For the school's data protection officer · ${PRIVACY_UPDATED}`, 9); y += 4;
   for (const s of PRIVACY_SECTIONS) { y += 2; para(s.title, 12, "bold"); for (const i of s.items) para(`•  ${i}`, 10, "normal", 2); }
   y += 2; para("Risks and how they are reduced", 12, "bold");
   for (const r of DPIA_RISKS) { para(r.risk, 10, "bold", 2); para(r.mitigation, 10, "normal", 4); }

@@ -40,12 +40,12 @@ describe("the PDF producer field", () => {
   const bytes = () => new Uint8Array(new jsPDF().text("x", 10, 10).output("arraybuffer"));
   const ascii = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join("");
   it("replaces jsPDF's name without moving a byte", () => {
-    const before = bytes(), after = setPdfProducer(before, "ScanMark");
+    const before = bytes(), after = setPdfProducer(before, "TestMarking");
     expect(ascii(before)).toMatch(/\/Producer \(jsPDF [\d.]+\)/);
-    expect(ascii(after)).toMatch(/\/Producer \(ScanMark\) *\n/);
+    expect(ascii(after)).toMatch(/\/Producer \(TestMarking\) *\n/);
     expect(ascii(after)).not.toContain("jsPDF");
     expect(after.length).toBe(before.length);
-    expect(ascii(after).replace(/\/Producer \(ScanMark\) */, "")).toBe(ascii(before).replace(/\/Producer \(jsPDF [\d.]+\)/, ""));
+    expect(ascii(after).replace(/\/Producer \(TestMarking\) */, "")).toBe(ascii(before).replace(/\/Producer \(jsPDF [\d.]+\)/, ""));
   });
   it("leaves the file alone when the name will not fit or is not plain text", () => {
     const before = bytes();
@@ -54,6 +54,6 @@ describe("the PDF producer field", () => {
   });
   it("leaves a file with no producer alone", () => {
     const other = new TextEncoder().encode("%PDF-1.3 nothing here");
-    expect(setPdfProducer(other, "ScanMark")).toBe(other);
+    expect(setPdfProducer(other, "TestMarking")).toBe(other);
   });
 });

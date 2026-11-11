@@ -15,7 +15,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { classQuery, RIGOUR_OPTIONS, studentsQuery, type Student } from "@/lib/data";
 
 export const Route = createFileRoute("/_authenticated/classes/$classId")({
-  head: () => ({ meta: [{ title: "Class — ScanMark" }, { name: "description", content: "Students in this class." }, { property: "og:title", content: "Class — ScanMark" }, { property: "og:description", content: "Students in this class." }] }),
+  head: () => ({ meta: [{ title: "Class — Test-Marking" }, { name: "description", content: "Students in this class." }, { property: "og:title", content: "Class — Test-Marking" }, { property: "og:description", content: "Students in this class." }] }),
   loader: async ({ context, params }) => {
     const c = await context.queryClient.ensureQueryData(classQuery(params.classId));
     if (!c) throw notFound();

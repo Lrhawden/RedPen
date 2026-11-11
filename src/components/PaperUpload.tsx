@@ -47,7 +47,7 @@ export function PaperUpload({ paper }: { paper: Paper }) {
     <section className="paper grid gap-4 p-6">
       <div>
         <h2 className="text-xl font-medium">Upload the paper</h2>
-        <p className="text-sm text-muted-foreground">The mark scheme is required. Adding the question paper lets ScanMark find where each answer is written.</p>
+        <p className="text-sm text-muted-foreground">The mark scheme is required. Adding the question paper lets Test-Marking find where each answer is written.</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <FilePick label="Mark scheme PDF" hint="Required" file={ms} onFile={setMs} required />

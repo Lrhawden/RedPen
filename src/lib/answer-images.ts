@@ -5,7 +5,7 @@ export const BOOKLET_ANSWER_START_MM = 40;
 /**
  * The two overlapping halves of a page that are sent for whole-page reading.
  *
- * Pages printed by ScanMark carry the student's identity in the top and bottom 35 mm,
+ * Pages printed by Test-Marking carry the student's identity in the top and bottom 35 mm,
  * so that strip is cut off. Ordinary pages have no such strip, and what sits there
  * instead is often the printed question number: cutting it leaves the reader guessing
  * which question an answer belongs to. Those pages are sent whole.
@@ -34,8 +34,8 @@ export function bandRows(band: { from: number; to: number }, height: number): { 
 export const CONTEXT_WIDTH = 800;
 
 /**
- * Whether a student's pages were printed by ScanMark, so carry its identity strip.
- * One readable ScanMark page stamp is enough: a page from the same set whose stamp
+ * Whether a student's pages were printed by Test-Marking, so carry its identity strip.
+ * One readable Test-Marking page stamp is enough: a page from the same set whose stamp
  * failed to scan still has the strip and must still lose it.
  */
 export function hasIdentityBand(pageKinds: (string | null)[]): boolean {

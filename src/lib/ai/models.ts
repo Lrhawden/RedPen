@@ -1,5 +1,5 @@
 /**
- * Claude model catalogue: the ids ScanMark can call and what they cost.
+ * Claude model catalogue: the ids Test-Marking can call and what they cost.
  * Which job uses which model is decided in ./profiles, one line per job.
  */
 export const CLAUDE = {

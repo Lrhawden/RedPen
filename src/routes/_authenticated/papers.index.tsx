@@ -14,7 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { papersQuery, profileQuery } from "@/lib/data";
 
 export const Route = createFileRoute("/_authenticated/papers/")({
-  head: () => ({ meta: [{ title: "Papers — ScanMark" }, { name: "description", content: "Your exam papers and mark schemes." }, { property: "og:title", content: "Papers — ScanMark" }, { property: "og:description", content: "Your exam papers and mark schemes." }] }),
+  head: () => ({ meta: [{ title: "Papers — Test-Marking" }, { name: "description", content: "Your exam papers and mark schemes." }, { property: "og:title", content: "Papers — Test-Marking" }, { property: "og:description", content: "Your exam papers and mark schemes." }] }),
   loader: ({ context }) => context.queryClient.ensureQueryData(papersQuery),
   component: Papers,
 });
@@ -50,7 +50,7 @@ function Papers() {
     <>
       <PageHeader title="Papers" action={papers.length ? add : undefined} />
       {papers.length === 0 ? (
-        <EmptyState title="No papers yet" body="Add a paper, upload its mark scheme (and ideally the question paper), and ScanMark will list every question for you to check." action={add} />
+        <EmptyState title="No papers yet" body="Add a paper, upload its mark scheme (and ideally the question paper), and Test-Marking will list every question for you to check." action={add} />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {papers.map((p) => (
