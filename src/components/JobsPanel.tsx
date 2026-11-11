@@ -11,6 +11,7 @@ const LABEL: Record<string, string> = {
   extract_paper: "Reading the mark scheme",
   expand_scheme: "Expanding the mark scheme",
   propose_regions: "Finding answer spaces",
+  write_breakdown: "Writing question breakdowns",
 };
 
 /** Shows active and failed jobs; hides finished ones. */

@@ -40,9 +40,9 @@ const csvDownload = async (name: string, text: string) => {
 };
 const heat = (p: number | null) => (p == null ? "bg-muted" : p >= 80 ? "bg-primary/70 text-primary-foreground" : p >= 60 ? "bg-primary/40" : p >= 40 ? "bg-mark-soft" : p >= 20 ? "bg-destructive/25" : "bg-destructive/50");
 
-interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string })[]; maxMarks: number }
+interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; feedbackParts: string[] }
 
-export function Analysis({ assessmentId, title, className, rigour, pilotMode, students, questions, maxMarks }: Props) {
+export function Analysis({ assessmentId, feedbackParts, title, className, rigour, pilotMode, students, questions, maxMarks }: Props) {
   const { data: answers = [] } = useQuery(assessmentAnswersQuery(assessmentId));
   const [threshold, setThreshold] = useState(40);
   const marked = answers.filter((a) => a.status === "marked" || a.status === "reviewed");
@@ -59,7 +59,7 @@ export function Analysis({ assessmentId, title, className, rigour, pilotMode, st
   return (
     <div className="grid gap-6">
       {!pilotMode && hasPilot && <PilotReport assessmentId={assessmentId} answers={answers} students={students} questions={questions} />}
-      <MarkedPapers assessmentId={assessmentId} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} />
+      <MarkedPapers assessmentId={assessmentId} feedbackParts={feedbackParts} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} />
       <section className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => csvDownload(`${fname} marks.csv`, marksCsv(students, questions, marked, rigour))}><Download className="h-4 w-4" />Marks (CSV)</Button>
         <Button variant="outline" onClick={() => csvDownload(`${fname} analysis.csv`, analysisCsv(an))}><Download className="h-4 w-4" />Analysis (CSV)</Button>
@@ -108,7 +108,7 @@ export function Analysis({ assessmentId, title, className, rigour, pilotMode, st
   );
 }
 
-function MarkedPapers({ assessmentId, title, className, students, questions, maxMarks, fname }: { assessmentId: string; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string })[]; maxMarks: number; fname: string }) {
+function MarkedPapers({ assessmentId, feedbackParts, title, className, students, questions, maxMarks, fname }: { assessmentId: string; feedbackParts: string[]; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; fname: string }) {
   const [perStudent, setPerStudent] = useState("combined");
   const [feedbackOnly, setFeedbackOnly] = useState(false);
   const [attach, setAttach] = useState(false);
@@ -121,7 +121,7 @@ function MarkedPapers({ assessmentId, title, className, students, questions, max
       const scripts = await m.loadScripts(assessmentId, students);
       if (!scripts.length) { toast.error("No marked scripts yet."); return; }
       const author = await m.loadAuthor().catch(() => "");
-      const out = await m.markedPapers({ title, className, questions, maxMarks, author }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
+      const out = await m.markedPapers({ title, className, questions, maxMarks, author, feedbackParts }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
       if (out.combined) download(`${fname} marked papers.pdf`, out.combined);
       else await downloadZip(`${fname} marked papers.zip`, out.perStudent);
     } catch { toast.error("Couldn't make the marked papers."); }

@@ -22,7 +22,7 @@ export const kickWorker = createServerFn({ method: "POST" })
   });
 
 const enqueueInput = z.object({
-  kind: z.enum(["extract_paper", "expand_scheme", "propose_regions"]),
+  kind: z.enum(["extract_paper", "expand_scheme", "propose_regions", "write_breakdown"]),
   paperId: z.string().uuid(),
   payload: z.record(z.string(), z.unknown()).default({}),
 });
@@ -109,6 +109,7 @@ export const enqueueReadJobs = createServerFn({ method: "POST" })
       data.jobs.map((j) => ({ teacher_id: context.userId, paper_id: a.paper_id, script_id: j.scriptId, kind: "read_page", payload: j.payload as never })),
     );
     if (error) throw new Error("Couldn't queue reading");
+    await breakdownForAssessment(supabaseAdmin, context.userId, a.id);
     return { queued: data.jobs.length };
   });
 
@@ -168,11 +169,14 @@ export const rewriteFeedback = createServerFn({ method: "POST" })
   .middleware([requireAppAdmin])
   .inputValidator((d: { scriptId: string }) => z.object({ scriptId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
-    const { data: s } = await context.supabase.from("scripts").select("id, teacher_id, status, assessments(paper_id)").eq("id", data.scriptId).maybeSingle();
+    const { data: s } = await context.supabase.from("scripts").select("id, teacher_id, status, assessments(id, paper_id)").eq("id", data.scriptId).maybeSingle();
     if (!s) throw new Error("Script not found");
     if (!["marked", "reviewed"].includes(s.status ?? "")) throw new Error("This script hasn't finished marking yet");
     const { supabaseAdmin: admin } = await import("@/integrations/supabase/client.server");
-    await admin.from("ai_jobs").insert({ teacher_id: s.teacher_id, script_id: s.id, paper_id: (s.assessments as unknown as { paper_id: string } | null)?.paper_id ?? null, kind: "feedback", payload: {} });
+    const assessment = s.assessments as unknown as { id: string; paper_id: string } | null;
+    // The breakdown is read when the marked papers are printed, so it may finish after the feedback does.
+    if (assessment) await breakdownForAssessment(admin, s.teacher_id, assessment.id);
+    await admin.from("ai_jobs").insert({ teacher_id: s.teacher_id, script_id: s.id, paper_id: assessment?.paper_id ?? null, kind: "feedback", payload: {} });
     await admin.from("scripts").update({ status: "feedback" }).eq("id", s.id);
     return { ok: true };
   });
@@ -184,4 +188,40 @@ export const purgeDeletedFiles = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { drainPurge } = await import("./retention.server");
     return { purged: await drainPurge(supabaseAdmin) };
+  });
+
+type ServiceClient = Awaited<typeof import("@/integrations/supabase/client.server")>["supabaseAdmin"];
+
+/**
+ * Queues the paper's question breakdowns when this assessment's feedback uses them and some are
+ * missing, so they are written once, before the first student's feedback.
+ */
+async function breakdownForAssessment(admin: ServiceClient, teacherId: string, assessmentId: string) {
+  const { data: a } = await admin.from("assessments").select("paper_id, feedback_parts").eq("id", assessmentId).maybeSingle();
+  if (!a) return;
+  const { BREAKDOWN_PARTS, feedbackParts } = await import("./feedback-tailoring");
+  if (!feedbackParts(a.feedback_parts).some((p) => BREAKDOWN_PARTS.includes(p))) return;
+  const { queueBreakdownIfNeeded } = await import("./jobs/write-breakdown.server");
+  await queueBreakdownIfNeeded(admin, teacherId, a.paper_id);
+}
+
+const feedbackSettingsInput = z.object({
+  assessmentId: z.string().uuid(),
+  parts: z.array(z.enum(["missed", "keyword", "steps", "model_answer", "mistake", "practice"])),
+  limit: z.number().int().min(1).max(50).nullable(),
+  priority: z.enum(["long_first", "most_lost", "paper_order"]),
+});
+
+/** Saves an assessment's feedback choices and, if they now need breakdowns the paper lacks, queues them. */
+export const saveFeedbackSettings = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: z.input<typeof feedbackSettingsInput>) => feedbackSettingsInput.parse(d))
+  .handler(async ({ data, context }) => {
+    const { error } = await context.supabase.from("assessments")
+      .update({ feedback_parts: data.parts, feedback_limit: data.limit, feedback_priority: data.priority })
+      .eq("id", data.assessmentId);
+    if (error) throw new Error("Couldn't save the feedback settings");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await breakdownForAssessment(supabaseAdmin, context.userId, data.assessmentId);
+    return { ok: true };
   });

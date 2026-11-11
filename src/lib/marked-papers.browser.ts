@@ -10,13 +10,15 @@ import { ANSWER_INDENT, BASELINE, BODY_PT, CONTENT_W as W, CROP_MAX_H, EXTENDED_
 import { PAPER_FONT, PDF_FONT } from "./pdf-fonts";
 import { addPaperFonts } from "./pdf-fonts.browser";
 import { fontRuns, setPdfProducer, wrapText } from "./pdf-text";
+import { breakdownLines, feedbackParts } from "./feedback-tailoring";
 
 export interface PaperOptions { feedbackOnly: boolean; attachOriginals: boolean }
-interface Q { id: string; number: string; max_marks: number; question_text: string; type?: string | null }
-interface Ctx { title: string; className: string; questions: Q[]; maxMarks: number; author?: string }
+interface Q { id: string; number: string; max_marks: number; question_text: string; type?: string | null; breakdown?: unknown }
+/** feedbackParts: the parts the teacher ticked for this assessment (feedback-tailoring.ts). */
+interface Ctx { title: string; className: string; questions: Q[]; maxMarks: number; author?: string; feedbackParts?: string[] }
 interface StudentScript {
   name: string;
-  answers: { question_id: string; transcription: string; reading_status: string; marks: number | null; exam_marks: number | null; teacher_marks: number | null; feedback: string; keyword: string }[];
+  answers: { question_id: string; transcription: string; reading_status: string; marks: number | null; exam_marks: number | null; teacher_marks: number | null; feedback: string; keyword: string; feedback_selected?: boolean }[];
   crops: { question_id: string; region_index: number | null; path: string }[];
   pages: string[];
   www: string; ebi: string;
@@ -115,7 +117,9 @@ async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperO
     const answerText = notFound ? "Answer not found. Your teacher needs to check this question." : imgs.length ? "" : typed || "No answer written.";
     const indent = !notFound && !imgs.length && typed ? ANSWER_INDENT : 0;
     const answerLines = t.wrap(answerText, W - indent);
-    const fbLines = [...t.wrap(a.feedback.trim(), W), ...t.wrap(keywordLine(a.keyword), W)];
+    // The paper's breakdown is printed only under the questions chosen for this student's feedback.
+    const extra = a.feedback_selected ? breakdownLines(q.breakdown, feedbackParts(ctx.feedbackParts)) : [];
+    const fbLines = [a.feedback.trim(), keywordLine(a.keyword), ...extra].flatMap((p) => t.wrap(p, W));
     const fbGap = answerLines.length ? PARA_GAP : 0;
 
     const head: Piece = { h: (1 + qLines.length) * LINE_H + PARA_GAP, draw: (top) => {
@@ -174,7 +178,7 @@ function finish(doc: JsPDF, title: string, author: string | undefined): Uint8Arr
 
 /** Loads everything needed for the marked papers. */
 export async function loadScripts(assessmentId: string, students: { id: string; first_name: string; last_name: string }[]) {
-  const { data: scripts } = await supabase.from("scripts").select("id, student_id, status, answers(question_id, transcription, reading_status, marks, exam_marks, teacher_marks, feedback, keyword), answer_crops(question_id, region_index, image_path), script_pages(image_path, template_page_number, created_at), script_feedback(www, ebi)").eq("assessment_id", assessmentId).in("status", ["marked", "reviewed"]);
+  const { data: scripts } = await supabase.from("scripts").select("id, student_id, status, answers(question_id, transcription, reading_status, marks, exam_marks, teacher_marks, feedback, keyword, feedback_selected), answer_crops(question_id, region_index, image_path), script_pages(image_path, template_page_number, created_at), script_feedback(www, ebi)").eq("assessment_id", assessmentId).in("status", ["marked", "reviewed"]);
   return (scripts ?? []).map((s) => {
     const st = students.find((x) => x.id === s.student_id);
     const fb = (Array.isArray(s.script_feedback) ? s.script_feedback[0] : s.script_feedback) as { www: string; ebi: string } | null;

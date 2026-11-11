@@ -349,7 +349,12 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
         )}
 
         <div className="grid gap-2">
-          <Label htmlFor="fb">Feedback</Label>
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="fb">Feedback</Label>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground" title="Questions chosen for feedback also get the paper's breakdown printed under them. Rewrite feedback chooses again from the assessment's settings.">
+              Chosen for feedback<Switch checked={ans.feedback_selected} onCheckedChange={(v) => void onSave(ans.id, { feedback_selected: v })} />
+            </label>
+          </div>
           <Textarea id="fb" value={fb} onChange={(e) => setFb(e.target.value)} onBlur={() => fb !== ans.feedback && void onSave(ans.id, { feedback: fb })} rows={3} />
           <Label htmlFor="kw">Key word</Label>
           <Input id="kw" value={kw} onChange={(e) => setKw(e.target.value)} onBlur={() => kw !== ans.keyword && void onSave(ans.id, { keyword: kw })} />

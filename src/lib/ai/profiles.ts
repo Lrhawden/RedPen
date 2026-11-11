@@ -17,6 +17,8 @@ export const PAPER_MODELS = {
   expandA: CLAUDE.opus,
   /** Expands the mark scheme again, independently: borderline answers and near-misses. */
   expandB: CLAUDE.sonnet,
+  /** Writes each question's breakdown for feedback: steps, model answer, common mistake, practice question. */
+  breakdown: CLAUDE.sonnet,
 } as const satisfies Record<string, ClaudeModel>;
 export type PaperJob = keyof typeof PAPER_MODELS;
 

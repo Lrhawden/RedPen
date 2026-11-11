@@ -9,6 +9,7 @@ import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
 import { boardRulesText, PRECEDENCE, RIGOUR, rigourOf, ROLES, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
 import { maxSentences, maxWords } from "../ai/retry";
 import { feedbackWritingText, tidyFeedback } from "../feedback-style";
+import { chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority } from "../feedback-tailoring";
 import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
 import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict, marksDiffer } from "../resolveMarks";
@@ -258,20 +259,38 @@ Return only JSON: {"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":""
   return { refereed: disputed.length };
 }
 
+/** The feedback choices the teacher made for this script's assessment (feedback-tailoring.ts). */
+async function feedbackSettings(admin: Admin, scriptId: string) {
+  const { data } = await admin.from("scripts").select("assessments(feedback_parts, feedback_limit, feedback_priority)").eq("id", scriptId).single();
+  const a = data?.assessments as unknown as { feedback_parts: string[] | null; feedback_limit: number | null; feedback_priority: string | null } | null;
+  return { parts: feedbackParts(a?.feedback_parts), limit: feedbackLimit(a?.feedback_limit), priority: feedbackPriority(a?.feedback_priority) };
+}
+
 export async function feedback({ admin, job }: JobContext) {
   if (!job.script_id) throw new Error("Job has no script");
   const c = await load(admin, job.script_id);
+  const settings = await feedbackSettings(admin, c.scriptId);
+  const wantMissed = settings.parts.includes("missed"), wantKeyword = settings.parts.includes("keyword");
   const qs = c.qs.filter((q) => c.ans.has(q.id));
   const auto = autoDecisions(qs, c.ans);
-  const markable = qs.filter((q) => !["not_found", "blank_auto"].includes(c.ans.get(q.id)!.reading_status) && !auto.has(q.id));
-  const items = markable.filter((q) => effectiveMarks(c.ans.get(q.id)!, c.rigour).exam_marks < q.max_marks).map((q) => {
+  // Only questions the student lost marks on, and only as many as the teacher allows, in their order of priority.
+  const answered = qs.filter((q) => !["not_found", "blank_auto"].includes(c.ans.get(q.id)!.reading_status));
+  const chosen = new Set(chooseFeedbackQuestions(
+    answered.map((q) => ({ q, number: q.number, max_marks: q.max_marks, type: q.type, order: c.qs.indexOf(q), marks: effectiveMarks(c.ans.get(q.id)!, c.rigour).exam_marks })),
+    settings.limit, settings.priority,
+  ).map((x) => x.q.id));
+  const markable = answered.filter((q) => !auto.has(q.id));
+  const items = markable.filter((q) => chosen.has(q.id)).map((q) => {
     const a = c.ans.get(q.id)!;
     return { number: q.number, student_answer: a.transcription, ...effectiveMarks(a, c.rigour), max_marks: q.max_marks, examiner_reason: a.reason ?? "" };
   });
+  const perQuestion = [
+    wantMissed ? "- feedback: at most two sentences in direct 'you' voice saying what was missing or wrong and exactly how to fix it. For calculations, show the missed step. Don't just repeat the mark scheme." : '- feedback: always "".',
+    wantKeyword ? '- keyword: if the wording was imprecise, the precise scientific term(s) to use; otherwise "".' : '- keyword: always "".',
+  ].join("\n");
   const shared = `FEEDBACK STYLE: ${RIGOUR[c.rigour].feedback}
 For each supplied question return:
-- feedback: at most two sentences in direct 'you' voice saying what was missing or wrong and exactly how to fix it. For calculations, show the missed step. Don't just repeat the mark scheme.
-- keyword: if the wording was imprecise, the precise scientific term(s) to use; otherwise "".
+${perQuestion}
 Also return www (2 points) and ebi (2 points). Each point is one full sentence of at most 20 words with the question number inside the sentence, such as "In 6(b) you explained that chlorine kills bacteria." Do not start a point with a label and a colon. www points say only what the student got right. Each ebi point names one thing to do differently and the science idea it rests on.
 HOW TO WRITE (the feedback is printed and handed to the student, so it must read as a note their own teacher wrote)
 ${feedbackWritingText()}
@@ -286,24 +305,27 @@ Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":
   const byNum = new Map(out.questions.map((x) => [norm(x.number), x]));
   for (const q of qs) {
     const a = c.ans.get(q.id)!; const x = byNum.get(norm(q.number));
-    if (a.reading_status === "not_found" || a.reading_status === "blank_auto") {
-      await admin.from("answers").update({ feedback: "", keyword: "" }).eq("id", a.id);
+    if (!chosen.has(q.id)) {
+      await admin.from("answers").update({ feedback: "", keyword: "", feedback_selected: false }).eq("id", a.id);
       continue;
     }
     const d = auto.get(q.id);
     if (d) {
-      await admin.from("answers").update({ feedback: d.marks ? "" : `Correct option is ${d.correct}.`, keyword: "" }).eq("id", a.id);
+      await admin.from("answers").update({ feedback: wantMissed ? `Correct option is ${d.correct}.` : "", keyword: "", feedback_selected: true }).eq("id", a.id);
       continue;
     }
-    const full = effectiveMarks(a, c.rigour).exam_marks >= q.max_marks;
-    await admin.from("answers").update({ feedback: full ? "" : maxSentences(tidyFeedback(x?.feedback ?? ""), 2), keyword: full ? "" : x?.keyword ?? "" }).eq("id", a.id);
+    await admin.from("answers").update({
+      feedback: wantMissed ? maxSentences(tidyFeedback(x?.feedback ?? ""), 2) : "",
+      keyword: wantKeyword ? x?.keyword ?? "" : "",
+      feedback_selected: true,
+    }).eq("id", a.id);
   }
   // With nothing below full marks there is nothing specific to say, so the sheet prints no stock line in its place.
   const points = (list: string[]) => list.map(tidyFeedback).filter(Boolean).slice(0, 2).map((x) => maxWords(x, 20)).join("\n");
   const www = points(out.www), ebi = points(out.ebi);
   await admin.from("script_feedback").upsert({ script_id: c.scriptId, teacher_id: c.teacherId, www, ebi });
   await finishScript(admin, c.scriptId, c.rigour);
-  return { questions: qs.length };
+  return { questions: qs.length, chosen: chosen.size };
 }
 
 export async function finishScript(admin: Admin, scriptId: string, rigour: string) {

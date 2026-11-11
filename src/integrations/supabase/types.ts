@@ -228,6 +228,7 @@ export type Database = {
           created_at: string
           exam_marks: number | null
           feedback: string
+          feedback_selected: boolean
           id: string
           keyword: string
           marks: number | null
@@ -253,6 +254,7 @@ export type Database = {
           created_at?: string
           exam_marks?: number | null
           feedback?: string
+          feedback_selected?: boolean
           id?: string
           keyword?: string
           marks?: number | null
@@ -278,6 +280,7 @@ export type Database = {
           created_at?: string
           exam_marks?: number | null
           feedback?: string
+          feedback_selected?: boolean
           id?: string
           keyword?: string
           marks?: number | null
@@ -325,6 +328,9 @@ export type Database = {
           archived_at: string | null
           class_id: string
           created_at: string
+          feedback_limit: number | null
+          feedback_parts: string[]
+          feedback_priority: string
           id: string
           inbox_code: string
           model_profile: string
@@ -339,6 +345,9 @@ export type Database = {
           archived_at?: string | null
           class_id: string
           created_at?: string
+          feedback_limit?: number | null
+          feedback_parts?: string[]
+          feedback_priority?: string
           id?: string
           inbox_code?: string
           model_profile?: string
@@ -353,6 +362,9 @@ export type Database = {
           archived_at?: string | null
           class_id?: string
           created_at?: string
+          feedback_limit?: number | null
+          feedback_parts?: string[]
+          feedback_priority?: string
           id?: string
           inbox_code?: string
           model_profile?: string
@@ -860,6 +872,7 @@ export type Database = {
       }
       questions: {
         Row: {
+          breakdown: Json | null
           created_at: string
           id: string
           mark_scheme: string
@@ -874,6 +887,7 @@ export type Database = {
           type: string | null
         }
         Insert: {
+          breakdown?: Json | null
           created_at?: string
           id?: string
           mark_scheme?: string
@@ -888,6 +902,7 @@ export type Database = {
           type?: string | null
         }
         Update: {
+          breakdown?: Json | null
           created_at?: string
           id?: string
           mark_scheme?: string

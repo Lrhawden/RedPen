@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ChipList } from "@/components/ChipList";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
 import type { Guidance, Question } from "@/lib/data";
+import { readBreakdown, type Breakdown } from "@/lib/feedback-tailoring";
 
 export const TYPE_LABELS: Record<string, string> = {
   multiple_choice: "Multiple choice",
@@ -23,12 +24,13 @@ export const TYPE_LABELS: Record<string, string> = {
 type QPatch = Partial<Pick<Question, "number" | "max_marks" | "type" | "topic" | "page_number" | "question_text" | "mark_scheme">>;
 type GPatch = Partial<Pick<Guidance, "concept" | "accept" | "reject" | "keywords" | "approved">>;
 
-export function QuestionCard({ q, guidance, onSave, onDelete, onGuidance }: {
+export function QuestionCard({ q, guidance, onSave, onDelete, onGuidance, onBreakdown }: {
   q: Question;
   guidance: Guidance | undefined;
   onSave: (patch: QPatch) => void;
   onDelete: () => void;
   onGuidance: (patch: GPatch) => void;
+  onBreakdown: (b: Breakdown) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: q.id });
   const [f, setF] = useState(q);
@@ -87,6 +89,47 @@ export function QuestionCard({ q, guidance, onSave, onDelete, onGuidance }: {
               <div className="grid gap-1"><Label className="text-xs">Keywords</Label><ChipList items={guidance.keywords} onChange={(v) => onGuidance({ keywords: v })} placeholder="Add a keyword…" tone="keyword" /></div>
             </div>
           )}
+        </div>
+      )}
+      <BreakdownEditor value={q.breakdown} onSave={onBreakdown} />
+    </div>
+  );
+}
+
+const BREAKDOWN_FIELDS = [
+  ["steps", "How to answer it (one step per line)", 3],
+  ["model_answer", "Model answer", 3],
+  ["mistake", "Common mistake", 2],
+  ["practice_question", "Practice question", 2],
+  ["practice_answer", "Practice answer (teacher only, never printed)", 2],
+] as const;
+
+/** The question's breakdown, written once for the paper and printed under feedback. Any edit marks it as the teacher's. */
+function BreakdownEditor({ value, onSave }: { value: Question["breakdown"]; onSave: (b: Breakdown) => void }) {
+  const stored = readBreakdown(value);
+  const [open, setOpen] = useState(false);
+  const toForm = (b: Breakdown | null) => ({ steps: (b?.steps ?? []).join("\n"), model_answer: b?.model_answer ?? "", mistake: b?.mistake ?? "", practice_question: b?.practice_question ?? "", practice_answer: b?.practice_answer ?? "" });
+  const [f, setF] = useState(toForm(stored));
+  const key = JSON.stringify(value ?? null);
+  useEffect(() => setF(toForm(readBreakdown(value))), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!stored) return null;
+  const save = () => {
+    const next: Breakdown = { steps: f.steps.split("\n").map((x) => x.trim()).filter(Boolean), model_answer: f.model_answer.trim(), mistake: f.mistake.trim(), practice_question: f.practice_question.trim(), practice_answer: f.practice_answer.trim(), edited: true };
+    const { edited: _a, ...was } = stored; const { edited: _b, ...now } = next;
+    if (JSON.stringify(was) !== JSON.stringify(now)) onSave(next);
+  };
+  return (
+    <div className="mt-4 border-t pt-3">
+      <button type="button" className="flex items-center gap-1 text-sm font-medium" onClick={() => setOpen(!open)}>
+        <ChevronDown className={`h-4 w-4 transition-transform ${open ? "" : "-rotate-90"}`} />Breakdown for feedback
+        <span className="font-normal text-muted-foreground">· {stored.edited ? "edited by you" : "written by AI"}</span>
+      </button>
+      {open && (
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          {BREAKDOWN_FIELDS.map(([k, label, rows]) => (
+            <div key={k} className="grid gap-1"><Label className="text-xs">{label}</Label>
+              <Textarea rows={rows} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} onBlur={save} /></div>
+          ))}
         </div>
       )}
     </div>

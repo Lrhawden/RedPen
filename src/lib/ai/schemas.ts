@@ -90,5 +90,17 @@ export const feedbackSchema = z.object({
   www: strList, ebi: strList,
 });
 
+/** Question breakdown, written once per paper (write-breakdown.server.ts). */
+export const writeBreakdownSchema = z.object({
+  questions: z.array(z.object({
+    number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+    steps: strList,
+    model_answer: z.string().nullable().optional().transform((v) => v ?? ""),
+    mistake: z.string().nullable().optional().transform((v) => v ?? ""),
+    practice_question: z.string().nullable().optional().transform((v) => v ?? ""),
+    practice_answer: z.string().nullable().optional().transform((v) => v ?? ""),
+  })).default([]),
+});
+
 /** Page ordering: the uploaded page labels in reading order. Checked again by validOrder before it is used. */
 export const orderPagesSchema = z.object({ order: z.array(z.coerce.number()) });
