@@ -25,6 +25,7 @@ ${layout}
 RULES
 - Copy exactly. Keep wrong numbers, wrong or missing units, spelling mistakes and missing words. Never correct, tidy or complete anything, even if you can see what they meant.
 - Numbers: copy digit by digit, including decimal points, minus signs and digit spacing (e.g. "360 000"). Write powers as 15^2 or 3.0 x 10^-3. Keep the symbols the student used (×, ÷, =, Ω, μ, ½).
+- Chemical formulae and ions: write a number that follows an element symbol as a subscript character and a charge as superscript characters, whatever size the student wrote them: H₂O, CO₂, H₂SO₄, SO₄²⁻, Fe³⁺, Cl⁻. A number in front of a formula stays full size (2H₂O). Copy capital and small letters exactly (Co and CO are different). If you cannot tell whether a digit is a subscript, a charge or a number in front, give both readings in square brackets, e.g. [SO₄²⁻/SO₄2]. Powers in calculations and in units still use ^ as above (cm^3, 3.0 x 10^-3).
 - Put each line of working on its own line (use \n).
 - If a character or word could be read two ways, give both in square brackets with a slash, e.g. [7/1] or [reflection/refraction]. If you can't read it at all, write [?].
 - Crossed-out work: leave it out if the student replaced it. If it was crossed out and not replaced, write it as ~~like this~~.

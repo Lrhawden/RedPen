@@ -7,6 +7,8 @@ describe("marking rules", () => {
       const text = boardRulesText(board);
       expect(text).toMatch(/word equation/);
       expect(text).toMatch(/formula or symbol .* does not score/);
+      expect(text).toMatch(/H2O = H₂O/);
+      expect(text).toMatch(/Fe3\+ = Fe³⁺/);
     }
   });
 });

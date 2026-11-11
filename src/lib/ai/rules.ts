@@ -8,6 +8,7 @@ export const COMMON_RULES = [
   "Contradiction: a correct point that is contradicted elsewhere in the same answer does not score.",
   "Crossed-out work is marked only if it has not been replaced by another answer.",
   "Answer in the form asked for. If the question asks for a word equation or for the name of a substance, a chemical formula or symbol (such as H2O, CO2, NaCl, O2) does not score for that part, even when the formula is correct, unless the mark scheme allows formulae. If it asks for a symbol or balanced equation, words do not score.",
+  "Chemical formulae: a digit written full size or as a subscript means the same (H2O = H₂O, CO2 = CO₂), and a charge written on the line or raised means the same (Fe3+ = Fe³⁺, SO42- = SO₄²⁻); the transcription and the mark scheme may use either. Capital letters matter (Co is cobalt, CO is carbon monoxide). A wrong number, a wrong charge, or a missing charge on an ion does not score unless the mark scheme allows it.",
   "Spelling: accept phonetic spelling unless it could be confused with a different scientific term (e.g. reflection / refraction).",
   "Calculations: a correct final answer with no working gets full marks unless the question asks for working. Accept answers that round correctly from the correct value. A unit mark is independent of the numerical answer.",
   "Error carried forward (ECF): only where the mark scheme allows it, usually later steps of a calculation that correctly use an earlier wrong value.",
