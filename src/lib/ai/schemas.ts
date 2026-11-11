@@ -90,6 +90,16 @@ export const feedbackSchema = z.object({
   www: strList, ebi: strList,
 });
 
+/** Marks a teacher wrote on one page of an already-marked script (read-page.server.ts). */
+export const teacherMarksSchema = z.object({
+  marks: z.array(z.object({
+    number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+    marks: z.coerce.number().nullable().optional().catch(null).transform((v) => (v == null || Number.isNaN(v) ? null : v)),
+    status: z.enum(["read", "unsure", "not_marked"]).catch("unsure"),
+    seen: z.string().nullable().optional().transform((v) => v ?? ""),
+  })).default([]),
+});
+
 /** Question breakdown, written once per paper (write-breakdown.server.ts). */
 export const writeBreakdownSchema = z.object({
   questions: z.array(z.object({

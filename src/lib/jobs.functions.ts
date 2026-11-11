@@ -145,7 +145,10 @@ export const remarkScript = createServerFn({ method: "POST" })
     await admin.from("ai_jobs").delete().eq("script_id", s.id).in("kind", ["mark_script", "referee", "feedback"]).in("status", ["queued", "failed"]);
     const { data: ans } = await admin.from("answers").select("id, transcription_edited").eq("script_id", s.id);
     const ids = (ans ?? []).map((a) => a.id);
-    await admin.from("answers").update({ marks: null, exam_marks: null, verdict: null, reason: null, agreement: null, review_reasons: [], needs_review: false, calc_check: "na", teacher_marks: null, feedback: "", keyword: "" }).eq("script_id", s.id);
+    const cleared = { marks: null, exam_marks: null, verdict: null, reason: null, agreement: null, review_reasons: [], needs_review: false, calc_check: "na", feedback: "", keyword: "" };
+    // Marks a teacher wrote on a teacher-marked script are theirs, not a review override, so re-marking keeps them.
+    await admin.from("answers").update({ ...cleared, teacher_marks: null }).eq("script_id", s.id).is("teacher_marks_status", null);
+    await admin.from("answers").update(cleared).eq("script_id", s.id).not("teacher_marks_status", "is", null);
     if (ids.length) await admin.from("passes").delete().in("answer_id", ids).in("pass_type", ["mark", "referee"]);
     await admin.from("script_feedback").delete().eq("script_id", s.id);
     if (data.mode === "full") {

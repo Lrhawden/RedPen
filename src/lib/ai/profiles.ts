@@ -50,5 +50,9 @@ export const MARKING_MODELS = {
   referee: CLAUDE.opus,
   /** Writes the short feedback printed under each question. */
   feedback: CLAUDE.haiku,
+  /** Reads off the marks a teacher wrote on an already-marked script (ticks, crosses, totals). */
+  teacherMarks: CLAUDE.sonnet,
+  /** On a teacher-marked script, the one marker for an extended answer: the teacher's mark counts, so this only explains it. */
+  teacherMarkedExtended: CLAUDE.sonnet,
 } as const satisfies Record<string, ClaudeModel>;
 export type MarkingJob = keyof typeof MARKING_MODELS;

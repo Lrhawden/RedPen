@@ -4,9 +4,10 @@ export interface AQuestion { id: string; number: string; max_marks: number; topi
 export interface AAnswer { student_id: string | null; question_id: string; marks: number | null; exam_marks: number | null; teacher_marks: number | null; needs_review: boolean }
 
 export const effectiveMark = (a: Pick<AAnswer, "marks" | "teacher_marks">) => a.teacher_marks ?? a.marks ?? 0;
-export function examMark(a: Pick<AAnswer, "marks" | "exam_marks" | "teacher_marks">, rigour: string) {
+/** A mark read off a teacher-marked script counts at every standard (see resolveMarks.effectiveMarks). */
+export function examMark(a: Pick<AAnswer, "marks" | "exam_marks" | "teacher_marks"> & { teacher_marks_status?: string | null }, rigour: string) {
   const eff = effectiveMark(a);
-  return a.teacher_marks != null && rigour === "exam" ? a.teacher_marks : Math.min(a.exam_marks ?? 0, eff);
+  return a.teacher_marks != null && (rigour === "exam" || a.teacher_marks_status != null) ? a.teacher_marks : Math.min(a.exam_marks ?? 0, eff);
 }
 const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 1000) / 10 : 0);
 

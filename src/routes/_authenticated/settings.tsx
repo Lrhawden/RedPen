@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PageHeader } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
@@ -29,6 +30,7 @@ function Settings() {
     default_board: p.default_board,
     monthly_credit_limit: p.monthly_credit_limit == null ? "" : String(p.monthly_credit_limit),
     retention_days: String(p.retention_days),
+    marking_style: p.marking_style ?? "",
   });
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -46,6 +48,7 @@ function Settings() {
       default_board: form.default_board,
       monthly_credit_limit: creditLimit,
       retention_days: days,
+      marking_style: form.marking_style.trim(),
     }).eq("id", p.id);
     setBusy(false);
     if (error) { toast.error("Couldn't save settings."); return; }
@@ -86,6 +89,12 @@ function Settings() {
             <Input id="rd" type="number" min={1} max={3650} value={form.retention_days} onChange={(e) => set("retention_days")(e.target.value)} />
             <p className="text-xs text-muted-foreground">Scanned scripts are deleted after this many days.</p>
           </div>
+        </section>
+        <section className="paper grid gap-3 p-6">
+          <h2 className="text-lg font-medium">Your marking style</h2>
+          <p className="text-sm text-muted-foreground">For tests you mark yourself before scanning. Describe how you mark, so your marks can be read off the page. Each time you correct a mark that was read wrongly, it is remembered for next time.</p>
+          <Textarea id="ms" rows={4} value={form.marking_style} onChange={(e) => set("marking_style")(e.target.value)} placeholder="For example: I mark in red. Each tick is one mark. I write the total for each question part in the right margin and circle it. A cross on its own means no marks." />
+          <MarkingExamples />
         </section>
         <div><Button disabled={busy}>Save settings</Button></div>
       </form>
@@ -148,5 +157,37 @@ function ScanByEmail({ id, domains }: { id: string; domains: string[] }) {
         </ol>
       </div>
     </section>
+  );
+}
+
+/** The corrections remembered from teacher-marked scripts, newest first, with a way to forget one. */
+function MarkingExamples() {
+  const qc = useQueryClient();
+  const { data: examples = [] } = useQuery({
+    queryKey: ["marking-examples"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("teacher_marking_examples").select("id, seen, read_marks, correct_marks, max_marks, created_at").order("created_at", { ascending: false }).limit(50);
+      if (error) throw error;
+      return data;
+    },
+  });
+  if (!examples.length) return <p className="text-xs text-muted-foreground">No corrections remembered yet.</p>;
+  async function forget(id: string) {
+    const { error } = await supabase.from("teacher_marking_examples").delete().eq("id", id);
+    if (error) { toast.error("Couldn't forget that one."); return; }
+    qc.invalidateQueries({ queryKey: ["marking-examples"] });
+  }
+  return (
+    <div className="grid gap-1">
+      <span className="text-sm font-medium">Remembered corrections ({examples.length})</span>
+      <ul className="grid gap-1 text-sm">
+        {examples.map((e) => (
+          <li key={e.id} className="flex items-start justify-between gap-3 rounded-md bg-muted px-2 py-1">
+            <span>{e.seen} → {e.correct_marks} / {e.max_marks}{e.read_marks != null && e.read_marks !== e.correct_marks ? ` (was read as ${e.read_marks})` : ""}</span>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void forget(e.id)}>Forget</Button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

@@ -104,6 +104,15 @@ function AssessmentPage() {
         }} />
         <Label htmlFor="pilot">Pilot mode</Label>
         <span className="text-muted-foreground">Mark blind to compare your marks with the AI's.</span>
+        <span className="mx-2 hidden h-5 border-l sm:inline" aria-hidden />
+        <Switch id="by-teacher" checked={a.marked_by_teacher} onCheckedChange={async (v) => {
+          const { error } = await supabase.from("assessments").update({ marked_by_teacher: v }).eq("id", a.id);
+          if (error) { toast.error("Couldn't change that."); return; }
+          qc.invalidateQueries({ queryKey: ["assessment", a.id] });
+          toast.success(v ? "Your marks will be read off the scans and count ahead of the AI's. Describe how you mark under Settings." : "The AI will mark these scripts.");
+        }} />
+        <Label htmlFor="by-teacher">I've marked these myself</Label>
+        <span className="text-muted-foreground">Turn on before uploading scans. Scan in colour if you can.</span>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" onClick={async () => {
             const next = a.status === "archived" ? "open" : "archived";

@@ -14,27 +14,28 @@ import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
 import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict, marksDiffer } from "../resolveMarks";
 import { image } from "./read-page.server";
+import { DIFFERS_REASON, marksDifferALot, NOT_READ_REASON } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
 
 const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
 
 interface Q { id: string; number: string; max_marks: number; type: string | null; question_text: string; mark_scheme: string }
-interface Ans { id: string; question_id: string; transcription: string; reading_status: string; reading_flags: string[]; teacher_marks: number | null; marks: number | null; exam_marks: number | null; reason: string | null; needs_review: boolean; calc_check: string }
-interface Ctx { scriptId: string; teacherId: string; board: string; rigour: Rigour; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
+interface Ans { id: string; question_id: string; transcription: string; reading_status: string; reading_flags: string[]; teacher_marks: number | null; teacher_marks_status: string | null; marks: number | null; exam_marks: number | null; reason: string | null; needs_review: boolean; calc_check: string }
+interface Ctx { scriptId: string; teacherId: string; board: string; rigour: Rigour; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
 
 /** Loads everything marking needs. Student names are never loaded. */
 async function load(admin: Admin, scriptId: string): Promise<Ctx> {
-  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, papers(board), classes(rigour))").eq("id", scriptId).single();
-  const a = s?.assessments as unknown as { paper_id: string; papers: { board: string | null }; classes: { rigour: string } } | null;
+  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board), classes(rigour))").eq("id", scriptId).single();
+  const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null }; classes: { rigour: string } } | null;
   if (!s || !a) throw new Error("Script not found");
   const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme").eq("paper_id", a.paper_id).order("order_index");
   if (!qs?.length) throw new Error("The paper has no questions");
   const [{ data: ans }, { data: g }] = await Promise.all([
-    admin.from("answers").select("id, question_id, transcription, reading_status, reading_flags, teacher_marks, marks, exam_marks, reason, needs_review, calc_check").eq("script_id", scriptId),
+    admin.from("answers").select("id, question_id, transcription, reading_status, reading_flags, teacher_marks, teacher_marks_status, marks, exam_marks, reason, needs_review, calc_check").eq("script_id", scriptId),
     admin.from("scheme_guidance").select("question_id, concept, accept, reject, keywords, approved").in("question_id", qs.map((q) => q.id)),
   ]);
   return {
-    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", rigour: rigourOf(a.classes.rigour),
+    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", rigour: rigourOf(a.classes.rigour), markedByTeacher: a.marked_by_teacher === true,
     qs,
     ans: new Map((ans ?? []).map((x) => [x.question_id, x as Ans])),
     guide: new Map((g ?? []).map((x) => [x.question_id, x])),
@@ -68,12 +69,30 @@ type MarkOut = { marks: number; exam_marks: number; verdict: Verdict; reason: st
 /** Final write for one answer once its marks are settled. */
 function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean }) {
   const calcFail = r.calc === "fail" && r.marks >= q.max_marks;
-  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), unsure: r.unsure, type: isExtendedAnswer(q) ? "extended" : q.type, reading: a.reading_status, calcFail }), ...a.reading_flags];
+  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), unsure: r.unsure, type: isExtendedAnswer(q) ? "extended" : q.type, reading: a.reading_status, calcFail }), ...a.reading_flags,
+    // On a teacher-marked script, an answer whose teacher mark could not be read is the teacher's to settle.
+    ...(c.markedByTeacher && a.teacher_marks == null && (a.teacher_marks_status === "unsure" || a.transcription.trim()) ? [NOT_READ_REASON] : [])];
   return {
     marks: r.marks, exam_marks: r.exam_marks, reason: maxWords(r.reason, 25), agreement: r.agreement,
     verdict: verdictFor(r.marks, q.max_marks, a.transcription),
     calc_check: calcFail ? "fail" : r.calc === "pass" ? "pass" : "na",
     review_reasons: reasons, needs_review: reasons.length > 0,
+  };
+}
+
+/** A teacher-marked answer whose mark was read off the page: that mark counts, and the AI only explains it. */
+const markedOnPaper = (c: Ctx, q: Q) => { const a = c.ans.get(q.id)!; return c.markedByTeacher && a.teacher_marks != null && a.teacher_marks_status != null; };
+
+/**
+ * Final write for a teacher-marked answer: the AI's own blind mark and reason are kept for feedback,
+ * the teacher's mark counts, and a large difference is listed for the teacher without asking for a review.
+ */
+function paperMarkedRow(q: Q, a: Ans, p: { marks: number; exam_marks: number; reason: string; verdict: Verdict }, calc: string) {
+  const differs = marksDifferALot(a.teacher_marks!, p.marks, q.max_marks);
+  return {
+    marks: p.marks, exam_marks: p.exam_marks, reason: maxWords(p.reason, 25), agreement: "single",
+    verdict: verdictFor(p.marks, q.max_marks, a.transcription), calc_check: calc === "pass" || calc === "fail" ? calc : "na",
+    review_reasons: differs ? [DIFFERS_REASON] : [], needs_review: false,
   };
 }
 
@@ -104,8 +123,10 @@ export async function markScript({ admin, job }: JobContext) {
   const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, board: c.board, guidance: guidance(c, c.qs) });
   // Each answer gets the markers its question calls for: one for a tick box or a one-word answer,
   // two for most, and the strongest models, three markers every time, for an extended answer.
-  const depth = new Map<string, Depth>(markable.map((q) => [q.id, markingDepth(q, c.ans.get(q.id)!.reading_status)]));
+  // A mark the teacher wrote on the page counts, so one marker is enough to say what was missed.
+  const depth = new Map<string, Depth>(markable.map((q) => [q.id, markedOnPaper(c, q) ? "simple" : markingDepth(q, c.ans.get(q.id)!.reading_status)]));
   const at = (...depths: Depth[]) => markable.filter((q) => depths.includes(depth.get(q.id)!));
+  const paperExtended = markable.filter((q) => markedOnPaper(c, q) && isExtendedAnswer(q));
   const answerIds = markable.map((q) => c.ans.get(q.id)!.id);
   const { data: before } = answerIds.length ? await admin.from("passes").select("answer_id, role").eq("job_id", job.id).eq("pass_type", "mark").in("answer_id", answerIds) : { data: [] };
 
@@ -136,7 +157,8 @@ export async function markScript({ admin, job }: JobContext) {
   };
 
   await Promise.all([
-    runMarker({ role: "Strict", callRole: "Strict", model: MARKING_MODELS.marker, effort: "low", scope: at("simple", "ordinary") }),
+    runMarker({ role: "Strict", callRole: "Strict", model: MARKING_MODELS.marker, effort: "low", scope: at("simple", "ordinary").filter((q) => !paperExtended.includes(q)) }),
+    runMarker({ role: "Strict", callRole: "Strict teacher-marked extended", model: MARKING_MODELS.teacherMarkedExtended, effort: "low", scope: paperExtended }),
     runMarker({ role: "Strict", callRole: "Strict extended", model: MARKING_MODELS.extendedMarker, effort: "medium", scope: at("extended") }),
     runMarker({ role: "Meaning", callRole: "Meaning", model: MARKING_MODELS.meaning, effort: "low", scope: at("ordinary", "extended") }),
   ]);
@@ -199,6 +221,10 @@ export async function markScript({ admin, job }: JobContext) {
     const ps = perQ.get(q.id)!;
     const calcSrc = ps.find((p) => p.calc?.substitution)?.calc;
     const calc = q.type === "calculation" && calcSrc ? calcCheck(calcSrc.substitution, calcSrc.stated_answer) : "na";
+    if (markedOnPaper(c, q)) {
+      await admin.from("answers").update(paperMarkedRow(q, a, ps[0]!, calc)).eq("id", a.id);
+      continue;
+    }
     const r = resolveMarks(ps as Pass[], a.reading_status);
     if (r.dispute) {
       disputes++;
@@ -282,7 +308,7 @@ export async function feedback({ admin, job }: JobContext) {
   const markable = answered.filter((q) => !auto.has(q.id));
   const items = markable.filter((q) => chosen.has(q.id)).map((q) => {
     const a = c.ans.get(q.id)!;
-    return { number: q.number, student_answer: a.transcription, ...effectiveMarks(a, c.rigour), max_marks: q.max_marks, examiner_reason: a.reason ?? "" };
+    return { number: q.number, student_answer: a.transcription, ...effectiveMarks(a, c.rigour), max_marks: q.max_marks, examiner_reason: a.reason ?? "", ...(markedOnPaper(c, q) ? { marks_from_teacher: true } : {}) };
   });
   const perQuestion = [
     wantMissed ? "- feedback: at most two sentences in direct 'you' voice saying what was missing or wrong and exactly how to fix it. For calculations, show the missed step. Don't just repeat the mark scheme." : '- feedback: always "".',
@@ -291,6 +317,7 @@ export async function feedback({ admin, job }: JobContext) {
   const shared = `FEEDBACK STYLE: ${RIGOUR[c.rigour].feedback}
 For each supplied question return:
 ${perQuestion}
+Where an answer has marks_from_teacher, its marks are the teacher's own and are final. Its examiner_reason is an AI marker's view and may not match: keep the feedback consistent with the teacher's marks.
 Also return www (2 points) and ebi (2 points). Each point is one full sentence of at most 20 words with the question number inside the sentence, such as "In 6(b) you explained that chlorine kills bacteria." Do not start a point with a label and a colon. www points say only what the student got right. Each ebi point names one thing to do differently and the science idea it rests on.
 HOW TO WRITE (the feedback is printed and handed to the student, so it must read as a note their own teacher wrote)
 ${feedbackWritingText()}
@@ -330,7 +357,7 @@ Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":
 
 export async function finishScript(admin: Admin, scriptId: string, rigour: string) {
   const [{ data: ans }, { data: jobs }] = await Promise.all([
-    admin.from("answers").select("marks, exam_marks, teacher_marks, needs_review").eq("script_id", scriptId),
+    admin.from("answers").select("marks, exam_marks, teacher_marks, teacher_marks_status, needs_review").eq("script_id", scriptId),
     admin.from("ai_jobs").select("id").eq("script_id", scriptId),
   ]);
   const ids = (jobs ?? []).map((j) => j.id);

@@ -1,5 +1,5 @@
 import { callModelMeta, type Part } from "../ai/call-model.server";
-import { readPageSchema } from "../ai/schemas";
+import { readPageSchema, teacherMarksSchema } from "../ai/schemas";
 import { MARKING_MODELS } from "../ai/profiles";
 import { combineReadings, type Reading } from "../combineReadings";
 import { needsSecondReader } from "../reader-policy";
@@ -7,6 +7,7 @@ import { mergeReaderAnswers } from "../reading-merge";
 import jpeg from "jpeg-js";
 import { readingOutputTokens } from "../ai/output-limits";
 import { cutRows, stripHalf, stripRows, type Where } from "../answer-band";
+import { combinePageMarks, isColourScan, markingStyleText, MAX_EXAMPLES, removeRedInk, type InkCount, type PageMark } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
 
 const LAYOUT_TEMPLATE = "Each image is one question's answer area, labelled above it.";
@@ -36,6 +37,18 @@ RULES
 - Return exactly one entry per question number, combining all of its parts in order.
 Return only JSON: {"answers":[{"number":"","text":"","legibility":"clear","answer_area_visible":true${locate ? WHERE_EXAMPLE : ""}}]}`;
 
+const TEACHER_MARKED_NOTE = "This paper has already been marked by a teacher. Ignore the teacher's ticks, crosses, marks, totals and comments: transcribe only what the student wrote.";
+
+const TEACHER_MARKS_PROMPT = (colour: boolean, style: string) => `A teacher has marked this student's exam page by hand. Your only job is to read off the mark the teacher gave each question part. You are not marking and must not judge the answers.
+${colour ? "The teacher marked in a different colour from the student, usually red pen. Only marks in the teacher's colour count." : "This scan has no colour, so the teacher's marks are in the same grey as the student's writing. Tell them apart by what they are: ticks, crosses, numbers in the margin or beside the answer, circled totals, and short comments in a different hand."}
+RULES
+- A number the teacher wrote for a question part (in the margin, beside the answer, or as "2/3") is that part's mark. Otherwise count what the teacher's style says is worth a mark, usually one tick per mark.
+- marks: a whole number from 0 up to that part's maximum. A cross, a 0 or a line through the answer with no ticks is 0.
+- status: "read" when you are sure of the mark; "unsure" when you can see the teacher marked it but cannot tell the number (smudged, ambiguous ticks, a number that could be read two ways); "not_marked" when the teacher left no mark for that part on this page.
+- seen: a few words describing only the teacher's marks, e.g. "two ticks, 2 circled in right margin". Never copy the student's words, numbers or name.
+- Only include question parts that appear on this page.
+${style ? `${style}\n` : ""}Return only JSON: {"marks":[{"number":"","marks":0,"status":"read","seen":""}]}`;
+
 const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
 
 async function download(admin: Admin, path: string): Promise<Uint8Array> {
@@ -51,6 +64,20 @@ export async function image(admin: Admin, path: string): Promise<Part> {
   return { type: "image", base64: btoa(bin), mime: "image/jpeg" };
 }
 
+/**
+ * An image for a reader on a teacher-marked script: the teacher's red pen is whitened so only the
+ * student's writing is left. `ink` adds up what was found, to tell a colour scan from a black-and-white one.
+ */
+async function studentImage(admin: Admin, path: string, ink: InkCount): Promise<Part> {
+  const img = jpeg.decode(await download(admin, path), { useTArray: true, maxMemoryUsageInMB: 512 });
+  const count = removeRedInk(img.data);
+  ink.red += count.red; ink.coloured += count.coloured; ink.total += count.total;
+  const bytes = jpeg.encode({ data: img.data, width: img.width, height: img.height }, 88).data;
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { type: "image", base64: btoa(bin), mime: "image/jpeg" };
+}
+
 /** Defence in depth: strip the student's own name if a reader wrote it anyway. Names never go to the model. */
 function redact(text: string, names: string[]) {
   let t = text;
@@ -60,7 +87,7 @@ function redact(text: string, names: string[]) {
 
 interface Payload { template_page_number?: number | null; script_page_id?: string; top_path?: string; bottom_path?: string; prev_context_path?: string }
 type Reader = { role: string; key: "readerA" | "readerB"; focus: string; model: string };
-type Question = { id: string; number: string; order_index: number; type: string | null };
+type Question = { id: string; number: string; order_index: number; type: string | null; max_marks: number };
 type Answer = { id: string; question_id: string; transcription_edited: boolean; reading_status: string };
 type ScopeResult = { model: string; map: Map<string, Reading> };
 const A: Reader = { role: "Reader A", key: "readerA", focus: "", model: MARKING_MODELS.reader };
@@ -69,12 +96,16 @@ const B: Reader = { role: "Reader B", key: "readerB", focus: FOCUS_B, model: MAR
 export async function readPage({ admin, job }: JobContext) {
   if (!job.script_id) throw new Error("Job has no script");
   const p = job.payload as unknown as Payload;
-  const { data: script } = await admin.from("scripts").select("id, student_id, assessment_id, assessments(paper_id, papers(layout_mode))").eq("id", job.script_id).single();
+  const { data: script } = await admin.from("scripts").select("id, student_id, assessment_id, assessments(paper_id, marked_by_teacher, papers(layout_mode))").eq("id", job.script_id).single();
   if (!script?.assessments) throw new Error("Script not found");
-  const a = script.assessments as unknown as { paper_id: string; papers: { layout_mode: string } };
+  const a = script.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { layout_mode: string } };
   const template = a.papers.layout_mode === "template";
+  // On a teacher-marked script the readers see the student's writing with the teacher's red pen taken out.
+  const teacherMarked = a.marked_by_teacher === true;
+  const ink: InkCount = { red: 0, coloured: 0, total: 0 };
+  const readerImage = (path: string) => (teacherMarked ? studentImage(admin, path, ink) : image(admin, path));
   const [{ data: questions }, { data: answers }, { data: student }, { data: regions }] = await Promise.all([
-    admin.from("questions").select("id, number, order_index, type").eq("paper_id", a.paper_id).order("order_index"),
+    admin.from("questions").select("id, number, order_index, type, max_marks").eq("paper_id", a.paper_id).order("order_index"),
     admin.from("answers").select("id, question_id, transcription_edited, reading_status").eq("script_id", script.id),
     script.student_id ? admin.from("students").select("first_name, last_name").eq("id", script.student_id).maybeSingle() : Promise.resolve({ data: null }),
     admin.from("question_regions").select("question_id, page_number, questions!inner(paper_id)").eq("questions.paper_id", a.paper_id),
@@ -98,7 +129,7 @@ export async function readPage({ admin, job }: JobContext) {
       if (c.flags.length && !(c.flags.length === 1 && c.flags[0] === "auto_blank")) flagged.add(c.question_id);
       const parts = partsByQ.get(q.id) ?? [];
       parts.push({ type: "text", text: `Question ${q.number}:${(c.region_index ?? 0) > 0 ? ` (part ${(c.region_index ?? 0) + 1})` : ""}` });
-      parts.push(await image(admin, c.image_path!));
+      parts.push(await readerImage(c.image_path!));
       partsByQ.set(q.id, parts);
     }
     for (const q of questions) content.push(...(partsByQ.get(q.id) ?? []));
@@ -108,8 +139,8 @@ export async function readPage({ admin, job }: JobContext) {
   } else {
     if (!p.top_path || !p.bottom_path) throw new Error("Page images missing");
     // A page that continues a question often does not print its number, so show the reader where the previous page ended.
-    const before = p.prev_context_path ? await image(admin, p.prev_context_path).catch(() => null) : null;
-    wholePage = [...(before ? [{ type: "text" as const, text: CONTEXT_NOTE }, before, { type: "text" as const, text: PAGE_NOTE }] : []), await image(admin, p.top_path), await image(admin, p.bottom_path)];
+    const before = p.prev_context_path ? await readerImage(p.prev_context_path).catch(() => null) : null;
+    wholePage = [...(before ? [{ type: "text" as const, text: CONTEXT_NOTE }, before, { type: "text" as const, text: PAGE_NOTE }] : []), await readerImage(p.top_path), await readerImage(p.bottom_path)];
     content.push(...wholePage);
     content.push({ type: "text", text: `Question numbers on this paper: ${questions.map((q) => q.number).join(", ")}. Only include questions answered on this page.` });
     expected = questions.filter((q) => ansByQ.get(q.id)?.reading_status !== "blank_auto");
@@ -177,7 +208,7 @@ export async function readPage({ admin, job }: JobContext) {
     const meta = await callModelMeta({
       teacherId: job.teacher_id, jobId: job.id, kind: "read_page", role: reader.key, model: reader.model,
       system: "You transcribe handwriting exactly. Reply with JSON only.",
-      parts: [{ type: "text", text: PROMPT(layout, locate) }, ...(locate ? [{ type: "text" as const, text: LOCATE }] : []), { type: "text", text: `READER ROLE\n${reader.focus}` }, ...parts],
+      parts: [{ type: "text", text: PROMPT(layout, locate) }, ...(teacherMarked ? [{ type: "text" as const, text: TEACHER_MARKED_NOTE }] : []), ...(locate ? [{ type: "text" as const, text: LOCATE }] : []), { type: "text", text: `READER ROLE\n${reader.focus}` }, ...parts],
       schema: readPageSchema, maxTokens: readingOutputTokens(scope.length),
     });
     // A question with several answer areas can come back once per area: join them rather than keep only the last.
@@ -215,7 +246,7 @@ export async function readPage({ admin, job }: JobContext) {
   }) : [];
 
   if (fallback.length && p.top_path && p.bottom_path) {
-    const wholeImages = [await image(admin, p.top_path), await image(admin, p.bottom_path)];
+    const wholeImages = [await readerImage(p.top_path), await readerImage(p.bottom_path)];
     const wholeParts = (scope: Question[]): Part[] => [
       ...wholeImages,
       { type: "text", text: `Locate only these questions by their printed question numbers: ${scope.map((q) => q.number).join(", ")}. Read each from its printed answer area. If its answer area is not visible, return answer_area_visible false.` },
@@ -243,6 +274,8 @@ export async function readPage({ admin, job }: JobContext) {
     }
   }
 
+  const teacherMarksRead = teacherMarked ? await readTeacherMarks(admin, job, expected, ansByQ, p, template, ink, checkpoints ?? []) : 0;
+
   let updated = 0;
   for (const q of expected) {
     const ans = ansByQ.get(q.id);
@@ -258,7 +291,77 @@ export async function readPage({ admin, job }: JobContext) {
     }).eq("id", ans.id).eq("transcription_edited", false);
     updated++;
   }
-  return { answers: updated, whole_page_fallback: fallback.length, second_reader_answers: secondScope.length };
+  return { answers: updated, whole_page_fallback: fallback.length, second_reader_answers: secondScope.length, teacher_marks: teacherMarksRead };
+}
+
+const TEACHER_MARKS_ROLE = "Teacher marks";
+
+/**
+ * Reads off the marks the teacher wrote on this page, from the original colour images, and keeps
+ * them as read passes. They are combined across pages once every page is read (afterReadPage),
+ * because one question can be marked on two pages and pages are read in parallel.
+ */
+async function readTeacherMarks(admin: Admin, job: JobContext["job"], expected: Question[], ansByQ: Map<string, Answer>, p: Payload, template: boolean, ink: InkCount, checkpoints: { role: string | null }[]): Promise<number> {
+  if (!expected.length || !p.top_path || !p.bottom_path) return 0;
+  if (checkpoints.some((x) => x.role === TEACHER_MARKS_ROLE)) return 0;
+  // Readers have already decoded this page's images; with none (template crops only), check the page itself.
+  if (!ink.total) await studentImage(admin, p.top_path, ink);
+  const colour = isColourScan(ink);
+  const [{ data: profile }, { data: examples }] = await Promise.all([
+    admin.from("profiles").select("marking_style").eq("id", job.teacher_id).maybeSingle(),
+    admin.from("teacher_marking_examples").select("seen, read_marks, correct_marks, max_marks").eq("teacher_id", job.teacher_id).order("created_at", { ascending: false }).limit(MAX_EXAMPLES),
+  ]);
+  const style = markingStyleText(profile?.marking_style ?? "", examples ?? []);
+  const list = expected.map((q) => `${q.number} (out of ${q.max_marks})`).join(", ");
+  const meta = await callModelMeta({
+    teacherId: job.teacher_id, jobId: job.id, kind: "read_page", role: TEACHER_MARKS_ROLE, model: MARKING_MODELS.teacherMarks,
+    system: "You read the marks a teacher wrote on a marked exam page. Reply with JSON only.",
+    parts: [
+      { type: "text", text: TEACHER_MARKS_PROMPT(colour, style) },
+      await image(admin, p.top_path), await image(admin, p.bottom_path),
+      { type: "text", text: `The page is shown as two images, the top part then the bottom part, which overlap slightly. ${template ? "Question parts on this page" : "Question parts on this paper; include only those on this page"}: ${list}.` },
+    ],
+    schema: teacherMarksSchema, maxTokens: Math.min(4000, 400 + expected.length * 80),
+  });
+  const byNum = new Map(meta.data.marks.map((x) => [norm(x.number), x]));
+  const page = p.template_page_number ?? 0;
+  const rows = expected.flatMap((q) => {
+    const answer = ansByQ.get(q.id);
+    const x = byNum.get(norm(q.number));
+    // Whole-page reading lists every question; one not on this page says nothing about it.
+    if (!answer || (!x && !template)) return [];
+    const mark: PageMark = { page, marks: x?.marks ?? null, status: x?.status ?? "not_marked", seen: (x?.seen ?? "").slice(0, 200) };
+    return [{ teacher_id: job.teacher_id, job_id: job.id, answer_id: answer.id, pass_type: "read", role: TEACHER_MARKS_ROLE, model: meta.model,
+      marks: mark.marks, verdict: mark.status, reason: mark.seen, raw: { page, colour } }];
+  });
+  await admin.from("passes").delete().eq("job_id", job.id).eq("pass_type", "read").eq("role", TEACHER_MARKS_ROLE);
+  if (rows.length) await admin.from("passes").insert(rows);
+  return rows.length;
+}
+
+/**
+ * Once every page is read: each answer's teacher mark, combined across pages. A mark the teacher
+ * has already corrected is kept. "read" marks go into teacher_marks, which counts ahead of the AI's.
+ */
+async function applyTeacherMarks(admin: Admin, scriptId: string, paperId: string) {
+  const [{ data: answers }, { data: questions }] = await Promise.all([
+    admin.from("answers").select("id, question_id, teacher_marks, teacher_marks_read, teacher_marks_status").eq("script_id", scriptId),
+    admin.from("questions").select("id, max_marks").eq("paper_id", paperId),
+  ]);
+  if (!answers?.length) return;
+  const { data: passes } = await admin.from("passes").select("answer_id, marks, verdict, reason, raw").eq("pass_type", "read").eq("role", TEACHER_MARKS_ROLE).in("answer_id", answers.map((x) => x.id));
+  const maxOf = new Map((questions ?? []).map((q) => [q.id, q.max_marks]));
+  for (const ans of answers) {
+    // The teacher has changed this mark since it was read: theirs stands.
+    if (ans.teacher_marks_status != null && ans.teacher_marks !== ans.teacher_marks_read) continue;
+    const pages: PageMark[] = (passes ?? []).filter((x) => x.answer_id === ans.id).map((x) => ({
+      page: Number((x.raw as { page?: number } | null)?.page ?? 0), marks: x.marks, status: (x.verdict ?? "unsure") as PageMark["status"], seen: x.reason ?? "",
+    }));
+    const c = combinePageMarks(pages, maxOf.get(ans.question_id) ?? 0);
+    await admin.from("answers").update({
+      teacher_marks: c.status === "read" ? c.marks : null, teacher_marks_read: c.marks, teacher_marks_status: c.status, teacher_marks_seen: c.seen.slice(0, 400),
+    }).eq("id", ans.id);
+  }
 }
 
 /** After a read_page job: move the script on once every read_page job is done. */
@@ -271,7 +374,8 @@ export async function afterReadPage(admin: Admin, scriptId: string) {
   // Every page has been read. An answer no page claimed was never seen, usually because its page
   // was not uploaded: flag it as not found rather than let the markers score an empty answer 0.
   await admin.from("answers").update({ reading_status: "not_found" }).eq("script_id", scriptId).eq("reading_status", "pending");
-  const { data: a } = await admin.from("assessments").select("paper_id").eq("id", s.assessment_id).single();
+  const { data: a } = await admin.from("assessments").select("paper_id, marked_by_teacher").eq("id", s.assessment_id).single();
+  if (a?.marked_by_teacher) await applyTeacherMarks(admin, scriptId, a.paper_id);
   await admin.from("ai_jobs").insert({ teacher_id: s.teacher_id, script_id: s.id, paper_id: a?.paper_id ?? null, kind: "mark_script", payload: {} });
 }
 
