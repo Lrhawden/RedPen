@@ -134,12 +134,12 @@ export const retryScript = createServerFn({ method: "POST" })
 /** Re-mark a script, either keeping transcriptions or re-reading everything. Teacher marks are cleared; pilot marks kept. */
 export const remarkScript = createServerFn({ method: "POST" })
   .middleware([requireAppAdmin])
-  .inputValidator((d: { scriptId: string; mode: "keep_transcriptions" | "full"; profile?: "economy" | "premium"; markingMode?: "standard" | "thorough" | "quick" }) => z.object({ scriptId: z.string().uuid(), mode: z.enum(["keep_transcriptions", "full"]), profile: z.enum(["economy", "premium"]).optional(), markingMode: z.enum(["standard", "thorough", "quick"]).optional() }).parse(d))
+  .inputValidator((d: { scriptId: string; mode: "keep_transcriptions" | "full" }) => z.object({ scriptId: z.string().uuid(), mode: z.enum(["keep_transcriptions", "full"]) }).parse(d))
   .handler(async ({ data, context }) => {
     const { data: s } = await context.supabase.from("scripts").select("id, teacher_id, assessments(paper_id)").eq("id", data.scriptId).maybeSingle();
     if (!s) throw new Error("Script not found");
     const paperId = (s.assessments as unknown as { paper_id: string } | null)?.paper_id ?? null;
-    const runConfig = { run_started_at: new Date().toISOString(), ...(data.profile ? { model_profile: data.profile } : {}), ...(data.markingMode ? { marking_mode: data.markingMode } : {}) };
+    const runConfig = { run_started_at: new Date().toISOString() };
     const { supabaseAdmin: admin } = await import("@/integrations/supabase/client.server");
     await admin.from("ai_jobs").delete().eq("script_id", s.id).in("kind", ["mark_script", "referee", "feedback"]).in("status", ["queued", "failed"]);
     const { data: ans } = await admin.from("answers").select("id, transcription_edited").eq("script_id", s.id);

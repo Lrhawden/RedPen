@@ -1,8 +1,8 @@
 import { callModelMeta, type Part } from "../ai/call-model.server";
 import { readPageSchema } from "../ai/schemas";
-import { modelsFor, markingModeFor } from "../ai/profiles";
+import { MARKING_MODELS } from "../ai/profiles";
 import { combineReadings, type Reading } from "../combineReadings";
-import { needsSecondReader } from "../reader-policy";
+import { secondReadFor } from "../reader-policy";
 import { mergeReaderAnswers } from "../reading-merge";
 import jpeg from "jpeg-js";
 import { readingOutputTokens } from "../ai/output-limits";
@@ -59,25 +59,23 @@ function redact(text: string, names: string[]) {
 }
 
 interface Payload { template_page_number?: number | null; script_page_id?: string; top_path?: string; bottom_path?: string; prev_context_path?: string }
-type Reader = { role: string; key: "readerA" | "readerB"; focus: string };
-type Question = { id: string; number: string; order_index: number; type: string | null };
+type Reader = { role: string; key: "readerA" | "readerB"; focus: string; model: string };
+type Question = { id: string; number: string; order_index: number; type: string | null; max_marks: number };
 type Answer = { id: string; question_id: string; transcription_edited: boolean; reading_status: string };
 type ScopeResult = { model: string; map: Map<string, Reading> };
-const A: Reader = { role: "Reader A", key: "readerA", focus: "" };
-const B: Reader = { role: "Reader B", key: "readerB", focus: FOCUS_B };
+const A: Reader = { role: "Reader A", key: "readerA", focus: "", model: MARKING_MODELS.reader };
+/** The second reader is the strongest model when the answers it is asked for include an extended one. */
+const secondReader = (best: boolean): Reader => ({ role: "Reader B", key: "readerB", focus: FOCUS_B, model: best ? MARKING_MODELS.extendedReader : MARKING_MODELS.secondReader });
 
 export async function readPage({ admin, job }: JobContext) {
   if (!job.script_id) throw new Error("Job has no script");
   const p = job.payload as unknown as Payload;
-  const { data: script } = await admin.from("scripts").select("id, student_id, assessment_id, model_profile, marking_mode, assessments(paper_id, papers(layout_mode))").eq("id", job.script_id).single();
+  const { data: script } = await admin.from("scripts").select("id, student_id, assessment_id, assessments(paper_id, papers(layout_mode))").eq("id", job.script_id).single();
   if (!script?.assessments) throw new Error("Script not found");
   const a = script.assessments as unknown as { paper_id: string; papers: { layout_mode: string } };
-  const profile = script.model_profile === "economy" ? "economy" : "premium";
-  const mode = markingModeFor(script.marking_mode);
-  const models = modelsFor(profile);
   const template = a.papers.layout_mode === "template";
   const [{ data: questions }, { data: answers }, { data: student }, { data: regions }] = await Promise.all([
-    admin.from("questions").select("id, number, order_index, type").eq("paper_id", a.paper_id).order("order_index"),
+    admin.from("questions").select("id, number, order_index, type, max_marks").eq("paper_id", a.paper_id).order("order_index"),
     admin.from("answers").select("id, question_id, transcription_edited, reading_status").eq("script_id", script.id),
     script.student_id ? admin.from("students").select("first_name, last_name").eq("id", script.student_id).maybeSingle() : Promise.resolve({ data: null }),
     admin.from("question_regions").select("question_id, page_number, questions!inner(paper_id)").eq("questions.paper_id", a.paper_id),
@@ -178,7 +176,7 @@ export async function readPage({ admin, job }: JobContext) {
     if (saved) return saved;
     if (!scope.length) return { model: "", map: new Map<string, Reading>() };
     const meta = await callModelMeta({
-      teacherId: job.teacher_id, jobId: job.id, kind: "read_page", role: reader.key, model: models[reader.key], profile,
+      teacherId: job.teacher_id, jobId: job.id, kind: "read_page", role: reader.key, model: reader.model,
       system: "You transcribe handwriting exactly. Reply with JSON only.",
       parts: [{ type: "text", text: PROMPT(layout, locate) }, ...(locate ? [{ type: "text" as const, text: LOCATE }] : []), { type: "text", text: `READER ROLE\n${reader.focus}` }, ...parts],
       schema: readPageSchema, maxTokens: readingOutputTokens(scope.length),
@@ -200,17 +198,21 @@ export async function readPage({ admin, job }: JobContext) {
 
   // Without answer regions, Reader A also reports where each question is, which gives every question its own image.
   const first = content.length ? await runScope(content, template ? LAYOUT_TEMPLATE : LAYOUT_WHOLE, expected, "", A, !template) : { model: "", map: new Map<string, Reading>() };
-  let byReader = [first.map];
-  let secondScope: Question[] = [];
-  if (mode !== "quick") {
-    secondScope = profile === "premium" ? expected : expected.filter((q) => (template || first.map.has(norm(q.number))) && needsSecondReader(q, first.map.get(norm(q.number))));
+  const byReader = [first.map];
+  // One reading is enough for most answers. The rest are read again, independently, and a page that
+  // holds an extended answer is read again by the strongest model.
+  const reads = expected
+    .filter((q) => template || first.map.has(norm(q.number)))
+    .map((q) => ({ q, read: secondReadFor(q, first.map.get(norm(q.number))) }))
+    .filter((x) => x.read !== "none");
+  const secondScope = reads.map((x) => x.q);
+  const B = secondReader(reads.some((x) => x.read === "best"));
+  if (secondScope.length) {
     const secondParts = template
       ? secondScope.flatMap((q) => partsByQ.get(q.id) ?? [])
       : [...wholePage, { type: "text" as const, text: `Locate and read only these questions: ${secondScope.map((q) => q.number).join(", ")}. Do not return other questions.` }];
-    if (secondScope.length) {
-      const second = await runScope(secondParts, template ? LAYOUT_TEMPLATE : LAYOUT_WHOLE, secondScope, "", B);
-      byReader.push(second.map);
-    }
+    const second = await runScope(secondParts, template ? LAYOUT_TEMPLATE : LAYOUT_WHOLE, secondScope, "", B);
+    byReader.push(second.map);
   }
 
   const readingsFor = (q: Question, maps: Map<string, Reading>[]) => maps.map((m) => m.get(norm(q.number)));

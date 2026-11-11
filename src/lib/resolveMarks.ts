@@ -78,8 +78,10 @@ export function scriptTotals(answers: { marks: number | null; exam_marks: number
   return { total_marks: total, exam_total: exam, needs_review_count: review };
 }
 
-/** Thorough ≈ 2 readers × pages + 3 markers + referee + feedback per script. */
-export function estimateRequests(passes: string | null, pagesPerScript: number, scripts: number) {
-  const per = passes === "quick" ? pagesPerScript + 1 + 1 : 2 * pagesPerScript + 3 + 1 + 1;
-  return per * scripts;
+/**
+ * A rough count for the progress line: one first read per page, a second read of about half of them,
+ * two to four marker requests, sometimes a referee, and feedback.
+ */
+export function estimateRequests(pagesPerScript: number, scripts: number) {
+  return Math.round((1.5 * pagesPerScript + 5) * scripts);
 }

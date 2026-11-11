@@ -30,28 +30,16 @@ export function pilotStats(rows: PilotAnswer[]) {
 }
 export type PilotStats = ReturnType<typeof pilotStats>;
 
-export interface ProfilePilotAnswer extends PilotAnswer { model_profile: string; marking_mode: string }
-
-/** Current-run side-by-side comparison. Reading accuracy is explicitly the unedited-reading proxy. */
-export function pilotProfileStats(rows: ProfilePilotAnswer[], creditsByScript: Record<string, number>) {
-  const groups = new Map<string, ProfilePilotAnswer[]>();
-  for (const row of rows) {
-    const key = `${row.model_profile}/${row.marking_mode}`;
-    groups.set(key, [...(groups.get(key) ?? []), row]);
-  }
-  return [...groups].map(([key, items]) => {
-    const stats = pilotStats(items);
-    const scriptIds = [...new Set(items.map((r) => r.script_id))];
-    const credits = scriptIds.reduce((n, id) => n + (creditsByScript[id] ?? 0), 0);
-    return {
-      key,
-      profile: key.split("/")[0] ?? "premium",
-      mode: key.split("/")[1] ?? "standard",
-      scripts: scriptIds.length,
-      compared: stats.compared,
-      exactPct: stats.exactPct,
-      readingAccuracyPct: pct(items.length - items.filter((r) => r.transcription_edited).length, items.length),
-      creditsPerScript: scriptIds.length ? Math.round((credits / scriptIds.length) * 1e6) / 1e6 : null,
-    };
-  }).sort((a, b) => a.key.localeCompare(b.key));
+/** Summary of the current run. Reading accuracy is explicitly the unedited-reading proxy. */
+export function pilotRunStats(rows: PilotAnswer[], creditsByScript: Record<string, number>) {
+  const stats = pilotStats(rows);
+  const scriptIds = [...new Set(rows.map((r) => r.script_id))];
+  const credits = scriptIds.reduce((n, id) => n + (creditsByScript[id] ?? 0), 0);
+  return {
+    scripts: scriptIds.length,
+    compared: stats.compared,
+    exactPct: stats.exactPct,
+    readingAccuracyPct: pct(rows.length - rows.filter((r) => r.transcription_edited).length, rows.length),
+    creditsPerScript: scriptIds.length ? Math.round((credits / scriptIds.length) * 1e6) / 1e6 : null,
+  };
 }

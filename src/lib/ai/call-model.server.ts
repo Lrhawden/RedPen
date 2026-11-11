@@ -1,11 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ZodType } from "zod";
 import { extractJson } from "./json-extract";
-import { estimateCostUsd, reasoningEffortFor, supportsRefusalFallback } from "./models";
+import { estimateCostUsd, supportsRefusalFallback, type ReasoningEffort } from "./models";
 import { DEFAULT_OUTPUT_TOKENS, doubledOutputTokens } from "./output-limits";
 import { CALL_BACKOFF_MS, isTransientStatus } from "../jobs/retry-policy";
 import { correctionMessages } from "./retry";
-import type { ModelProfile } from "./profiles";
 import { assertWithinBudget } from "../budget.server";
 
 /** Thinking is always on and counts towards the output cap, so leave room for it above the answer itself. */
@@ -31,7 +30,8 @@ export interface CallModelArgs<T> {
   schema: ZodType<T>;
   /** Room for the answer itself; thinking room is added on top. */
   maxTokens?: number;
-  profile?: ModelProfile;
+  /** Reasoning effort; "low" unless the caller asks for more. */
+  effort?: ReasoningEffort;
   signal?: AbortSignal;
 }
 
@@ -89,7 +89,7 @@ async function oneCall(admin: Admin, args: CallModelArgs<unknown>, messages: Mes
         max_tokens: (args.maxTokens ?? DEFAULT_OUTPUT_TOKENS) + THINKING_ROOM,
         system: args.system,
         messages,
-        output_config: { effort: reasoningEffortFor(args.kind, args.role, args.profile) },
+        output_config: { effort: args.effort ?? "low" },
         ...(fallback ? { betas: [FALLBACK_BETA], fallbacks: "default" as const } : {}),
       },
       args.signal ? { signal: args.signal } : {},

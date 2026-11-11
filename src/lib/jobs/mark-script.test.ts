@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CLAUDE } from "../ai/models";
+import { fakeAdmin } from "@/test/fake-admin";
+import type { JobContext } from "./types";
+
+interface Call { role: string; model: string; effort?: string; numbers: string[]; opening: string; cached: boolean }
+const calls: Call[] = [];
+/** What each marker says, by question number. Anything not listed gets full agreement on 1 mark. */
+const says: Record<string, Record<string, number>> = {
+  "4": { Strict: 2, Meaning: 1, Sceptic: 1 },
+  "6": { "Strict extended": 3, Meaning: 3, Sceptic: 3 },
+};
+
+vi.mock("../ai/call-model.server", () => ({
+  callModel: async () => ({ questions: [], www: [], ebi: [] }),
+  callModelMeta: async (args: { role: string; model: string; effort?: string; parts: { type: string; text?: string; cache?: boolean }[] }) => {
+    const closing = args.parts[1]?.text ?? "";
+    const numbers = JSON.parse(closing.slice(closing.indexOf("["), closing.indexOf("]") + 1)) as string[];
+    calls.push({ role: args.role, model: args.model, ...(args.effort ? { effort: args.effort } : {}), numbers, opening: args.parts[0]?.text ?? "", cached: !!args.parts[0]?.cache });
+    return { model: args.model, data: { answers: numbers.map((number) => { const marks = says[number]?.[args.role] ?? 1; return { number, marks, exam_marks: marks, verdict: "partial", reason: "r", calc: null }; }) } };
+  },
+}));
+
+import { markScript } from "./mark-script.server";
+
+const question = (number: string, type: string, max_marks: number, mark_scheme: string) => ({ id: `q${number}`, paper_id: "p", number, order_index: Number(number), max_marks, type, question_text: "", mark_scheme });
+const answer = (number: string, transcription: string, reading_status: string) => ({ id: `a${number}`, script_id: "s", question_id: `q${number}`, transcription, reading_status, reading_flags: [], teacher_marks: null, marks: null, exam_marks: null, reason: null, needs_review: false, calc_check: "na" });
+
+function setup() {
+  return fakeAdmin({
+    scripts: [{ id: "s", teacher_id: "t", assessments: { paper_id: "p", papers: { board: "AQA" }, classes: { rigour: "standard" } } }],
+    questions: [
+      question("1", "multiple_choice", 1, "C (1)"),
+      question("2", "short", 1, "gas (1)"),
+      question("3", "short", 2, "Any two from:\n● one (1)\n● two (1)"),
+      question("4", "short", 2, "Any two from:\n● one (1)\n● two (1)"),
+      question("5", "multiple_choice", 1, "B (1)"),
+      question("6", "extended", 6, "Levels of response."),
+      question("7", "multiple_choice", 1, "A (1)"),
+    ],
+    answers: [
+      answer("1", "[ticked box: A, with a scribble over C]", "single"),
+      answer("2", "gas", "agree"),
+      answer("3", "one and two", "agree"),
+      answer("4", "one, perhaps two", "agree"),
+      answer("5", "[ticked box: B]", "differ"),
+      answer("6", "A long answer.", "agree"),
+      answer("7", "[ticked box: A]", "single"),
+    ],
+    scheme_guidance: [], passes: [], answer_crops: [], ai_jobs: [],
+  });
+}
+const job = { id: "j", script_id: "s", paper_id: "p", teacher_id: "t" } as JobContext["job"];
+const run = (admin: ReturnType<typeof setup>) => markScript({ admin: admin as unknown as JobContext["admin"], job });
+const call = (role: string) => calls.find((c) => c.role === role);
+const finalAnswer = (admin: ReturnType<typeof setup>, number: string) => admin.tables["answers"]!.find((a) => a["id"] === `a${number}`)!;
+
+describe("marking routes each answer by its question", () => {
+  beforeEach(() => { calls.length = 0; });
+
+  it("sends simple and ordinary answers to the cheapest marker, and extended answers to the strongest", async () => {
+    await run(setup());
+    expect(call("Strict")).toMatchObject({ model: CLAUDE.haiku, numbers: ["1", "2", "3", "4", "5"] });
+    expect(call("Strict extended")).toMatchObject({ model: CLAUDE.opus, numbers: ["6"], effort: "medium" });
+  });
+
+  it("gives the second marker only ordinary and extended answers", async () => {
+    await run(setup());
+    expect(call("Meaning")).toMatchObject({ model: CLAUDE.sonnet, numbers: ["3", "4", "5", "6"] });
+  });
+
+  it("calls the Sceptic for every extended answer and only the ordinary answers left unresolved", async () => {
+    await run(setup());
+    expect(call("Sceptic")).toMatchObject({ model: CLAUDE.opus, numbers: ["4", "6"], effort: "medium" });
+    expect(calls).toHaveLength(4);
+  });
+
+  it("marks a cleanly read tick box by rule, with no AI request", async () => {
+    const admin = setup();
+    await run(admin);
+    expect(calls.some((c) => c.numbers.includes("7"))).toBe(false);
+    expect(finalAnswer(admin, "7")).toMatchObject({ marks: 1, agreement: "single" });
+  });
+
+  it("settles each answer from the markers it was given", async () => {
+    const admin = setup();
+    await run(admin);
+    expect(finalAnswer(admin, "2")).toMatchObject({ marks: 1, agreement: "single", needs_review: false });
+    expect(finalAnswer(admin, "3")).toMatchObject({ marks: 1, agreement: "unanimous" });
+    expect(finalAnswer(admin, "4")).toMatchObject({ marks: 1, agreement: "majority" });
+    expect(finalAnswer(admin, "6")).toMatchObject({ marks: 3, agreement: "unanimous" });
+  });
+
+  it("sends a tick box the readers disagreed on to the referee instead of trusting one marker", async () => {
+    const admin = setup();
+    await run(admin);
+    expect(finalAnswer(admin, "5")["marks"]).toBeNull();
+    expect(admin.tables["ai_jobs"]!.map((j) => j["kind"])).toEqual(["referee"]);
+  });
+
+  it("opens every request with the same cached text, whichever marker and questions it is for", async () => {
+    await run(setup());
+    expect(new Set(calls.map((c) => c.opening)).size).toBe(1);
+    expect(calls.every((c) => c.cached)).toBe(true);
+  });
+
+  it("does not ask a marker again for answers a previous attempt already saved", async () => {
+    const admin = setup();
+    await run(admin);
+    calls.length = 0;
+    await run(admin);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("uses low reasoning for the Sceptic when the paper has no extended answer", async () => {
+    const admin = setup();
+    admin.tables["questions"] = admin.tables["questions"]!.filter((q) => q["id"] !== "q6");
+    admin.tables["answers"] = admin.tables["answers"]!.filter((a) => a["id"] !== "a6");
+    await run(admin);
+    expect(call("Strict extended")).toBeUndefined();
+    expect(call("Sceptic")).toMatchObject({ numbers: ["4"], effort: "low" });
+  });
+});

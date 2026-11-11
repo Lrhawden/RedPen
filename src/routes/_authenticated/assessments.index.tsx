@@ -11,7 +11,6 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { assessmentsQuery, classesQuery, papersQuery, profileQuery } from "@/lib/data";
-import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/assessments/")({
   head: () => ({ meta: [{ title: "Assessments — ScanMark" }, { name: "description", content: "Link a class to a paper, print sheets and upload scans." }, { property: "og:title", content: "Assessments — ScanMark" }, { property: "og:description", content: "Link a class to a paper, print sheets and upload scans." }] }),
@@ -23,12 +22,6 @@ export const Route = createFileRoute("/_authenticated/assessments/")({
   ]),
   component: AssessmentsPage,
 });
-
-const PASSES = [
-  { v: "standard", l: "Standard", d: "Two markers, escalating only unresolved answers." },
-  { v: "thorough", l: "Thorough", d: "Several independent passes. Best accuracy." },
-  { v: "quick", l: "Quick", d: "One pass per answer. Faster and cheaper." },
-];
 
 function AssessmentsPage() {
   const { data: list } = useSuspenseQuery(assessmentsQuery);
@@ -63,8 +56,6 @@ function NewAssessment({ open, onOpenChange }: { open: boolean; onOpenChange: (o
   const [classId, setClassId] = useState("");
   const [paperId, setPaperId] = useState("");
   const [title, setTitle] = useState("");
-  const [passes, setPasses] = useState(profile.default_passes);
-  const [modelProfile, setModelProfile] = useState(profile.default_model_profile);
   const [busy, setBusy] = useState(false);
 
   async function create(e: React.FormEvent) {
@@ -72,7 +63,7 @@ function NewAssessment({ open, onOpenChange }: { open: boolean; onOpenChange: (o
     if (!classId || !paperId) return;
     setBusy(true);
     const { data, error } = await supabase.from("assessments")
-      .insert({ teacher_id: profile.id, class_id: classId, paper_id: paperId, title: title.trim() || null, passes, model_profile: modelProfile })
+      .insert({ teacher_id: profile.id, class_id: classId, paper_id: paperId, title: title.trim() || null })
       .select("id").single();
     setBusy(false);
     if (error || !data) { toast.error("Couldn't create the assessment."); return; }
@@ -96,17 +87,6 @@ function NewAssessment({ open, onOpenChange }: { open: boolean; onOpenChange: (o
               <SelectContent>{ready.map((p) => <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>)}</SelectContent></Select>
           </div>
           <div className="grid gap-1.5"><Label htmlFor="at">Title</Label><Input id="at" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Year 10 mock — Physics 1" /></div>
-          <div className="grid gap-1.5"><Label>Model profile</Label><Select value={modelProfile} onValueChange={setModelProfile}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="economy">Economy — selective second reads</SelectItem><SelectItem value="premium">Premium — two readers throughout</SelectItem></SelectContent></Select></div>
-          <fieldset><legend className="mb-2 text-sm font-medium">Marking mode</legend>
-            <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
-              {PASSES.map((o) => (
-                <button key={o.v} type="button" role="radio" aria-checked={passes === o.v} onClick={() => setPasses(o.v)}
-                  className={cn("rounded-lg border p-3 text-left", passes === o.v ? "border-primary bg-accent ring-1 ring-primary" : "bg-card hover:border-ring")}>
-                  <div className="font-medium">{o.l}</div><div className="text-sm text-muted-foreground">{o.d}</div>
-                </button>
-              ))}
-            </div>
-          </fieldset>
           <DialogFooter><Button type="submit" disabled={busy || !classId || !paperId}>Create</Button></DialogFooter>
         </form>
       </DialogContent>

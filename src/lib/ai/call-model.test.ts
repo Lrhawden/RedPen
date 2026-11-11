@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-const requests: { max_tokens: number; messages: { content: unknown }[] }[] = [];
+const requests: { max_tokens: number; messages: { content: unknown }[]; output_config?: { effort?: string } }[] = [];
 const replies: { stop_reason: string; text: string }[] = [];
 const logged: Record<string, unknown>[] = [];
 
@@ -9,7 +9,7 @@ vi.mock("@anthropic-ai/sdk", () => {
   class APIError extends Error { status: number | undefined; }
   class Anthropic {
     static APIError = APIError;
-    beta = { messages: { stream: (body: { max_tokens: number; messages: { content: unknown }[] }) => {
+    beta = { messages: { stream: (body: { max_tokens: number; messages: { content: unknown }[]; output_config?: { effort?: string } }) => {
       requests.push(body);
       const r = replies.shift()!;
       return { finalMessage: async () => ({ model: "claude-haiku-5-5", stop_reason: r.stop_reason, content: [{ type: "text", text: r.text }], usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) };
@@ -65,3 +65,17 @@ describe("a part marked for caching", () => {
   });
 });
 
+describe("reasoning effort", () => {
+  beforeEach(() => { requests.length = 0; replies.length = 0; logged.length = 0; process.env["ANTHROPIC_API_KEY"] = "test"; });
+
+  it("is low unless the caller asks for more", async () => {
+    replies.push({ stop_reason: "end_turn", text: '{"a":1}' });
+    await callModel(args);
+    expect(requests[0]!.output_config).toEqual({ effort: "low" });
+  });
+  it("is what the caller asks for", async () => {
+    replies.push({ stop_reason: "end_turn", text: '{"a":1}' });
+    await callModel({ ...args, effort: "medium" });
+    expect(requests[0]!.output_config).toEqual({ effort: "medium" });
+  });
+});

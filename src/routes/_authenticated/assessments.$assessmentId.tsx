@@ -17,7 +17,6 @@ import { purgeDeletedFiles } from "@/lib/jobs.functions";
 import { Analysis } from "@/components/Analysis";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { ScriptList } from "@/components/ScriptList";
 import { Badge } from "@/components/ui/badge";
@@ -94,11 +93,8 @@ function AssessmentPage() {
   return (
     <>
       <Link to="/assessments" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />Assessments</Link>
-      <PageHeader title={a.title || paper.title} description={`${a.classes.name} · ${paper.title} · ${a.model_profile === "economy" ? "Economy" : "Premium"} · ${a.passes === "quick" ? "Quick" : a.passes === "standard" ? "Standard" : "Thorough"} marking`} />
+      <PageHeader title={a.title || paper.title} description={`${a.classes.name} · ${paper.title}`} />
       <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border bg-card p-3 text-sm">
-        <Label htmlFor="profile">Profile</Label><Select value={a.model_profile} onValueChange={async (v) => { const { error } = await supabase.from("assessments").update({ model_profile: v }).eq("id", a.id); if (error) toast.error("Couldn't change the profile."); else { toast.success("Profile updated for newly confirmed scripts."); qc.invalidateQueries({ queryKey: ["assessment", a.id] }); } }}><SelectTrigger id="profile" className="w-32"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="economy">Economy</SelectItem><SelectItem value="premium">Premium</SelectItem></SelectContent></Select>
-        <Label htmlFor="mode">Mode</Label><Select value={a.passes ?? "standard"} onValueChange={async (v) => { const { error } = await supabase.from("assessments").update({ passes: v }).eq("id", a.id); if (error) toast.error("Couldn't change the mode."); else { toast.success("Mode updated for newly confirmed scripts."); qc.invalidateQueries({ queryKey: ["assessment", a.id] }); } }}><SelectTrigger id="mode" className="w-32"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="standard">Standard</SelectItem><SelectItem value="thorough">Thorough</SelectItem><SelectItem value="quick">Quick</SelectItem></SelectContent></Select>
-        <span className="text-xs text-muted-foreground">Existing scripts keep their recorded choices.</span>
         <Switch id="pilot" checked={a.pilot_mode} onCheckedChange={async (v) => {
           const { error } = await supabase.from("assessments").update({ pilot_mode: v }).eq("id", a.id);
           if (error) { toast.error("Couldn't change pilot mode."); return; }
@@ -185,7 +181,7 @@ function AssessmentPage() {
             );
           })}
         </TabsContent>
-        <TabsContent value="mark"><ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} passes={a.passes} modelProfile={a.model_profile} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
+        <TabsContent value="mark"><ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
         <TabsContent value="analysis"><Analysis assessmentId={a.id} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} /></TabsContent>
       </Tabs>
     </>

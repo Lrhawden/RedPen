@@ -64,8 +64,8 @@ describe("calcCheck", () => {
 
 import { estimateRequests } from "./resolveMarks";
 describe("estimateRequests", () => {
-  it("thorough: 2 readers per page + 3 markers + referee + feedback", () => expect(estimateRequests("thorough", 4, 10)).toBe(130));
-  it("quick: 1 reader per page + 1 marker + feedback", () => expect(estimateRequests("quick", 4, 10)).toBe(60));
+  it("counts a first read per page, a second read of about half, and the marking requests", () => expect(estimateRequests(4, 10)).toBe(110));
+  it("scales with the number of scripts", () => expect(estimateRequests(9, 1)).toBe(19));
 });
 
 describe("the 'markers disagreed' flag", () => {

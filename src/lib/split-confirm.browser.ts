@@ -40,7 +40,7 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
     onProgress(`Preparing script ${++n} of ${byStudent.size}…`);
     list.sort((a, b) => (a.template_page_number ?? 1e9) - (b.template_page_number ?? 1e9) || a.page_index - b.page_index);
     const { data: script, error } = await supabase.from("scripts")
-      .upsert({ teacher_id: assessment.teacher_id, assessment_id: assessment.id, student_id: studentId, status: "pending", error: null, model_profile: assessment.model_profile, marking_mode: assessment.passes ?? "standard", run_started_at: new Date().toISOString() }, { onConflict: "assessment_id,student_id" })
+      .upsert({ teacher_id: assessment.teacher_id, assessment_id: assessment.id, student_id: studentId, status: "pending", error: null, run_started_at: new Date().toISOString() }, { onConflict: "assessment_id,student_id" })
       .select("id").single();
     if (error || !script) throw new Error("Couldn't create a script.");
     scriptIds.push(script.id);

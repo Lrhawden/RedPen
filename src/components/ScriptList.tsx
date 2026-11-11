@@ -17,9 +17,9 @@ import { estimateRequests } from "@/lib/resolveMarks";
 export const SCRIPT_LABEL: Record<string, string> = { pending: "Waiting", reading: "Reading handwriting", marking: "Marking", refereeing: "Settling disagreements", feedback: "Writing feedback", marked: "Marked", reviewed: "Reviewed", error: "Problem", stuck: "Stuck — contact admin" };
 const BUSY = ["pending", "reading", "marking", "refereeing", "feedback"];
 
-interface Props { assessmentId: string; classId: string; students: Student[]; rigour: string; board: string; passes: string | null; modelProfile: string; maxMarks: number; pagesPerScript: number }
+interface Props { assessmentId: string; classId: string; students: Student[]; rigour: string; board: string; maxMarks: number; pagesPerScript: number }
 
-export function ScriptList({ assessmentId, classId, students, rigour, board, passes, modelProfile, maxMarks, pagesPerScript }: Props) {
+export function ScriptList({ assessmentId, classId, students, rigour, board, maxMarks, pagesPerScript }: Props) {
   const qc = useQueryClient();
   const retry = useServerFn(retryScript);
   const kick = useServerFn(kickWorker);
@@ -41,8 +41,8 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, pas
   }, [assessmentId, qc]);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["scripts", assessmentId] });
-  const doRemark = async (scriptId: string, mode: "keep_transcriptions" | "full", profile?: "economy" | "premium", markingMode?: "standard" | "thorough" | "quick") => {
-    try { await remark({ data: { scriptId, mode, ...(profile ? { profile } : {}), ...(markingMode ? { markingMode } : {}) } }); void kick().catch(() => {}); refresh(); toast.success("Re-marking started."); }
+  const doRemark = async (scriptId: string, mode: "keep_transcriptions" | "full") => {
+    try { await remark({ data: { scriptId, mode } }); void kick().catch(() => {}); refresh(); toast.success("Re-marking started."); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't re-mark."); }
   };
   const resume = async () => {
@@ -64,9 +64,9 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, pas
     <div className="grid gap-4">
       <section className="grid gap-3 rounded-lg border bg-card p-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <span>{rigourLabel} · {board} · {modelProfile === "economy" ? "Economy" : "Premium"} · {passes === "quick" ? "Quick" : passes === "standard" ? "Standard" : "Thorough"} marking</span>
+          <span>{rigourLabel} · {board}</span>
           <Link to="/classes/$classId" params={{ classId }} className="text-primary underline-offset-4 hover:underline">change</Link>
-          <span className="text-muted-foreground">About {estimateRequests(passes, pagesPerScript, scripts.length)} AI requests for {scripts.length} scripts</span>
+          <span className="text-muted-foreground">About {estimateRequests(pagesPerScript, scripts.length)} AI requests for {scripts.length} scripts</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {Object.entries(counts).map(([k, n]) => <Badge key={k} variant={k === "error" || k === "stuck" ? "destructive" : "secondary"}>{SCRIPT_LABEL[k] ?? k}: {n}</Badge>)}
@@ -93,7 +93,6 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, pas
                   catch { toast.error("Couldn't nudge the marking service."); }
                 }}>Nudge</Button>
               </>}
-              <span className="text-xs text-muted-foreground">{s.model_profile === "economy" ? "Economy" : "Premium"} · {s.marking_mode === "quick" ? "Quick" : s.marking_mode === "standard" ? "Standard" : "Thorough"}</span>
               {done && <span className="text-sm tabular-nums">{s.total_marks ?? 0} / {maxMarks}</span>}
               {done && rigour !== "exam" && <span className="text-sm text-muted-foreground tabular-nums">Exam standard {s.exam_total ?? 0} / {maxMarks}</span>}
               {done && !!s.needs_review_count && <Badge className="bg-mark-soft text-foreground hover:bg-mark-soft">{s.needs_review_count} to check</Badge>}
@@ -111,8 +110,6 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, pas
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onClick={() => doRemark(s.id, "keep_transcriptions")}>Re-mark (keep handwriting readings)</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => doRemark(s.id, "full")}>Re-read and re-mark</DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => doRemark(s.id, "full", "economy", "standard")}>Compare: Economy · Standard</DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => doRemark(s.id, "full", "premium", "thorough")}>Compare: Premium · Thorough</DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}

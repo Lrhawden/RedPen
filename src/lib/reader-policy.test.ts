@@ -1,22 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { needsSecondReader } from "./reader-policy";
+import { secondReadFor } from "./reader-policy";
 
 const clear = { text: "Reflection", legibility: "clear" as const };
+const short = { type: "short", max_marks: 2 };
+const oneMark = { type: "short", max_marks: 1 };
+const tick = { type: "multiple_choice", max_marks: 1 };
 
-describe("Economy second-reader selection", () => {
-  it("does not re-read clear prose without digits or uncertainty", () => expect(needsSecondReader({ type: "short" }, clear)).toBe(false));
-  it("re-reads every answer containing a digit", () => expect(needsSecondReader({ type: "short" }, { ...clear, text: "Answer 2" })).toBe(true));
+describe("second-reader selection", () => {
+  it("does not re-read clear prose without digits or uncertainty", () => expect(secondReadFor(short, clear)).toBe("none"));
+  it("re-reads an ordinary answer containing a digit", () => expect(secondReadFor(short, { ...clear, text: "Answer 2" })).toBe("second"));
   it("re-reads explicit uncertainty markers", () => {
-    expect(needsSecondReader({ type: "short" }, { ...clear, text: "[?]" })).toBe(true);
-    expect(needsSecondReader({ type: "short" }, { ...clear, text: "[reflection/refraction]" })).toBe(true);
+    expect(secondReadFor(short, { ...clear, text: "[?]" })).toBe("second");
+    expect(secondReadFor(short, { ...clear, text: "[reflection/refraction]" })).toBe("second");
   });
   it("re-reads unclear and illegible answers", () => {
-    expect(needsSecondReader({ type: "short" }, { ...clear, legibility: "some_uncertain" })).toBe(true);
-    expect(needsSecondReader({ type: "short" }, { ...clear, legibility: "illegible" })).toBe(true);
-    expect(needsSecondReader({ type: "short" }, undefined)).toBe(true);
+    expect(secondReadFor(short, { ...clear, legibility: "some_uncertain" })).toBe("second");
+    expect(secondReadFor(short, { ...clear, legibility: "illegible" })).toBe("second");
+    expect(secondReadFor(short, undefined)).toBe("second");
   });
-  it("always re-reads extended and graph/diagram answers", () => {
-    expect(needsSecondReader({ type: "extended" }, clear)).toBe(true);
-    expect(needsSecondReader({ type: "graph_diagram" }, clear)).toBe(true);
+  it("always re-reads graph and diagram answers", () => expect(secondReadFor({ type: "graph_diagram", max_marks: 2 }, clear)).toBe("second"));
+  it("always sends an extended answer to the strongest reader", () => {
+    expect(secondReadFor({ type: "extended", max_marks: 6 }, clear)).toBe("best");
+    expect(secondReadFor({ type: "short", max_marks: 6 }, clear)).toBe("best");
+  });
+  it("reads a tick box or one-mark answer once when the first reader was sure, digits or not", () => {
+    expect(secondReadFor(tick, { ...clear, text: "[ticked box: C]" })).toBe("none");
+    expect(secondReadFor(oneMark, { ...clear, text: "3" })).toBe("none");
+  });
+  it("still re-reads a tick box or one-mark answer the first reader was unsure of", () => {
+    expect(secondReadFor(tick, { ...clear, text: "[ticked box: A/C]" })).toBe("second");
+    expect(secondReadFor(oneMark, { ...clear, legibility: "some_uncertain" })).toBe("second");
+    expect(secondReadFor(tick, undefined)).toBe("second");
   });
 });

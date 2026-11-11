@@ -1,8 +1,10 @@
 import { callModel, callModelMeta, type Part } from "../ai/call-model.server";
 import { markingOutputTokens } from "../ai/output-limits";
 import { guidanceForFeedback, scopedMarkingSuffix, sharedMarkingPrefix } from "../marking-prompt";
-import { modelsFor, markingModeFor, type MarkingMode, type ModelProfile, type ProfileModels } from "../ai/profiles";
-import { standardNeedsSceptic } from "../marking-policy";
+import { MARKING_MODELS } from "../ai/profiles";
+import type { ReasoningEffort } from "../ai/models";
+import { needsSceptic } from "../marking-policy";
+import { markersFor, markingDepth, type Depth } from "../question-depth";
 import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
 import { boardRulesText, PRECEDENCE, RIGOUR, rigourOf, ROLES, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
 import { maxSentences, maxWords } from "../ai/retry";
@@ -17,11 +19,11 @@ const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
 
 interface Q { id: string; number: string; max_marks: number; type: string | null; question_text: string; mark_scheme: string }
 interface Ans { id: string; question_id: string; transcription: string; reading_status: string; reading_flags: string[]; teacher_marks: number | null; marks: number | null; exam_marks: number | null; reason: string | null; needs_review: boolean; calc_check: string }
-interface Ctx { scriptId: string; teacherId: string; board: string; rigour: Rigour; profile: ModelProfile; mode: MarkingMode; models: ProfileModels; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
+interface Ctx { scriptId: string; teacherId: string; board: string; rigour: Rigour; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
 
 /** Loads everything marking needs. Student names are never loaded. */
 async function load(admin: Admin, scriptId: string): Promise<Ctx> {
-  const { data: s } = await admin.from("scripts").select("id, teacher_id, model_profile, marking_mode, assessments(paper_id, papers(board), classes(rigour))").eq("id", scriptId).single();
+  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, papers(board), classes(rigour))").eq("id", scriptId).single();
   const a = s?.assessments as unknown as { paper_id: string; papers: { board: string | null }; classes: { rigour: string } } | null;
   if (!s || !a) throw new Error("Script not found");
   const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme").eq("paper_id", a.paper_id).order("order_index");
@@ -32,7 +34,7 @@ async function load(admin: Admin, scriptId: string): Promise<Ctx> {
   ]);
   return {
     scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", rigour: rigourOf(a.classes.rigour),
-    profile: s.model_profile === "economy" ? "economy" : "premium", mode: markingModeFor(s.marking_mode), models: modelsFor(s.model_profile), qs,
+    qs,
     ans: new Map((ans ?? []).map((x) => [x.question_id, x as Ans])),
     guide: new Map((g ?? []).map((x) => [x.question_id, x])),
   };
@@ -54,9 +56,11 @@ async function cropsFor(admin: Admin, c: Ctx, questionIds: string[], note: strin
   return parts.length ? [{ type: "text", text: note }, ...parts] : [];
 }
 
-const MARKERS: { role: MarkerRole; key: "markerA" | "markerB" }[] = [
-  { role: "Strict", key: "markerA" }, { role: "Meaning", key: "markerB" },
-];
+/**
+ * One request to one marker. `callRole` is the name the request is logged under; the two Strict requests
+ * (cheap model for most answers, strongest for extended ones) are logged apart so their costs can be told apart.
+ */
+interface MarkerCall { role: MarkerRole; callRole: string; model: string; effort: ReasoningEffort; scope: Q[] }
 
 type MarkOut = { marks: number; exam_marks: number; verdict: Verdict; reason: string; calc: { substitution: string; stated_answer: string } | null };
 
@@ -97,27 +101,30 @@ export async function markScript({ admin, job }: JobContext) {
   // The whole paper goes first and is identical for every script and marker, so it can be cached.
   // Only what follows it (which questions, which role, this student's answers) changes.
   const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, board: c.board, guidance: guidance(c, c.qs) });
-  const initialMarkers = c.mode === "quick" ? MARKERS.slice(0, 1) : MARKERS;
-  const sceptic = { role: "Sceptic" as const, key: "sceptic" as const };
+  // Each answer gets the markers its question calls for: one for a tick box or a one-word answer,
+  // two for most, and the strongest models, three markers every time, for an extended answer.
+  const depth = new Map<string, Depth>(markable.map((q) => [q.id, markingDepth(q, c.ans.get(q.id)!.reading_status)]));
+  const at = (...depths: Depth[]) => markable.filter((q) => depths.includes(depth.get(q.id)!));
   const answerIds = markable.map((q) => c.ans.get(q.id)!.id);
   const { data: before } = answerIds.length ? await admin.from("passes").select("answer_id, role").eq("job_id", job.id).eq("pass_type", "mark").in("answer_id", answerIds) : { data: [] };
 
-  const runMarker = async (m: typeof MARKERS[number] | typeof sceptic, scope: Q[]) => {
-    if (!scope.length) return;
-    const scopeIds = scope.map((q) => c.ans.get(q.id)!.id);
-    const saved = (before ?? []).filter((p) => p.role === m.role);
-    if (saved.length === scope.length && new Set(saved.map((p) => p.answer_id)).size === scope.length && scopeIds.every((id) => saved.some((p) => p.answer_id === id))) return;
-    const transcripts = scope.map((q) => { const a = c.ans.get(q.id)!; return { number: q.number, student_wrote: a.transcription, reading: a.reading_status }; });
-    const images = await cropsFor(admin, c, scope.filter((q) => q.type === "graph_diagram").map((q) => q.id), "Images are attached only for graph/diagram questions.");
-    const suffix = scopedMarkingSuffix(ROLES[m.role], scope.map((q) => q.number), transcripts);
+  const runMarker = async (m: MarkerCall) => {
+    if (!m.scope.length) return;
+    const scopeIds = m.scope.map((q) => c.ans.get(q.id)!.id);
+    // A retried job skips a marker whose answers were all saved by an earlier attempt.
+    const saved = new Set((before ?? []).filter((p) => p.role === m.role).map((p) => p.answer_id));
+    if (scopeIds.every((id) => saved.has(id))) return;
+    const transcripts = m.scope.map((q) => { const a = c.ans.get(q.id)!; return { number: q.number, student_wrote: a.transcription, reading: a.reading_status }; });
+    const images = await cropsFor(admin, c, m.scope.filter((q) => q.type === "graph_diagram").map((q) => q.id), "Images are attached only for graph/diagram questions.");
+    const suffix = scopedMarkingSuffix(ROLES[m.role], m.scope.map((q) => q.number), transcripts);
     const meta = await callModelMeta({
-      teacherId: c.teacherId, jobId: job.id, kind: "mark_script", role: m.role, model: c.models[m.key], profile: c.profile,
+      teacherId: c.teacherId, jobId: job.id, kind: "mark_script", role: m.callRole, model: m.model, effort: m.effort,
       system: "You are a careful GCSE science examiner. Reply with JSON only.",
       parts: [{ type: "text", text: shared, cache: true }, { type: "text", text: suffix }, ...images], schema: markScriptSchema,
-      maxTokens: markingOutputTokens(2 * (200 + scope.reduce((n, q) => n + (q.type === "calculation" ? 240 : 160), 0))),
+      maxTokens: markingOutputTokens(2 * (200 + m.scope.reduce((n, q) => n + (q.type === "calculation" ? 240 : 160), 0))),
     });
     const byNum = new Map(meta.data.answers.map((x) => [norm(x.number), x]));
-    const rows = scope.map((q) => {
+    const rows = m.scope.map((q) => {
       const x = byNum.get(norm(q.number));
       const { marks, exam_marks } = clampMarks(x?.marks ?? 0, x?.exam_marks ?? 0, q.max_marks);
       return { teacher_id: c.teacherId, job_id: job.id, answer_id: c.ans.get(q.id)!.id, pass_type: "mark", role: m.role, model: meta.model, marks, exam_marks,
@@ -127,20 +134,25 @@ export async function markScript({ admin, job }: JobContext) {
     await admin.from("passes").insert(rows);
   };
 
-  await Promise.all(initialMarkers.map((m) => runMarker(m, markable)));
-  let scepticScope: Q[] = [];
-  if (c.mode === "thorough") {
-    scepticScope = markable;
-    await runMarker(sceptic, scepticScope);
-  } else if (c.mode === "standard" && markable.length) {
-    const { data: firstPasses } = await admin.from("passes").select("answer_id, role, marks, exam_marks, verdict, reason").eq("job_id", job.id).eq("pass_type", "mark").in("answer_id", answerIds).in("role", ["Strict", "Meaning"]);
-    scepticScope = markable.filter((q) => {
+  await Promise.all([
+    runMarker({ role: "Strict", callRole: "Strict", model: MARKING_MODELS.marker, effort: "low", scope: at("simple", "ordinary") }),
+    runMarker({ role: "Strict", callRole: "Strict extended", model: MARKING_MODELS.extendedMarker, effort: "medium", scope: at("extended") }),
+    runMarker({ role: "Meaning", callRole: "Meaning", model: MARKING_MODELS.meaning, effort: "low", scope: at("ordinary", "extended") }),
+  ]);
+  // The Sceptic sees every extended answer, and any ordinary answer Strict and Meaning left unresolved.
+  const ordinary = at("ordinary");
+  const contested = new Set<string>();
+  if (ordinary.length) {
+    const ids = ordinary.map((q) => c.ans.get(q.id)!.id);
+    const { data: firstPasses } = await admin.from("passes").select("answer_id, role, marks, exam_marks, verdict, reason").eq("job_id", job.id).eq("pass_type", "mark").in("answer_id", ids).in("role", ["Strict", "Meaning"]);
+    for (const q of ordinary) {
       const id = c.ans.get(q.id)!.id;
       const ps = (firstPasses ?? []).filter((p) => p.answer_id === id).map((p) => ({ marks: p.marks ?? 0, exam_marks: p.exam_marks ?? 0, verdict: (p.verdict ?? "unsure") as Verdict, reason: p.reason ?? "" }));
-      return standardNeedsSceptic(ps);
-    });
-    await runMarker(sceptic, scepticScope);
+      if (needsSceptic(ps)) contested.add(q.id);
+    }
   }
+  const scepticScope = markable.filter((q) => depth.get(q.id) === "extended" || contested.has(q.id));
+  await runMarker({ role: "Sceptic", callRole: "Sceptic", model: MARKING_MODELS.sceptic, effort: at("extended").length ? "medium" : "low", scope: scepticScope });
 
   const ruleRows: Record<string, unknown>[] = [];
   for (const q of qs) {
@@ -168,9 +180,9 @@ export async function markScript({ admin, job }: JobContext) {
 
   const { data: markerPasses } = answerIds.length ? await admin.from("passes").select("answer_id, role, marks, exam_marks, verdict, reason, raw").eq("job_id", job.id).eq("pass_type", "mark").neq("role", "Rule").in("answer_id", answerIds) : { data: [] };
   const perQ = new Map<string, MarkOut[]>();
-  for (const q of markable) for (const m of [...initialMarkers, ...(scepticScope.some((x) => x.id === q.id) ? [sceptic] : [])]) {
-    const p = (markerPasses ?? []).find((x) => x.answer_id === c.ans.get(q.id)!.id && x.role === m.role);
-    if (!p) throw new Error(`Marker ${m.role} did not complete`);
+  for (const q of markable) for (const role of markersFor(depth.get(q.id)!, contested.has(q.id))) {
+    const p = (markerPasses ?? []).find((x) => x.answer_id === c.ans.get(q.id)!.id && x.role === role);
+    if (!p) throw new Error(`Marker ${role} did not complete`);
     const raw = p.raw as { calc?: MarkOut["calc"] } | null;
     perQ.set(q.id, [...(perQ.get(q.id) ?? []), { marks: p.marks ?? 0, exam_marks: p.exam_marks ?? 0, verdict: (p.verdict ?? "unsure") as Verdict, reason: p.reason ?? "", calc: raw?.calc ?? null }]);
   }
@@ -224,7 +236,7 @@ QUESTIONS, MARK SCHEME AND GUIDANCE
 ${JSON.stringify(guidance(c, disputed))}
 Return only JSON: {"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":"","reason":""}]}`;
     const prompt = `${shared}\nYOUR ROLE: SENIOR EXAMINER SETTLING MARKER DISAGREEMENTS. If you still cannot decide, use verdict 'unsure'.\nTHIS STUDENT'S DISPUTED ANSWERS AND MARKER VIEWS\n${JSON.stringify(list)}`;
-    const refMeta = await callModelMeta({ teacherId: c.teacherId, jobId: job.id, kind: "referee", role: "Referee", model: c.models.referee, profile: c.profile,
+    const refMeta = await callModelMeta({ teacherId: c.teacherId, jobId: job.id, kind: "referee", role: "Referee", model: MARKING_MODELS.referee,
       system: "You are a senior GCSE science examiner. Reply with JSON only.", parts: [{ type: "text", text: prompt }, ...images], schema: refereeSchema,
       maxTokens: markingOutputTokens(2 * (200 + disputed.length * 140)) });
     const byNum = new Map(refMeta.data.answers.map((x) => [norm(x.number), x]));
@@ -268,7 +280,7 @@ ${JSON.stringify(guidance(c, guidanceForFeedback(markable, items)))}
 Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":["",""],"ebi":["",""]}`;
   const prompt = `${shared}\nYOUR ROLE: GCSE SCIENCE TEACHER WRITING SHORT, KIND, PRECISE PRINTED FEEDBACK.\nTHIS STUDENT'S ANSWERS BELOW FULL EXAM MARKS\n${JSON.stringify(items)}`;
   let out: { questions: { number: string; feedback: string; keyword: string }[]; www: string[]; ebi: string[] } = { questions: [], www: [], ebi: [] };
-  if (items.length) out = await callModel({ teacherId: c.teacherId, jobId: job.id, kind: "feedback", role: "Feedback", model: c.models.feedback, profile: c.profile,
+  if (items.length) out = await callModel({ teacherId: c.teacherId, jobId: job.id, kind: "feedback", role: "Feedback", model: MARKING_MODELS.feedback,
     system: "You write short, kind, precise feedback for students. Reply with JSON only.", parts: [{ type: "text", text: prompt }], schema: feedbackSchema,
     maxTokens: Math.min(4000, 2 * (200 + items.length * 100)) });
   const byNum = new Map(out.questions.map((x) => [norm(x.number), x]));

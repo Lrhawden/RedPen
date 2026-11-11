@@ -26,46 +26,29 @@ export const INTAKE_MODELS = {
   pageOrder: CLAUDE.haiku,
 } as const satisfies Record<string, ClaudeModel>;
 
-/** Jobs that run for every student script. */
-export const MARKING_JOBS = ["readerA", "readerB", "markerA", "markerB", "sceptic", "referee", "feedback"] as const;
-export type MarkingJob = (typeof MARKING_JOBS)[number];
-export type ProfileModels = Record<MarkingJob, ClaudeModel>;
-
-export type ModelProfile = "economy" | "premium";
-export type MarkingMode = "standard" | "thorough" | "quick";
-
-export const PROFILE_MODELS: Record<ModelProfile, ProfileModels> = {
-  economy: {
-    /** First handwriting reader: transcribes every answer. */
-    readerA: CLAUDE.haiku,
-    /** Second, independent reader. In Economy it re-reads only the risky answers. */
-    readerB: CLAUDE.sonnet,
-    /** First marker ("Strict"): applies the mark scheme to the letter. */
-    markerA: CLAUDE.haiku,
-    /** Second marker ("Meaning"): credits correct science in unusual wording. */
-    markerB: CLAUDE.sonnet,
-    /** Third marker ("Sceptic"): challenges the first two. Standard mode sends it only unresolved answers. */
-    sceptic: CLAUDE.opus,
-    /** Referee: settles whatever the markers still disagree on. */
-    referee: CLAUDE.opus,
-    /** Writes the short feedback printed under each question. */
-    feedback: CLAUDE.haiku,
-  },
-  premium: {
-    readerA: CLAUDE.opus,
-    readerB: CLAUDE.sonnet,
-    markerA: CLAUDE.opus,
-    markerB: CLAUDE.sonnet,
-    sceptic: CLAUDE.opus,
-    referee: CLAUDE.opus,
-    feedback: CLAUDE.haiku,
-  },
-};
-
-export function modelsFor(profile: string | null | undefined): ProfileModels {
-  return PROFILE_MODELS[profile === "economy" ? "economy" : "premium"];
-}
-
-export function markingModeFor(mode: string | null | undefined): MarkingMode {
-  return mode === "quick" || mode === "thorough" ? mode : "standard";
-}
+/**
+ * Jobs that run for every student script. There is one way of marking and no choice of profile:
+ * how much each question gets is decided by the question itself (see ../question-depth).
+ * A tick box is read and marked once by the cheapest model; an extended answer goes to the strongest.
+ */
+export const MARKING_MODELS = {
+  /** First handwriting reader: transcribes every answer on every page. */
+  reader: CLAUDE.haiku,
+  /** Second, independent reader for the answers where a second look adds something: digits, unclear writing, diagrams. */
+  secondReader: CLAUDE.sonnet,
+  /** Second reader for a page that holds an extended answer. */
+  extendedReader: CLAUDE.opus,
+  /** First marker ("Strict") on simple and ordinary answers: applies the mark scheme to the letter. */
+  marker: CLAUDE.haiku,
+  /** Second marker ("Meaning") on ordinary and extended answers: credits correct science in unusual wording. */
+  meaning: CLAUDE.sonnet,
+  /** First marker ("Strict") on extended answers. */
+  extendedMarker: CLAUDE.opus,
+  /** Third marker ("Sceptic"): every extended answer, and any ordinary answer the first two left unresolved. */
+  sceptic: CLAUDE.opus,
+  /** Referee: settles whatever the markers still disagree on. */
+  referee: CLAUDE.opus,
+  /** Writes the short feedback printed under each question. */
+  feedback: CLAUDE.haiku,
+} as const satisfies Record<string, ClaudeModel>;
+export type MarkingJob = keyof typeof MARKING_MODELS;

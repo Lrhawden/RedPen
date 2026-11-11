@@ -1,5 +1,3 @@
-import type { ModelProfile } from "./profiles";
-
 /**
  * Claude model catalogue: the ids ScanMark can call and what they cost.
  * Which job uses which model is decided in ./profiles, one line per job.
@@ -17,8 +15,8 @@ export const modelFamily = (id: string) => id.split("-")[1] ?? id;
 /** Haiku has no server-side refusal fallback; asking for one there is an error. */
 export const supportsRefusalFallback = (id: string) => modelFamily(id) !== "haiku";
 
-export const reasoningEffortFor = (kind: string, role: string, profile: ModelProfile = "premium"): "low" | "medium" =>
-  profile === "premium" && kind === "mark_script" && (role === "Strict" || role === "Sceptic") ? "medium" : "low";
+/** How hard a request is asked to think. Everything runs at "low" except the markers of extended answers. */
+export type ReasoningEffort = "low" | "medium";
 
 interface Price { threshold?: number; input: number; output: number; cachedInput: number; cacheWrite: number; longInput?: number; longOutput?: number; longCachedInput?: number; longCacheWrite?: number }
 const perMillion = (input: number, output: number, cachedInput: number): Price => ({ input: input / 1e6, output: output / 1e6, cachedInput: cachedInput / 1e6, cacheWrite: (input * 1.25) / 1e6 });

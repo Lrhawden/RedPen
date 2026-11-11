@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { supabase } from "@/integrations/supabase/client";
 import { analysisCsv, buildAnalysis, marksCsv, type AQuestion, type AStudent } from "@/lib/analysis";
-import { pilotProfileStats, pilotStats, type PilotStats } from "@/lib/pilot";
+import { pilotRunStats, pilotStats, type PilotStats } from "@/lib/pilot";
 import { fetchAllPages, fetchInChunks, PILOT_JOB_CHUNK_SIZE } from "@/lib/query-pagination";
 
 export const assessmentAnswersQuery = (assessmentId: string) => ({
@@ -20,7 +20,7 @@ export const assessmentAnswersQuery = (assessmentId: string) => ({
     // A class of 30 on a 34-question paper is 1,020 answers: one request would silently drop the rest.
     const rows = await fetchAllPages(async (from, to) => {
       const { data, error } = await supabase.from("answers")
-        .select("id, question_id, script_id, marks, exam_marks, teacher_marks, pilot_marks, needs_review, transcription_edited, scripts!inner(student_id, assessment_id, status, model_profile, marking_mode, run_started_at), passes(role, pass_type, marks)")
+        .select("id, question_id, script_id, marks, exam_marks, teacher_marks, pilot_marks, needs_review, transcription_edited, scripts!inner(student_id, assessment_id, status, run_started_at), passes(role, pass_type, marks)")
         .eq("scripts.assessment_id", assessmentId)
         .order("id")
         .range(from, to);
@@ -28,8 +28,8 @@ export const assessmentAnswersQuery = (assessmentId: string) => ({
       return data;
     });
     return rows.map((a) => {
-      const s = a.scripts as unknown as { student_id: string | null; status: string | null; model_profile: string; marking_mode: string; run_started_at: string };
-      return { ...a, student_id: s.student_id, status: s.status, model_profile: s.model_profile, marking_mode: s.marking_mode, run_started_at: s.run_started_at, strict_marks: a.passes.find((p) => p.pass_type === "mark" && p.role === "Strict")?.marks ?? null };
+      const s = a.scripts as unknown as { student_id: string | null; status: string | null; run_started_at: string };
+      return { ...a, student_id: s.student_id, status: s.status, run_started_at: s.run_started_at, strict_marks: a.passes.find((p) => p.pass_type === "mark" && p.role === "Strict")?.marks ?? null };
     });
   },
 });
@@ -149,7 +149,7 @@ function PilotReport({ assessmentId, answers, students, questions }: { assessmen
   const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown"; };
   const pilotRows = answers.map((a) => {
     const q = questions.find((x) => x.id === a.question_id);
-    return { answer_id: a.id, script_id: a.script_id, student: name(a.student_id), question: q?.number ?? "?", type: q?.type ?? null, pilot_marks: a.pilot_marks, marks: a.marks, strict_marks: a.strict_marks, transcription_edited: a.transcription_edited, model_profile: a.model_profile, marking_mode: a.marking_mode };
+    return { answer_id: a.id, script_id: a.script_id, student: name(a.student_id), question: q?.number ?? "?", type: q?.type ?? null, pilot_marks: a.pilot_marks, marks: a.marks, strict_marks: a.strict_marks, transcription_edited: a.transcription_edited };
   });
   const stats: PilotStats = pilotStats(pilotRows);
   const runKey = [...new Map(answers.map((a) => [a.script_id, a.run_started_at])).entries()].map(([id, at]) => `${id}:${at}`).join("|");
@@ -174,10 +174,10 @@ function PilotReport({ assessmentId, answers, students, questions }: { assessmen
     }
     return result;
   } });
-  const comparisons = pilotProfileStats(pilotRows, creditsByScript);
+  const run = pilotRunStats(pilotRows, creditsByScript);
   const { data: saved = [] } = useQuery({ queryKey: ["pilot_reports", assessmentId], queryFn: async () => (await supabase.from("pilot_reports").select("id, created_at").eq("assessment_id", assessmentId).order("created_at", { ascending: false })).data ?? [] });
   async function save() {
-    const { error } = await supabase.from("pilot_reports").insert({ assessment_id: assessmentId, stats: { ...stats, comparisons } as never });
+    const { error } = await supabase.from("pilot_reports").insert({ assessment_id: assessmentId, stats: { ...stats, run } as never });
     if (error) { toast.error("Couldn't save the report."); return; }
     toast.success("Pilot report saved.");
     qc.invalidateQueries({ queryKey: ["pilot_reports", assessmentId] });
@@ -188,8 +188,8 @@ function PilotReport({ assessmentId, answers, students, questions }: { assessmen
       <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-medium">Pilot report</h2><span className="text-sm text-muted-foreground">{stats.compared} answers compared</span>
         <Button size="sm" variant="outline" className="ml-auto" onClick={save}><Save className="h-4 w-4" />Save report</Button></div>
       <div className="overflow-x-auto rounded-md border">
-        <table className="w-full text-sm"><thead><tr className="bg-muted text-left"><th className="p-2">Profile · mode</th><th className="p-2">Teacher agreement</th><th className="p-2">Reading accuracy*</th><th className="p-2">Estimated cost / script (US$)</th></tr></thead>
-          <tbody>{comparisons.map((c) => <tr key={c.key} className="border-t"><td className="p-2 capitalize">{c.profile} · {c.mode} ({c.scripts})</td><td className="p-2">{f(c.exactPct)}</td><td className="p-2">{f(c.readingAccuracyPct)}</td><td className="p-2 tabular-nums">{c.creditsPerScript?.toFixed(3) ?? "–"}</td></tr>)}</tbody></table>
+        <table className="w-full text-sm"><thead><tr className="bg-muted text-left"><th className="p-2">Scripts</th><th className="p-2">Teacher agreement</th><th className="p-2">Reading accuracy*</th><th className="p-2">Estimated cost / script (US$)</th></tr></thead>
+          <tbody><tr className="border-t"><td className="p-2 tabular-nums">{run.scripts}</td><td className="p-2">{f(run.exactPct)}</td><td className="p-2">{f(run.readingAccuracyPct)}</td><td className="p-2 tabular-nums">{run.creditsPerScript?.toFixed(3) ?? "–"}</td></tr></tbody></table>
       </div>
       <p className="text-xs text-muted-foreground">* Reading accuracy is the percentage of readings you did not edit, a comparison proxy rather than independent adjudication. Costs are estimated from Anthropic list prices and cover the current run, including retries; your invoice can differ.</p>
       <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">

@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PageHeader } from "@/components/AppShell";
-import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { profileQuery } from "@/lib/data";
 import { useInboundInfo } from "@/components/EmailScans";
@@ -28,8 +27,6 @@ function Settings() {
     full_name: p.full_name ?? "",
     school_name: p.school_name ?? "",
     default_board: p.default_board,
-    default_passes: p.default_passes,
-    default_model_profile: p.default_model_profile,
     monthly_credit_limit: p.monthly_credit_limit == null ? "" : String(p.monthly_credit_limit),
     retention_days: String(p.retention_days),
   });
@@ -47,8 +44,6 @@ function Settings() {
       full_name: form.full_name.trim(),
       school_name: form.school_name.trim(),
       default_board: form.default_board,
-      default_passes: form.default_passes,
-      default_model_profile: form.default_model_profile,
       monthly_credit_limit: creditLimit,
       retention_days: days,
     }).eq("id", p.id);
@@ -79,29 +74,6 @@ function Settings() {
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>{["AQA", "Edexcel", "OCR"].map((b) => <SelectItem key={b} value={b}>{b}</SelectItem>)}</SelectContent>
             </Select>
-          </div>
-          <div className="grid gap-2">
-            <Label>Default model profile</Label>
-            <div className="grid gap-2 sm:grid-cols-2" role="radiogroup">
-              {[{ v: "economy", l: "Economy", d: "Lower-cost models and selective second reads." }, { v: "premium", l: "Premium", d: "Current premium models and two readers throughout." }].map((o) => (
-                <button key={o.v} type="button" role="radio" aria-checked={form.default_model_profile === o.v} onClick={() => set("default_model_profile")(o.v)} className={cn("rounded-lg border p-3 text-left", form.default_model_profile === o.v ? "border-primary bg-accent ring-1 ring-primary" : "bg-card hover:border-ring")}><p className="font-medium">{o.l}</p><p className="mt-1 text-xs text-muted-foreground">{o.d}</p></button>
-              ))}
-            </div>
-          </div>
-          <div className="grid gap-2">
-            <Label>Default marking mode</Label>
-            <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
-              {[
-                { v: "standard", l: "Standard", d: "Strict and Meaning; Sceptic only when they disagree or are unsure." },
-                { v: "thorough", l: "Thorough", d: "Several independent passes on every answer. Best accuracy." },
-                { v: "quick", l: "Quick", d: "Fewer passes. Faster, with more answers flagged for you." },
-              ].map((o) => (
-                <button key={o.v} type="button" role="radio" aria-checked={form.default_passes === o.v} onClick={() => set("default_passes")(o.v)}
-                  className={cn("rounded-lg border p-3 text-left transition-colors", form.default_passes === o.v ? "border-primary bg-accent ring-1 ring-primary" : "bg-card hover:border-ring")}>
-                  <p className="font-medium">{o.l}</p><p className="mt-1 text-xs text-muted-foreground">{o.d}</p>
-                </button>
-              ))}
-            </div>
           </div>
           <div className="grid gap-1.5 sm:max-w-xs">
             <Label htmlFor="mcl">Monthly AI spend limit in US$ (optional)</Label>

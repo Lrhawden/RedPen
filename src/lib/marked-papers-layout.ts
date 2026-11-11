@@ -16,18 +16,14 @@ export const ANSWER_INDENT = 6;
 export const CROP_MAX_H = 70;
 /** An extended answer's image may be this tall, so the handwriting stays legible. */
 export const EXTENDED_MAX_H = 150;
-/** Marks at which a question counts as extended even if it was not typed as one. */
-export const EXTENDED_MIN_MARKS = 6;
 /** Original scanned pages attached at the end keep a narrow margin, because they are read, not written on. */
 export const ORIGINAL_MARGIN = 15;
 
 /**
- * Extended answers are the long written ones: typed "extended" when the paper was read, or worth
- * six marks or more. Their block is allowed to run over a page; every other question stays whole.
+ * Extended answers (see question-depth.ts) are the long written ones. Their block is allowed to
+ * run over a page; every other question stays whole.
  */
-export function isExtendedAnswer(q: { type?: string | null; max_marks: number }): boolean {
-  return q.type === "extended" || q.max_marks >= EXTENDED_MIN_MARKS;
-}
+export { EXTENDED_MIN_MARKS, isExtendedAnswer } from "./question-depth";
 
 /** Size of an image scaled to the full width allowed, or to the height limit if that is reached first. */
 export function fitImage(pxW: number, pxH: number, maxW: number, maxH: number): { w: number; h: number } {

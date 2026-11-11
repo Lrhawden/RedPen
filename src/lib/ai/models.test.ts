@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { CLAUDE, MODEL_PRICES, estimateCostUsd, modelFamily, reasoningEffortFor, supportsRefusalFallback } from "./models";
+import { CLAUDE, MODEL_PRICES, estimateCostUsd, modelFamily, supportsRefusalFallback } from "./models";
 
 describe("model catalogue", () => {
   it("names the tier of each model", () => {
@@ -18,15 +18,6 @@ describe("model catalogue", () => {
 });
 
 describe("request configuration and cost", () => {
-  it("uses medium reasoning for Strict and Sceptic markers", () => {
-    expect(reasoningEffortFor("mark_script", "Strict")).toBe("medium");
-    expect(reasoningEffortFor("mark_script", "Sceptic")).toBe("medium");
-  });
-  it("uses low reasoning for other requests", () => {
-    expect(reasoningEffortFor("read_page", "readerA")).toBe("low");
-    expect(reasoningEffortFor("extract_paper", "extract")).toBe("low");
-    expect(reasoningEffortFor("mark_script", "Meaning")).toBe("low");
-  });
   it("estimates cost in US dollars from list prices", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100)).toBeCloseTo(0.006, 7));
   it("prices cached input at the cache-read rate", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100, 500)).toBeCloseTo(0.0041, 7));
   it("prices cache writes at 1.25 times input", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100, 0, 200)).toBeCloseTo(0.0062, 7));
