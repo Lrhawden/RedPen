@@ -228,6 +228,7 @@ export type Database = {
           created_at: string
           exam_marks: number | null
           feedback: string
+          feedback_selected: boolean
           id: string
           keyword: string
           marks: number | null
@@ -241,6 +242,9 @@ export type Database = {
           script_id: string
           teacher_id: string
           teacher_marks: number | null
+          teacher_marks_read: number | null
+          teacher_marks_seen: string
+          teacher_marks_status: string | null
           transcription: string
           transcription_edited: boolean
           updated_at: string
@@ -253,6 +257,7 @@ export type Database = {
           created_at?: string
           exam_marks?: number | null
           feedback?: string
+          feedback_selected?: boolean
           id?: string
           keyword?: string
           marks?: number | null
@@ -266,6 +271,9 @@ export type Database = {
           script_id: string
           teacher_id: string
           teacher_marks?: number | null
+          teacher_marks_read?: number | null
+          teacher_marks_seen?: string
+          teacher_marks_status?: string | null
           transcription?: string
           transcription_edited?: boolean
           updated_at?: string
@@ -278,6 +286,7 @@ export type Database = {
           created_at?: string
           exam_marks?: number | null
           feedback?: string
+          feedback_selected?: boolean
           id?: string
           keyword?: string
           marks?: number | null
@@ -291,6 +300,9 @@ export type Database = {
           script_id?: string
           teacher_id?: string
           teacher_marks?: number | null
+          teacher_marks_read?: number | null
+          teacher_marks_seen?: string
+          teacher_marks_status?: string | null
           transcription?: string
           transcription_edited?: boolean
           updated_at?: string
@@ -325,8 +337,12 @@ export type Database = {
           archived_at: string | null
           class_id: string
           created_at: string
+          feedback_limit: number | null
+          feedback_parts: string[]
+          feedback_priority: string
           id: string
           inbox_code: string
+          marked_by_teacher: boolean
           model_profile: string
           paper_id: string
           passes: string | null
@@ -339,8 +355,12 @@ export type Database = {
           archived_at?: string | null
           class_id: string
           created_at?: string
+          feedback_limit?: number | null
+          feedback_parts?: string[]
+          feedback_priority?: string
           id?: string
           inbox_code?: string
+          marked_by_teacher?: boolean
           model_profile?: string
           paper_id: string
           passes?: string | null
@@ -353,8 +373,12 @@ export type Database = {
           archived_at?: string | null
           class_id?: string
           created_at?: string
+          feedback_limit?: number | null
+          feedback_parts?: string[]
+          feedback_priority?: string
           id?: string
           inbox_code?: string
+          marked_by_teacher?: boolean
           model_profile?: string
           paper_id?: string
           passes?: string | null
@@ -772,6 +796,7 @@ export type Database = {
           full_name: string | null
           id: string
           is_admin: boolean
+          marking_style: string
           monthly_credit_limit: number | null
           retention_days: number
           school_name: string | null
@@ -785,6 +810,7 @@ export type Database = {
           full_name?: string | null
           id: string
           is_admin?: boolean
+          marking_style?: string
           monthly_credit_limit?: number | null
           retention_days?: number
           school_name?: string | null
@@ -798,6 +824,7 @@ export type Database = {
           full_name?: string | null
           id?: string
           is_admin?: boolean
+          marking_style?: string
           monthly_credit_limit?: number | null
           retention_days?: number
           school_name?: string | null
@@ -860,6 +887,7 @@ export type Database = {
       }
       questions: {
         Row: {
+          breakdown: Json | null
           created_at: string
           id: string
           mark_scheme: string
@@ -874,6 +902,7 @@ export type Database = {
           type: string | null
         }
         Insert: {
+          breakdown?: Json | null
           created_at?: string
           id?: string
           mark_scheme?: string
@@ -888,6 +917,7 @@ export type Database = {
           type?: string | null
         }
         Update: {
+          breakdown?: Json | null
           created_at?: string
           id?: string
           mark_scheme?: string
@@ -1223,6 +1253,39 @@ export type Database = {
           key?: string
           updated_at?: string
           value?: Json
+        }
+        Relationships: []
+      }
+      teacher_marking_examples: {
+        Row: {
+          answer_id: string | null
+          correct_marks: number
+          created_at: string
+          id: string
+          max_marks: number
+          read_marks: number | null
+          seen: string
+          teacher_id: string
+        }
+        Insert: {
+          answer_id?: string | null
+          correct_marks: number
+          created_at?: string
+          id?: string
+          max_marks: number
+          read_marks?: number | null
+          seen: string
+          teacher_id?: string
+        }
+        Update: {
+          answer_id?: string | null
+          correct_marks?: number
+          created_at?: string
+          id?: string
+          max_marks?: number
+          read_marks?: number | null
+          seen?: string
+          teacher_id?: string
         }
         Relationships: []
       }

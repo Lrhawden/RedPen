@@ -62,12 +62,17 @@ export function reviewReasons(o: { refereed: boolean; marksDiffered?: boolean; u
 }
 
 /** Script totals. exam rigour: a teacher mark is the exam mark too. */
-export function effectiveMarks(a: { marks: number | null; exam_marks: number | null; teacher_marks: number | null }, rigour: string) {
+/**
+ * The marks that count. A teacher's mark always wins. A mark read off a teacher-marked script
+ * (teacher_marks_status set) is the mark at every standard; a review override on an AI-marked
+ * script still keeps the AI's stricter exam mark unless the class marks at exam standard.
+ */
+export function effectiveMarks(a: { marks: number | null; exam_marks: number | null; teacher_marks: number | null; teacher_marks_status?: string | null }, rigour: string) {
   const marks = a.teacher_marks ?? a.marks ?? 0;
-  return { marks, exam_marks: a.teacher_marks != null && rigour === "exam" ? a.teacher_marks : Math.min(a.exam_marks ?? 0, marks) };
+  return { marks, exam_marks: a.teacher_marks != null && (rigour === "exam" || a.teacher_marks_status != null) ? a.teacher_marks : Math.min(a.exam_marks ?? 0, marks) };
 }
 
-export function scriptTotals(answers: { marks: number | null; exam_marks: number | null; teacher_marks: number | null; needs_review: boolean }[], rigour: string) {
+export function scriptTotals(answers: { marks: number | null; exam_marks: number | null; teacher_marks: number | null; teacher_marks_status?: string | null; needs_review: boolean }[], rigour: string) {
   let total = 0, exam = 0, review = 0;
   for (const a of answers) {
     const eff = effectiveMarks(a, rigour);

@@ -19,6 +19,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { ScriptList } from "@/components/ScriptList";
+import { FeedbackSettings } from "@/components/FeedbackSettings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -103,6 +104,15 @@ function AssessmentPage() {
         }} />
         <Label htmlFor="pilot">Pilot mode</Label>
         <span className="text-muted-foreground">Mark blind to compare your marks with the AI's.</span>
+        <span className="mx-2 hidden h-5 border-l sm:inline" aria-hidden />
+        <Switch id="by-teacher" checked={a.marked_by_teacher} onCheckedChange={async (v) => {
+          const { error } = await supabase.from("assessments").update({ marked_by_teacher: v }).eq("id", a.id);
+          if (error) { toast.error("Couldn't change that."); return; }
+          qc.invalidateQueries({ queryKey: ["assessment", a.id] });
+          toast.success(v ? "Your marks will be read off the scans and count ahead of the AI's. Describe how you mark under Settings." : "The AI will mark these scripts.");
+        }} />
+        <Label htmlFor="by-teacher">I've marked these myself</Label>
+        <span className="text-muted-foreground">Turn on before uploading scans. Scan in colour if you can.</span>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" onClick={async () => {
             const next = a.status === "archived" ? "open" : "archived";
@@ -181,8 +191,8 @@ function AssessmentPage() {
             );
           })}
         </TabsContent>
-        <TabsContent value="mark"><ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
-        <TabsContent value="analysis"><Analysis assessmentId={a.id} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} /></TabsContent>
+        <TabsContent value="mark"><FeedbackSettings key={a.id} assessment={a} /><ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
+        <TabsContent value="analysis"><Analysis assessmentId={a.id} feedbackParts={a.feedback_parts} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} /></TabsContent>
       </Tabs>
     </>
   );

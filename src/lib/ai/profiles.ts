@@ -17,6 +17,8 @@ export const PAPER_MODELS = {
   expandA: CLAUDE.opus,
   /** Expands the mark scheme again, independently: borderline answers and near-misses. */
   expandB: CLAUDE.sonnet,
+  /** Writes each question's breakdown for feedback: steps, model answer, common mistake, practice question. */
+  breakdown: CLAUDE.sonnet,
 } as const satisfies Record<string, ClaudeModel>;
 export type PaperJob = keyof typeof PAPER_MODELS;
 
@@ -48,5 +50,9 @@ export const MARKING_MODELS = {
   referee: CLAUDE.opus,
   /** Writes the short feedback printed under each question. */
   feedback: CLAUDE.haiku,
+  /** Reads off the marks a teacher wrote on an already-marked script (ticks, crosses, totals). */
+  teacherMarks: CLAUDE.sonnet,
+  /** On a teacher-marked script, the one marker for an extended answer: the teacher's mark counts, so this only explains it. */
+  teacherMarkedExtended: CLAUDE.sonnet,
 } as const satisfies Record<string, ClaudeModel>;
 export type MarkingJob = keyof typeof MARKING_MODELS;

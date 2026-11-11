@@ -89,7 +89,8 @@ function ReviewPage() {
   const setMark = (x: { q: Question; ans: ReviewAnswer }, n: number) => {
     const v = Math.max(0, Math.min(x.q.max_marks, n));
     if (pilot) void saveAnswer(x.ans.id, { pilot_marks: v });
-    else void saveAnswer(x.ans.id, { teacher_marks: v === x.ans.marks ? null : v }, true);
+    // On a teacher-marked script the mark is always the teacher's, even where it matches the AI's.
+    else void saveAnswer(x.ans.id, { teacher_marks: v === x.ans.marks && x.ans.teacher_marks_status == null ? null : v }, true);
   };
 
   const step = (d: number) => setIdx((i) => Math.max(0, Math.min(list.length - 1, i + d)));
@@ -202,7 +203,8 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
   const [confirm, setConfirm] = useState(false);
   const crops = review.crops.filter((c) => c.question_id === q.id);
   const effective = ans.teacher_marks ?? ans.marks ?? 0;
-  const exam = Math.min(ans.exam_marks ?? 0, effective);
+  const fromPaper = ans.teacher_marks_status != null;
+  const exam = fromPaper && ans.teacher_marks != null ? effective : Math.min(ans.exam_marks ?? 0, effective);
   const unreviewed = scripts.filter((s) => s.id !== scriptId && s.status === "marked");
 
   async function saveText(t: string, alt?: string) {
@@ -308,11 +310,11 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
             <span className="min-w-16 text-center font-display text-3xl tabular-nums">{effective}<span className="text-lg text-muted-foreground"> / {q.max_marks}</span></span>
             <Button size="icon" variant="outline" aria-label="One mark more" onClick={() => onMark(effective + 1)} disabled={effective >= q.max_marks}><Plus className="h-4 w-4" /></Button>
           </div>
-          {ans.teacher_marks != null && <span className="text-sm text-muted-foreground">AI gave {ans.marks ?? 0}</span>}
+          {fromPaper ? <TeacherMarkNote ans={ans} onConfirm={() => onMark(effective)} /> : ans.teacher_marks != null && <span className="text-sm text-muted-foreground">AI gave {ans.marks ?? 0}</span>}
           {exam !== effective && <span className="text-sm text-muted-foreground">Exam standard: {exam} / {q.max_marks}</span>}
         </div>
 
-        {ans.teacher_marks != null && ans.transcription.trim() && (
+        {!fromPaper && ans.teacher_marks != null && ans.transcription.trim() && (
           <div className="grid gap-2 rounded-md border border-dashed p-3">
             {!added ? (
               <div className="flex flex-wrap gap-2">
@@ -349,7 +351,12 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
         )}
 
         <div className="grid gap-2">
-          <Label htmlFor="fb">Feedback</Label>
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="fb">Feedback</Label>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground" title="Questions chosen for feedback also get the paper's breakdown printed under them. Rewrite feedback chooses again from the assessment's settings.">
+              Chosen for feedback<Switch checked={ans.feedback_selected} onCheckedChange={(v) => void onSave(ans.id, { feedback_selected: v })} />
+            </label>
+          </div>
           <Textarea id="fb" value={fb} onChange={(e) => setFb(e.target.value)} onBlur={() => fb !== ans.feedback && void onSave(ans.id, { feedback: fb })} rows={3} />
           <Label htmlFor="kw">Key word</Label>
           <Input id="kw" value={kw} onChange={(e) => setKw(e.target.value)} onBlur={() => kw !== ans.keyword && void onSave(ans.id, { keyword: kw })} />
@@ -383,4 +390,16 @@ function OverallFeedback({ review, scriptId, teacherId, onRewrite, disabled }: {
       <div className="md:col-span-2"><Button variant="outline" size="sm" onClick={onRewrite} disabled={disabled}><RefreshCw className="h-4 w-4" />Rewrite feedback</Button></div>
     </section>
   );
+}
+
+/** What was read off a teacher-marked page for this answer. A correction here teaches the reader the teacher's style. */
+function TeacherMarkNote({ ans, onConfirm }: { ans: ReviewAnswer; onConfirm: () => void }) {
+  const seen = ans.teacher_marks_seen.trim();
+  const ai = <>AI's own mark: {ans.marks ?? "not yet"}.</>;
+  if (ans.teacher_marks_status === "read") {
+    const changed = ans.teacher_marks !== ans.teacher_marks_read;
+    return <span className="text-sm text-muted-foreground">{changed ? `Read from your page as ${ans.teacher_marks_read ?? "no mark"}; you changed it.` : "Your mark, read from the page."}{seen && ` Seen: ${seen}.`} {ai}</span>;
+  }
+  if (ans.teacher_marks != null) return <span className="text-sm text-muted-foreground">Your mark, set here.{seen && ` Seen on the page: ${seen}.`} {ai}</span>;
+  return <span className="text-sm text-mark">{ans.teacher_marks_status === "unsure" ? "We couldn't read your mark for this question" : "No mark from you was found for this question"}{seen && ` (seen: ${seen})`}. Set it with the buttons, or <button type="button" className="underline" onClick={onConfirm}>keep {ans.marks ?? 0}</button>; your choice is remembered for next time. {ai}</span>;
 }

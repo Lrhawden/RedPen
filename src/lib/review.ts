@@ -36,7 +36,7 @@ export type ReviewAnswer = ScriptReview["answers"][number];
 
 /** Shared recalculation: run whenever marks change. */
 export async function recalcScript(scriptId: string, rigour: string) {
-  const { data } = await supabase.from("answers").select("marks, exam_marks, teacher_marks, needs_review").eq("script_id", scriptId);
+  const { data } = await supabase.from("answers").select("marks, exam_marks, teacher_marks, teacher_marks_status, needs_review").eq("script_id", scriptId);
   const t = scriptTotals(data ?? [], rigour);
   await supabase.from("scripts").update(t).eq("id", scriptId);
   return t;

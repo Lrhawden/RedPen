@@ -8,6 +8,7 @@ export const PRIVACY_SECTIONS: Section[] = [
     "Class lists (student names and optional candidate numbers) so scripts can be matched to students and returned.",
     "Scans of students' written answers, cut into per-question images for template papers or overlapping page sections for answer booklets, so the handwriting can be read and marked.",
     "Transcriptions, marks, feedback and teacher corrections, so teachers can review marking and return feedback.",
+    "For tests a teacher has already marked by hand: the teacher's own marks as read from the scans, the teacher's description of how they mark, and short descriptions of marks they corrected (never the student's words), so their marks can be read reliably on later tests.",
     "The lawful basis is the school's public task of educating and assessing students. The school is the data controller.",
   ] },
   { title: "Who processes the data", items: [

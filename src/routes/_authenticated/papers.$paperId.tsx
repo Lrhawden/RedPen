@@ -21,6 +21,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useJobs } from "@/hooks/use-jobs";
 import { guidanceQuery, pagesQuery, paperQuery, questionsQuery, regionsQuery, type Guidance, type Question } from "@/lib/data";
 import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
+import { readBreakdown, type Breakdown } from "@/lib/feedback-tailoring";
 
 export const Route = createFileRoute("/_authenticated/papers/$paperId")({
   head: () => ({ meta: [{ title: "Paper — Test-Marking" }, { name: "description", content: "Check the questions and mark scheme." }, { property: "og:title", content: "Paper — Test-Marking" }, { property: "og:description", content: "Check the questions and mark scheme." }] }),
@@ -57,6 +58,13 @@ function PaperDetail() {
   const expanding = active("expand_scheme");
   const approved = questions.filter((q) => gByQ.get(q.id)?.approved).length;
   const proposing = active("propose_regions");
+  const writing = active("write_breakdown");
+  const withBreakdown = questions.filter((q) => readBreakdown(q.breakdown)).length;
+  const prevWriting = useRef(writing);
+  useEffect(() => {
+    if (prevWriting.current && !writing) qc.invalidateQueries({ queryKey: ["questions", paperId] });
+    prevWriting.current = writing;
+  }, [writing, qc, paperId]);
   const regionCounts = new Map<string, number>();
   for (const r of regions) regionCounts.set(r.question_id, (regionCounts.get(r.question_id) ?? 0) + 1);
   const issues = paper ? readinessIssues(paper.layout_mode, questions, regionCounts) : [];
@@ -138,6 +146,21 @@ function PaperDetail() {
     } catch { toast.error("Couldn't start."); }
   }
 
+  // Editing a breakdown changes only what is printed under feedback, so the paper stays ready.
+  async function saveBreakdown(q: Question, b: Breakdown) {
+    const { error } = await supabase.from("questions").update({ breakdown: b }).eq("id", q.id);
+    if (error) { toast.error("Couldn't save."); return; }
+    qc.setQueryData(questionsQuery(paperId).queryKey, questions.map((x) => (x.id === q.id ? { ...x, breakdown: b } : x)));
+  }
+
+  async function writeBreakdowns() {
+    try {
+      await enqueue({ data: { kind: "write_breakdown", paperId, payload: { rewrite: withBreakdown > 0 } } });
+      void kick().catch(() => console.warn("Worker will start on the next scheduled check"));
+      qc.invalidateQueries({ queryKey: ["jobs", paperId, null] });
+    } catch { toast.error("Couldn't start."); }
+  }
+
   async function approveAll() {
     const { error } = await supabase.from("scheme_guidance").update({ approved: true, approved_at: new Date().toISOString() }).in("question_id", questions.map((q) => q.id));
     if (error) { toast.error("Couldn't approve."); return; }
@@ -195,6 +218,7 @@ function PaperDetail() {
             <div className="flex flex-wrap items-center gap-2">
               {guidance.length > 0 && <span className="text-sm text-muted-foreground">{approved}/{questions.length} approved</span>}
               {guidance.length > 0 && approved < questions.length && <Button size="sm" variant="outline" onClick={approveAll}><CheckCheck className="h-4 w-4" />Approve all</Button>}
+              <Button size="sm" variant="outline" disabled={writing} onClick={writeBreakdowns} title="Steps, model answer, common mistake and a practice question for each question, printed under feedback. Breakdowns you have edited are kept.">{withBreakdown ? "Rewrite breakdowns" : "Write breakdowns"}</Button>
               <Button size="sm" variant="outline" disabled={expanding} onClick={expand}><Sparkles className="h-4 w-4" />{guidance.length ? "Re-expand mark scheme" : "Expand mark scheme"}</Button>
             </div>
           </div>
@@ -202,7 +226,7 @@ function PaperDetail() {
             <SortableContext items={questions.map((q) => q.id)} strategy={verticalListSortingStrategy}>
               <div className="grid gap-3">
                 {questions.map((q) => (
-                  <QuestionCard key={q.id} q={q} guidance={gByQ.get(q.id)} onSave={(p) => saveQ(q, p)} onDelete={() => delQ(q)} onGuidance={(p) => saveG(q.id, p)} />
+                  <QuestionCard key={q.id} q={q} guidance={gByQ.get(q.id)} onSave={(p) => saveQ(q, p)} onDelete={() => delQ(q)} onGuidance={(p) => saveG(q.id, p)} onBreakdown={(b) => saveBreakdown(q, b)} />
                 ))}
               </div>
             </SortableContext>

@@ -12,6 +12,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { supabase } from "@/integrations/supabase/client";
 import { analysisCsv, buildAnalysis, marksCsv, type AQuestion, type AStudent } from "@/lib/analysis";
 import { pilotRunStats, pilotStats, type PilotStats } from "@/lib/pilot";
+import { DIFFERS_REASON } from "@/lib/teacher-marks";
 import { fetchAllPages, fetchInChunks, PILOT_JOB_CHUNK_SIZE } from "@/lib/query-pagination";
 
 export const assessmentAnswersQuery = (assessmentId: string) => ({
@@ -20,7 +21,7 @@ export const assessmentAnswersQuery = (assessmentId: string) => ({
     // A class of 30 on a 34-question paper is 1,020 answers: one request would silently drop the rest.
     const rows = await fetchAllPages(async (from, to) => {
       const { data, error } = await supabase.from("answers")
-        .select("id, question_id, script_id, marks, exam_marks, teacher_marks, pilot_marks, needs_review, transcription_edited, scripts!inner(student_id, assessment_id, status, run_started_at), passes(role, pass_type, marks)")
+        .select("id, question_id, script_id, marks, exam_marks, teacher_marks, teacher_marks_status, pilot_marks, needs_review, review_reasons, transcription_edited, scripts!inner(student_id, assessment_id, status, run_started_at), passes(role, pass_type, marks)")
         .eq("scripts.assessment_id", assessmentId)
         .order("id")
         .range(from, to);
@@ -40,9 +41,9 @@ const csvDownload = async (name: string, text: string) => {
 };
 const heat = (p: number | null) => (p == null ? "bg-muted" : p >= 80 ? "bg-primary/70 text-primary-foreground" : p >= 60 ? "bg-primary/40" : p >= 40 ? "bg-mark-soft" : p >= 20 ? "bg-destructive/25" : "bg-destructive/50");
 
-interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string })[]; maxMarks: number }
+interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; feedbackParts: string[] }
 
-export function Analysis({ assessmentId, title, className, rigour, pilotMode, students, questions, maxMarks }: Props) {
+export function Analysis({ assessmentId, feedbackParts, title, className, rigour, pilotMode, students, questions, maxMarks }: Props) {
   const { data: answers = [] } = useQuery(assessmentAnswersQuery(assessmentId));
   const [threshold, setThreshold] = useState(40);
   const marked = answers.filter((a) => a.status === "marked" || a.status === "reviewed");
@@ -59,12 +60,13 @@ export function Analysis({ assessmentId, title, className, rigour, pilotMode, st
   return (
     <div className="grid gap-6">
       {!pilotMode && hasPilot && <PilotReport assessmentId={assessmentId} answers={answers} students={students} questions={questions} />}
-      <MarkedPapers assessmentId={assessmentId} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} />
+      <MarkedPapers assessmentId={assessmentId} feedbackParts={feedbackParts} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} />
       <section className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => csvDownload(`${fname} marks.csv`, marksCsv(students, questions, marked, rigour))}><Download className="h-4 w-4" />Marks (CSV)</Button>
         <Button variant="outline" onClick={() => csvDownload(`${fname} analysis.csv`, analysisCsv(an))}><Download className="h-4 w-4" />Analysis (CSV)</Button>
       </section>
 
+      <MarkDifferences assessmentId={assessmentId} answers={marked} students={students} questions={questions} />
       <p className="text-sm text-muted-foreground">Analysis uses exam-standard marks.</p>
       <section className="grid gap-2">
         <h2 className="text-lg font-medium">Students by question</h2>
@@ -108,7 +110,7 @@ export function Analysis({ assessmentId, title, className, rigour, pilotMode, st
   );
 }
 
-function MarkedPapers({ assessmentId, title, className, students, questions, maxMarks, fname }: { assessmentId: string; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string })[]; maxMarks: number; fname: string }) {
+function MarkedPapers({ assessmentId, feedbackParts, title, className, students, questions, maxMarks, fname }: { assessmentId: string; feedbackParts: string[]; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; fname: string }) {
   const [perStudent, setPerStudent] = useState("combined");
   const [feedbackOnly, setFeedbackOnly] = useState(false);
   const [attach, setAttach] = useState(false);
@@ -121,7 +123,7 @@ function MarkedPapers({ assessmentId, title, className, students, questions, max
       const scripts = await m.loadScripts(assessmentId, students);
       if (!scripts.length) { toast.error("No marked scripts yet."); return; }
       const author = await m.loadAuthor().catch(() => "");
-      const out = await m.markedPapers({ title, className, questions, maxMarks, author }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
+      const out = await m.markedPapers({ title, className, questions, maxMarks, author, feedbackParts }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
       if (out.combined) download(`${fname} marked papers.pdf`, out.combined);
       else await downloadZip(`${fname} marked papers.zip`, out.perStudent);
     } catch { toast.error("Couldn't make the marked papers."); }
@@ -208,5 +210,39 @@ function PilotReport({ assessmentId, answers, students, questions }: { assessmen
       )}
       {saved.length > 0 && <p className="text-xs text-muted-foreground">Saved {saved.length} time{saved.length === 1 ? "" : "s"}, last on {new Date(saved[0]!.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}.</p>}
     </section>
+  );
+}
+
+/**
+ * On a teacher-marked test, the answers where the AI's own mark is far from the teacher's.
+ * The teacher's mark counts either way; this only catches a mark read off wrongly, a missed page or an adding-up slip.
+ */
+function MarkDifferences({ assessmentId, answers, students, questions }: {
+  assessmentId: string;
+  answers: { id: string; script_id: string; student_id: string | null; question_id: string; marks: number | null; teacher_marks: number | null; review_reasons: string[] }[];
+  students: (AStudent & { id: string })[];
+  questions: AQuestion[];
+}) {
+  const rows = answers.filter((a) => a.review_reasons.includes(DIFFERS_REASON));
+  if (!rows.length) return null;
+  const qNum = new Map(questions.map((q) => [q.id, q.number]));
+  const order = new Map(questions.map((q, i) => [q.id, i]));
+  const who = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown student"; };
+  return (
+    <details className="rounded-lg border bg-card p-4">
+      <summary className="cursor-pointer text-sm font-medium">Your mark and the AI's differ a lot on {rows.length} answer{rows.length === 1 ? "" : "s"}</summary>
+      <p className="mt-2 text-sm text-muted-foreground">Your marks count. These are worth a glance in case a mark was read off the page wrongly or a page is missing.</p>
+      <table className="mt-2 text-sm">
+        <thead><tr className="text-left"><th className="p-1">Student</th><th className="p-1">Question</th><th className="p-1">Yours</th><th className="p-1">AI</th></tr></thead>
+        <tbody>
+          {[...rows].sort((x, y) => who(x.student_id).localeCompare(who(y.student_id)) || (order.get(x.question_id) ?? 0) - (order.get(y.question_id) ?? 0)).map((a) => (
+            <tr key={a.id} className="border-t">
+              <td className="p-1"><Link to="/assessments/$assessmentId/scripts/$scriptId" params={{ assessmentId, scriptId: a.script_id }} search={{ q: qNum.get(a.question_id) ?? "" }} className="underline-offset-4 hover:underline">{who(a.student_id)}</Link></td>
+              <td className="p-1">{qNum.get(a.question_id)}</td><td className="p-1 tabular-nums">{a.teacher_marks}</td><td className="p-1 tabular-nums">{a.marks ?? ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }
