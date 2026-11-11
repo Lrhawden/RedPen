@@ -2,9 +2,10 @@
  * How much AI attention one question gets. Pure; no I/O.
  *
  * There is one way of marking, and it spends where a mistake is likely:
- * - simple: a tick box or a one-word answer. One reader and one marker on the cheapest model.
+ * - simple: a tick box or a one-word answer. One marker on the cheapest model.
  * - ordinary: everything in between. Two markers on different models, a third only if they disagree.
- * - extended: the long written answers. The strongest models read and mark them, three markers every time.
+ * - extended: the long written answers. The strongest models mark them, three markers every time.
+ * Reading is separate and nearly always single (see reader-policy.ts).
  */
 export type Depth = "simple" | "ordinary" | "extended";
 
@@ -52,20 +53,12 @@ const CLEAN_READINGS = new Set(["agree", "single", "teacher"]);
 
 /**
  * The depth an answer is marked at. A simple question stays simple only while its reading is clean:
- * a tick box the readers could not agree on gets a second marker and, if needed, the referee,
+ * a tick box the reader was unsure of gets a second marker and, if needed, the referee,
  * who is shown the image.
  */
 export function markingDepth(q: DepthQuestion, readingStatus: string): Depth {
   const depth = questionDepth(q);
   return depth === "simple" && !CLEAN_READINGS.has(readingStatus) ? "ordinary" : depth;
-}
-
-/**
- * Whether a first reading can stand alone unless the reader itself was unsure. Reading is blind, so this
- * looks only at the kind of question and its marks, never at the mark scheme.
- */
-export function readsOnce(q: { type?: string | null; max_marks: number }): boolean {
-  return !isExtendedAnswer(q) && (q.type === "multiple_choice" || isOneMarkShort(q));
 }
 
 export type MarkerName = "Strict" | "Meaning" | "Sceptic";

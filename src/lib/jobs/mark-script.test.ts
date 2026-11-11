@@ -112,6 +112,14 @@ describe("marking routes each answer by its question", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("flags every extended answer for the teacher, including one worth six marks that was typed as short", async () => {
+    const admin = setup();
+    admin.tables["questions"]!.find((q) => q["id"] === "q6")!["type"] = "short";
+    await run(admin);
+    expect(call("Strict extended")).toMatchObject({ numbers: ["6"] });
+    expect(finalAnswer(admin, "6")).toMatchObject({ needs_review: true, review_reasons: ["6-mark question"] });
+  });
+
   it("uses low reasoning for the Sceptic when the paper has no extended answer", async () => {
     const admin = setup();
     admin.tables["questions"] = admin.tables["questions"]!.filter((q) => q["id"] !== "q6");

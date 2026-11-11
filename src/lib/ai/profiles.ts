@@ -34,10 +34,8 @@ export const INTAKE_MODELS = {
 export const MARKING_MODELS = {
   /** First handwriting reader: transcribes every answer on every page. */
   reader: CLAUDE.haiku,
-  /** Second, independent reader for the answers where a second look adds something: digits, unclear writing, diagrams. */
+  /** Second, independent reader. It re-reads calculations only (see ../reader-policy). */
   secondReader: CLAUDE.sonnet,
-  /** Second reader for a page that holds an extended answer. */
-  extendedReader: CLAUDE.opus,
   /** First marker ("Strict") on simple and ordinary answers: applies the mark scheme to the letter. */
   marker: CLAUDE.haiku,
   /** Second marker ("Meaning") on ordinary and extended answers: credits correct science in unusual wording. */

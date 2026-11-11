@@ -4,7 +4,7 @@ import { guidanceForFeedback, scopedMarkingSuffix, sharedMarkingPrefix } from ".
 import { MARKING_MODELS } from "../ai/profiles";
 import type { ReasoningEffort } from "../ai/models";
 import { needsSceptic } from "../marking-policy";
-import { markersFor, markingDepth, type Depth } from "../question-depth";
+import { isExtendedAnswer, markersFor, markingDepth, type Depth } from "../question-depth";
 import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
 import { boardRulesText, PRECEDENCE, RIGOUR, rigourOf, ROLES, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
 import { maxSentences, maxWords } from "../ai/retry";
@@ -67,7 +67,7 @@ type MarkOut = { marks: number; exam_marks: number; verdict: Verdict; reason: st
 /** Final write for one answer once its marks are settled. */
 function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean }) {
   const calcFail = r.calc === "fail" && r.marks >= q.max_marks;
-  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), unsure: r.unsure, type: q.type, reading: a.reading_status, calcFail }), ...a.reading_flags];
+  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), unsure: r.unsure, type: isExtendedAnswer(q) ? "extended" : q.type, reading: a.reading_status, calcFail }), ...a.reading_flags];
   return {
     marks: r.marks, exam_marks: r.exam_marks, reason: maxWords(r.reason, 25), agreement: r.agreement,
     verdict: verdictFor(r.marks, q.max_marks, a.transcription),

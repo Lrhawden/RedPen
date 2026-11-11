@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isExtendedAnswer, isFixedShortAnswer, markersFor, markingDepth, questionDepth, readsOnce } from "./question-depth";
+import { isExtendedAnswer, isFixedShortAnswer, markersFor, markingDepth, questionDepth } from "./question-depth";
 
 const q = (type: string | null, max_marks: number, mark_scheme = "") => ({ type, max_marks, mark_scheme });
 
@@ -40,18 +40,6 @@ describe("the depth an answer is marked at", () => {
   it.each(["agree", "single", "teacher"])("keeps a simple question simple when its reading is %s", (status) => expect(markingDepth(tick, status)).toBe("simple"));
   it.each(["unclear", "differ", "illegible"])("gives a simple question a second marker when its reading is %s", (status) => expect(markingDepth(tick, status)).toBe("ordinary"));
   it("never lowers an extended answer", () => expect(markingDepth(q("extended", 6), "agree")).toBe("extended"));
-});
-
-describe("questions read once", () => {
-  it("covers tick boxes and one-mark written answers without looking at the mark scheme", () => {
-    expect(readsOnce({ type: "multiple_choice", max_marks: 1 })).toBe(true);
-    expect(readsOnce({ type: "short", max_marks: 1 })).toBe(true);
-  });
-  it("excludes longer, numerical and extended answers", () => {
-    expect(readsOnce({ type: "short", max_marks: 2 })).toBe(false);
-    expect(readsOnce({ type: "calculation", max_marks: 1 })).toBe(false);
-    expect(readsOnce({ type: "multiple_choice", max_marks: 6 })).toBe(false);
-  });
 });
 
 describe("markers per depth", () => {

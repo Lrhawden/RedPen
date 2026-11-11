@@ -12,7 +12,7 @@ export interface EstimateInput {
   scripts: number;
   pagesPerScript: number;
   questionsPerScript: number;
-  /** How many of the paper's questions are extended answers, which the strongest models read and mark. */
+  /** How many of the paper's questions are extended answers, which the strongest models mark. */
   extendedQuestions: number;
   history: CallAverage[];
 }
@@ -50,9 +50,8 @@ export function estimateClassSet({ scripts, pagesPerScript, questionsPerScript, 
     return n && d ? Math.min(1, n / d) : fallbackRatio;
   };
   const extended = Math.max(0, extendedQuestions);
-  // A page that holds an extended answer is read again by the strongest reader; assume one such page per extended answer.
-  const bestReadPages = Math.min(pagesPerScript, extended);
-  const secondReadPages = Math.max(0, pagesPerScript * ratio("read_page", "readerB", "readerA", 0.5) - bestReadPages);
+  // Only pages with a calculation on them are read a second time.
+  const secondReadPages = pagesPerScript * ratio("read_page", "readerB", "readerA", 0.25);
   // The Sceptic sees every extended answer; otherwise only what Strict and Meaning leave unresolved.
   const sceptic = extended ? 1 : ratio("mark_script", "Sceptic", "Strict", 0.5);
   const refereeCalls = groups.get("referee/Referee")?.length ?? 0;
@@ -61,7 +60,6 @@ export function estimateClassSet({ scripts, pagesPerScript, questionsPerScript, 
   const specs = [
     { kind: "read_page", role: "readerA", model: models.reader, calls: scripts * pagesPerScript },
     { kind: "read_page", role: "readerB", model: models.secondReader, calls: scripts * secondReadPages },
-    { kind: "read_page", role: "readerB", model: models.extendedReader, calls: scripts * bestReadPages },
     { kind: "mark_script", role: "Strict", model: models.marker, calls: scripts },
     { kind: "mark_script", role: "Strict extended", model: models.extendedMarker, calls: extended ? scripts : 0 },
     { kind: "mark_script", role: "Meaning", model: models.meaning, calls: scripts },

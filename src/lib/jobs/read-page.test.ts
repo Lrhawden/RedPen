@@ -20,11 +20,11 @@ vi.mock("../ai/call-model.server", () => ({
 import { readPage } from "./read-page.server";
 
 const QUESTIONS = [
-  { id: "q1", number: "1", order_index: 1, type: "multiple_choice", max_marks: 1 },
-  { id: "q2", number: "2", order_index: 2, type: "short", max_marks: 1 },
-  { id: "q3", number: "3", order_index: 3, type: "short", max_marks: 2 },
-  { id: "q4", number: "4", order_index: 4, type: "calculation", max_marks: 2 },
-  { id: "q5", number: "5", order_index: 5, type: "extended", max_marks: 6 },
+  { id: "q1", number: "1", order_index: 1, type: "multiple_choice" },
+  { id: "q2", number: "2", order_index: 2, type: "short" },
+  { id: "q3", number: "3", order_index: 3, type: "short" },
+  { id: "q4", number: "4", order_index: 4, type: "calculation" },
+  { id: "q5", number: "5", order_index: 5, type: "extended" },
 ];
 const clear = (number: string, text: string) => ({ number, text, legibility: "clear" });
 
@@ -40,46 +40,34 @@ const job = { id: "j", script_id: "s", teacher_id: "t", payload: { top_path: "to
 const run = (admin: ReturnType<typeof setup>) => readPage({ admin: admin as unknown as JobContext["admin"], job });
 const status = (admin: ReturnType<typeof setup>, number: string) => admin.tables["answers"]!.find((a) => a["id"] === `a${number}`)!["reading_status"];
 
-describe("reading routes each page by the questions on it", () => {
+describe("reading reads almost everything once", () => {
   beforeEach(() => { calls.length = 0; vi.spyOn(console, "warn").mockImplementation(() => {}); });
 
-  it("reads a page of sure tick boxes and one-word answers once, on the cheapest model", async () => {
-    firstRead = [clear("1", "[ticked box: C]"), clear("2", "3"), clear("3", "It evaporates and condenses.")];
+  it("reads a page of tick boxes, prose and an extended answer once, on the cheapest model", async () => {
+    firstRead = [clear("1", "[ticked box: C]"), clear("2", "3"), clear("3", "x has 3 dots and K has 2 dots"), clear("5", "A long answer about water treatment.")];
     const admin = setup();
     await run(admin);
     expect(calls).toEqual([{ role: "readerA", model: CLAUDE.haiku, asked: "" }]);
     expect(status(admin, "1")).toBe("single");
-    expect(status(admin, "2")).toBe("single");
+    expect(status(admin, "5")).toBe("single");
   });
 
-  it("has the second reader re-read only the answers that need it", async () => {
-    firstRead = [clear("1", "[ticked box: C]"), clear("2", "3"), clear("3", "It evaporates."), clear("4", "3 / 4.5 = 0.67")];
+  it("has the second reader re-read only the calculation", async () => {
+    firstRead = [clear("1", "[ticked box: C]"), clear("3", "It evaporates."), clear("4", "3 / 4.5 = 0.67"), clear("5", "A long answer.")];
     const admin = setup();
     await run(admin);
     expect(calls).toHaveLength(2);
     expect(calls[1]).toMatchObject({ role: "readerB", model: CLAUDE.sonnet, asked: "Locate and read only these questions: 4. Do not return other questions." });
     expect(status(admin, "4")).toBe("agree");
-    expect(status(admin, "2")).toBe("single");
+    expect(status(admin, "3")).toBe("single");
   });
 
-  it("re-reads a tick box the first reader was unsure of", async () => {
-    firstRead = [clear("1", "[ticked box: A/C]"), clear("3", "It evaporates.")];
-    await run(setup());
-    expect(calls[1]).toMatchObject({ model: CLAUDE.sonnet, asked: "Locate and read only these questions: 1. Do not return other questions." });
-  });
-
-  it("gives a page holding an extended answer to the strongest reader, along with anything else on it that needs a second look", async () => {
-    firstRead = [clear("1", "[ticked box: C]"), clear("4", "3 / 4.5 = 0.67"), clear("5", "A long answer about water treatment.")];
+  it("does not re-read an answer the first reader was unsure of, and leaves it flagged as unclear", async () => {
+    firstRead = [clear("1", "[ticked box: A/C]"), { number: "3", text: "It evaporates.", legibility: "some_uncertain" }];
     const admin = setup();
     await run(admin);
-    expect(calls).toHaveLength(2);
-    expect(calls[1]).toMatchObject({ role: "readerB", model: CLAUDE.opus, asked: "Locate and read only these questions: 4, 5. Do not return other questions." });
-    expect(status(admin, "5")).toBe("agree");
-  });
-
-  it("does not pay the strongest reader for a page the extended answer is not on", async () => {
-    firstRead = [clear("3", "It evaporates."), clear("4", "0.67")];
-    await run(setup());
-    expect(calls.map((c) => c.model)).toEqual([CLAUDE.haiku, CLAUDE.sonnet]);
+    expect(calls).toHaveLength(1);
+    expect(status(admin, "1")).toBe("unclear");
+    expect(status(admin, "3")).toBe("unclear");
   });
 });

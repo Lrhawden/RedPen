@@ -79,9 +79,9 @@ export function scriptTotals(answers: { marks: number | null; exam_marks: number
 }
 
 /**
- * A rough count for the progress line: one first read per page, a second read of about half of them,
- * two to four marker requests, sometimes a referee, and feedback.
+ * A rough count for the progress line: one read per page, a second read of the few pages with a
+ * calculation on them, two to four marker requests, sometimes a referee, and feedback.
  */
 export function estimateRequests(pagesPerScript: number, scripts: number) {
-  return Math.round((1.5 * pagesPerScript + 5) * scripts);
+  return Math.round((1.2 * pagesPerScript + 5) * scripts);
 }

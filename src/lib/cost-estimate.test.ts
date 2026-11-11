@@ -17,7 +17,7 @@ describe("class-set credit estimate", () => {
     expect(result.historicalRoles).toBe(0);
     expect(result.credits).toBeGreaterThan(0);
   });
-  it("costs more for a paper with extended answers, which the strongest models read and mark", () => {
+  it("costs more for a paper with extended answers, which the strongest models mark", () => {
     expect(estimateClassSet({ ...base, extendedQuestions: 0 }).credits).toBeLessThan(estimateClassSet(base).credits);
   });
   it("leaves the strongest marker out when the paper has no extended answer", () => {
