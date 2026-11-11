@@ -7,6 +7,7 @@ export const COMMON_RULES = [
   "List rule: if the student gives more answers than asked for, each wrong answer cancels a correct one; neutral extra answers are ignored.",
   "Contradiction: a correct point that is contradicted elsewhere in the same answer does not score.",
   "Crossed-out work is marked only if it has not been replaced by another answer.",
+  "Answer in the form asked for. If the question asks for a word equation or for the name of a substance, a chemical formula or symbol (such as H2O, CO2, NaCl, O2) does not score for that part, even when the formula is correct, unless the mark scheme allows formulae. If it asks for a symbol or balanced equation, words do not score.",
   "Spelling: accept phonetic spelling unless it could be confused with a different scientific term (e.g. reflection / refraction).",
   "Calculations: a correct final answer with no working gets full marks unless the question asks for working. Accept answers that round correctly from the correct value. A unit mark is independent of the numerical answer.",
   "Error carried forward (ECF): only where the mark scheme allows it, usually later steps of a calculation that correctly use an earlier wrong value.",
