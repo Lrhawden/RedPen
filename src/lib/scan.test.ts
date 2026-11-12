@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coverPayload, pagePayload, parseQr } from "./qr-payload";
-import { assignPages, cropQualityFlags, darkRatio, isBlank, pageCountMessage, rotatePoint, rotationFromCorners, sortFilesByName, splitIssues, spreadDetection } from "./scan-analysis";
+import { assignPages, centredPageLeft, cropQualityFlags, darkRatio, isBlank, isDoubleSheet, pageCountMessage, rotatePoint, rotationFromCorners, sheetLayout, sortFilesByName, splitIssues, spreadDetection, spreadPageNumbers } from "./scan-analysis";
 import { alignRect, bookletLines, computeAlignment, stampRect, STAMP_SIZE_FRAC } from "./stamp";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -71,6 +71,74 @@ describe("assignPages", () => {
     expect(out[0]).toMatchObject({ kind: "unassigned", student_id: null });
     expect(out[1]!.flags).toEqual(["other_assessment"]);
     expect(out[3]).toMatchObject({ student_id: "s1", template_page_number: 1 });
+  });
+});
+
+describe("booklets scanned as A3 sides", () => {
+  const A = "a1", ids = new Set(["s1", "s2"]);
+  const c = (s: string) => ({ qr: { v: 1 as const, t: "c" as const, a: A, s }, blank: false });
+  /** Both halves of scanned side `source`; `blank` lists the halves (0 left, 1 right) with nothing on them. */
+  const side = (source: number, blank: number[] = []) => ([0, 1] as const).map((s) => ({ qr: null, blank: blank.includes(s), spread: { source, side: s } }));
+  const numbers = (out: ReturnType<typeof assignPages>) => out.map((p) => p.template_page_number);
+
+  it("numbers a folded booklet in reading order, with the padding page at the back blank", () => {
+    // 3 sheets, 12 pages, 11 written: sides are [12|1] [2|11] [10|3] [4|9] [8|5] [6|7].
+    expect(spreadPageNumbers([[true, false], [false, false], [false, false], [false, false], [false, false], [false, false]]))
+      .toEqual([[12, 1], [2, 11], [10, 3], [4, 9], [8, 5], [6, 7]]);
+  });
+  it("uses the blank pages to tell a stack fed inner sheet first, or printed in reading order", () => {
+    expect(spreadPageNumbers([[false, false], [false, false], [false, false], [false, true]])).toEqual([[1, 2], [3, 4], [5, 6], [7, 8]]);
+    expect(spreadPageNumbers([[false, false], [false, false], [false, false], [true, false]])).toEqual([[4, 5], [6, 3], [2, 7], [8, 1]]);
+  });
+  it("takes a booklet when no page is blank, and refuses a half sheet", () => {
+    expect(spreadPageNumbers([[false, false], [false, false]])).toEqual([[4, 1], [2, 3]]);
+    expect(spreadPageNumbers([[false, false], [false, false], [false, false]])).toBeNull();
+    expect(spreadPageNumbers([])).toBeNull();
+  });
+  it("reorders only between one QR code and the next", () => {
+    const blankBack = { qr: null, blank: true };
+    const out = assignPages([c("s1"), blankBack, ...side(2, [0]), ...side(3), c("s2"), blankBack, ...side(6), ...side(7)], A, ids);
+    expect(numbers(out)).toEqual([null, null, null, 1, 2, 3, null, null, 4, 1, 2, 3]);
+    expect(out.map((p) => p.student_id)).toEqual(["s1", "s1", "s1", "s1", "s1", "s1", "s2", "s2", "s2", "s2", "s2", "s2"]);
+    expect(out[2]!.kind).toBe("blank");
+  });
+  it("leaves scan order alone when a set is not whole sides, or follows a page QR", () => {
+    const loose = { qr: null, blank: false };
+    expect(numbers(assignPages([c("s1"), ...side(1), loose, ...side(3)], A, ids))).toEqual([null, 1, 2, 3, 4, 5]);
+    expect(numbers(assignPages([c("s1"), ...side(1), ...side(2), ...side(3)], A, ids))).toEqual([null, 1, 2, 3, 4, 5, 6]);
+    const p = { qr: { v: 1 as const, t: "p" as const, a: A, s: "s1", p: 1 }, blank: false };
+    expect(numbers(assignPages([p, ...side(1), ...side(2)], A, ids))).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  /** A white w x h image with black boxes given as fractions of the page. */
+  const page = (w: number, h: number, boxes: [number, number, number, number][]) => {
+    const d = new Uint8ClampedArray(w * h * 4).fill(255);
+    for (const [x0, y0, x1, y1] of boxes) for (let y = Math.floor(h * y0); y < h * y1; y++) for (let x = Math.floor(w * x0); x < w * x1; x++) { const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = 0; }
+    return d;
+  };
+  it("knows an A3 side from A4, Letter and Legal by its size", () => {
+    expect(isDoubleSheet(1190.64, 841.92)).toBe(true); // A3
+    expect(isDoubleSheet(1032, 729)).toBe(true); // B4
+    expect(isDoubleSheet(1224, 792)).toBe(true); // tabloid
+    expect(isDoubleSheet(841.92, 595.32)).toBe(false); // A4 landscape
+    expect(isDoubleSheet(1008, 612)).toBe(false); // Legal landscape
+    expect(isDoubleSheet(841.92, 1190.64)).toBe(false); // A3 portrait
+  });
+  it("cuts an A3 side in two even when one page is blank or the fold is dark", () => {
+    expect(sheetLayout(page(400, 283, [[0.6, 0.2, 0.9, 0.8]]), 400, 283, true)).toBe("spread");
+    expect(sheetLayout(page(400, 283, [[0.1, 0.2, 0.4, 0.8], [0.6, 0.2, 0.9, 0.8], [0.495, 0, 0.505, 1]]), 400, 283, true)).toBe("spread");
+  });
+  it("keeps one page in the middle of an A3 side whole, and a blank side as it is", () => {
+    const cover = page(400, 283, [[0.4, 0.3, 0.6, 0.6]]);
+    expect(sheetLayout(cover, 400, 283, true)).toBe("centred");
+    expect(centredPageLeft(cover, 400, 283)).toBeGreaterThanOrEqual(98);
+    expect(centredPageLeft(cover, 400, 283)).toBeLessThanOrEqual(102);
+    expect(sheetLayout(page(400, 283, []), 400, 283, true)).toBe("single");
+  });
+  it("leaves a landscape image of unknown size to the teacher unless its gutter is clear", () => {
+    expect(sheetLayout(page(400, 283, [[0.6, 0.2, 0.9, 0.8]]), 400, 283, false)).toBe("unsure");
+    expect(sheetLayout(page(400, 283, [[0.1, 0.2, 0.4, 0.8], [0.6, 0.2, 0.9, 0.8]]), 400, 283, false)).toBe("spread");
+    expect(sheetLayout(page(283, 400, [[0.1, 0.2, 0.9, 0.8]]), 283, 400, true)).toBe("single");
   });
 });
 

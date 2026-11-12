@@ -40,6 +40,12 @@ export async function renderPage(doc: PdfDoc, pageNumber: number, width: number,
   return { blob, width: canvas.width, height: canvas.height };
 }
 
+/** A page's size in points (1/72 inch), as it is shown: rotation applied. */
+export async function pageSize(doc: PdfDoc, pageNumber: number) {
+  const { width, height } = (await doc.getPage(pageNumber)).getViewport({ scale: 1 });
+  return { width, height };
+}
+
 export async function renderToCanvas(doc: PdfDoc, pageNumber: number, width: number) {
   const page = await doc.getPage(pageNumber);
   const base = page.getViewport({ scale: 1 });

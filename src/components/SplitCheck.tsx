@@ -61,7 +61,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
       if (iss.duplicates.length) out.push(`${name(sid)}: page ${iss.duplicates.join(", ")} appears twice`);
       if (iss.missing.length) out.push(`${name(sid)}: missing page ${iss.missing.join(", ")}`);
     }
-    if (pages.some((p) => p.flags.includes("possible_spread"))) out.push("Split each landscape two-page spread into left and right pages.");
+    // Only a page that will be read has to be split: a cover, a blank or an extra page is set aside as it is.
+    if (pages.some((p) => p.flags.includes("possible_spread") && (!p.kind || ANSWER.has(p.kind) || p.kind === "unassigned"))) out.push("Split each landscape two-page spread into left and right pages.");
     if (pages.some((p) => p.flags.includes("cleanup_failed"))) out.push("Clean up each flagged photo so the whole A4 page is visible.");
     return out;
   }, [groups, pages, expected]);
