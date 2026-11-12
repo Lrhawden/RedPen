@@ -48,19 +48,27 @@ export type PageKind = "cover" | "personalised" | "answer" | "blank" | "unassign
 export interface AnalysedPage { qr: QrPayload | null; blank: boolean }
 export interface Assigned { kind: PageKind; student_id: string | null; template_page_number: number | null; flags: string[] }
 
+/** Flags set by assignPages, cleared before pages are assigned again. */
+export const ASSIGNMENT_FLAGS = ["other_assessment", "unknown_student", "printed_for_other_assessment"];
+
 /**
  * Assign pages in scan order. Personalised QR → that student and page. Cover → starts that
  * student's sequence; following non-blank pages without a QR are numbered 1, 2, 3…
+ *
+ * A sheet printed for another assessment still belongs to its student when that student is in this
+ * class (a test is often set up again after its sheets were printed): it is assigned and marked
+ * "printed_for_other_assessment" so the teacher can check it is the right test. Only a student who
+ * is not in this class leaves the page unassigned.
  */
 export function assignPages(pages: AnalysedPage[], assessmentId: string, studentIds: Set<string>): Assigned[] {
   let current: string | null = null;
   let counter = 0;
   return pages.map((pg) => {
     const qr = pg.qr;
-    if (qr && qr.a !== assessmentId) return { kind: "unassigned", student_id: null, template_page_number: null, flags: ["other_assessment"] };
-    if (qr && !studentIds.has(qr.s)) return { kind: "unassigned", student_id: null, template_page_number: null, flags: ["unknown_student"] };
-    if (qr?.t === "c") { current = qr.s; counter = 0; return { kind: "cover", student_id: qr.s, template_page_number: null, flags: [] }; }
-    if (qr?.t === "p") { current = qr.s; counter = qr.p; return { kind: "personalised", student_id: qr.s, template_page_number: qr.p, flags: [] }; }
+    if (qr && !studentIds.has(qr.s)) return { kind: "unassigned", student_id: null, template_page_number: null, flags: [qr.a !== assessmentId ? "other_assessment" : "unknown_student"] };
+    const flags = qr && qr.a !== assessmentId ? ["printed_for_other_assessment"] : [];
+    if (qr?.t === "c") { current = qr.s; counter = 0; return { kind: "cover", student_id: qr.s, template_page_number: null, flags }; }
+    if (qr?.t === "p") { current = qr.s; counter = qr.p; return { kind: "personalised", student_id: qr.s, template_page_number: qr.p, flags }; }
     if (pg.blank) return { kind: "blank", student_id: current, template_page_number: null, flags: [] };
     if (!current) return { kind: "unassigned", student_id: null, template_page_number: null, flags: [] };
     counter++;

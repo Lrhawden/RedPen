@@ -65,12 +65,24 @@ describe("assignPages", () => {
     const out = assignPages([p("s2", 3), p("s1", 1), p("s2", 1), p("s1", 2)], A, ids);
     expect(out.map((x) => `${x.student_id}:${x.template_page_number}`)).toEqual(["s2:3", "s1:1", "s2:1", "s1:2"]);
   });
-  it("pages before any cover are unassigned; other assessments are flagged", () => {
-    const other = { qr: { v: 1 as const, t: "c" as const, a: "other", s: "s1" }, blank: false };
-    const out = assignPages([n, other, c("s1"), n], A, ids);
+  it("pages before any cover are unassigned", () => {
+    const out = assignPages([n, c("s1"), n], A, ids);
     expect(out[0]).toMatchObject({ kind: "unassigned", student_id: null });
-    expect(out[1]!.flags).toEqual(["other_assessment"]);
-    expect(out[3]).toMatchObject({ student_id: "s1", template_page_number: 1 });
+    expect(out[2]).toMatchObject({ student_id: "s1", template_page_number: 1 });
+  });
+  it("sheets printed for another assessment still go to a student in this class, flagged to check", () => {
+    const otherCover = { qr: { v: 1 as const, t: "c" as const, a: "other", s: "s1" }, blank: false };
+    const otherPage = { qr: { v: 1 as const, t: "p" as const, a: "other", s: "s2", p: 2 }, blank: false };
+    const out = assignPages([otherCover, n, n, otherPage], A, ids);
+    expect(out[0]).toMatchObject({ kind: "cover", student_id: "s1", flags: ["printed_for_other_assessment"] });
+    expect(out.slice(1, 3).map((p) => [p.student_id, p.template_page_number])).toEqual([["s1", 1], ["s1", 2]]);
+    expect(out[3]).toMatchObject({ kind: "personalised", student_id: "s2", template_page_number: 2, flags: ["printed_for_other_assessment"] });
+  });
+  it("a sheet for a student who is not in this class stays unassigned", () => {
+    const stranger = { qr: { v: 1 as const, t: "c" as const, a: "other", s: "nobody" }, blank: false };
+    const out = assignPages([stranger, n], A, ids);
+    expect(out[0]).toMatchObject({ kind: "unassigned", flags: ["other_assessment"] });
+    expect(out[1]).toMatchObject({ kind: "unassigned", student_id: null });
   });
 });
 

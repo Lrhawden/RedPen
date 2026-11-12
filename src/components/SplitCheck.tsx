@@ -198,7 +198,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
         );
       })}
 
-      {pages.some((p) => p.flags.includes("other_assessment")) && <p className="text-sm text-destructive">Some pages belong to a different assessment. They are in Unassigned.</p>}
+      {pages.some((p) => p.flags.includes("printed_for_other_assessment")) && <p className="text-sm text-muted-foreground">Some sheets were printed for another assessment of this class, so they have been given to the student named on them. Check they are this test.</p>}
+      {pages.some((p) => p.flags.includes("other_assessment")) && <p className="text-sm text-destructive">Some sheets are for students who are not in this class. They are in Unassigned.</p>}
 
       {missing.length > 0 && (
         <div className="rounded-lg border bg-card p-4 text-sm">
@@ -275,13 +276,14 @@ function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, on
   const [num, setNum] = useState(String(p.template_page_number ?? ""));
   useEffect(() => setNum(String(p.template_page_number ?? "")), [p.template_page_number]);
   const label = p.kind === "cover" ? "Cover" : p.kind === "blank" ? "Blank" : p.kind === "extra" ? "Extra" : null;
-  const flag = p.flags.includes("other_assessment") ? "Other assessment" : p.flags.includes("unknown_student") ? "Unknown student" : p.flags.includes("possible_spread") ? "Two-page spread" : p.flags.includes("cleanup_failed") ? "Clean-up needed" : null;
+  const flag = p.flags.includes("other_assessment") ? "Not this class" : p.flags.includes("unknown_student") ? "Unknown student" : p.flags.includes("possible_spread") ? "Two-page spread" : p.flags.includes("cleanup_failed") ? "Clean-up needed" : null;
   return (
     <div ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }} className="w-28">
       <div className="relative overflow-hidden rounded border bg-muted touch-none" {...sortable.attributes} {...sortable.listeners}>
         {p.thumbUrl ? <img src={p.thumbUrl} alt={`Scan page ${p.page_index + 1}`} className="block aspect-[1/1.414] w-full object-cover object-top" loading="lazy" draggable={false} /> : <div className="aspect-[1/1.414]" />}
         <button className="absolute right-1 top-1 rounded bg-background/90 p-1" aria-label="Zoom" onPointerDown={(e) => e.stopPropagation()} onClick={onZoom}><ZoomIn className="h-3.5 w-3.5" /></button>
         {flag && <span className="absolute bottom-1 left-1 rounded bg-destructive px-1 text-[10px] text-destructive-foreground">{flag}</span>}
+        {!flag && p.flags.includes("printed_for_other_assessment") && <span className="absolute bottom-1 left-1 rounded bg-background/90 px-1 text-[10px]" title="Printed for another assessment of this class">Earlier print</span>}
       </div>
       <div className="mt-1 flex items-center gap-1">
         {label ? <span className="flex-1 text-xs text-muted-foreground">{label}</span> : (
