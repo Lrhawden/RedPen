@@ -4,6 +4,13 @@ import type { Paper } from "@/lib/data";
 /** Text-based mark schemes average well over this; below it we treat the PDF as scanned. */
 export const SCANNED_CHARS_PER_PAGE = 200;
 
+/**
+ * Mark scheme pages are always sent as images too, up to this many, even when the PDF has text:
+ * a school mark scheme is often the question paper with the answers typed in red, ticked boxes
+ * coloured in or a ray drawn on a diagram, and copied text keeps none of that.
+ */
+export const MAX_MARK_SCHEME_IMAGES = 30;
+
 async function put(path: string, body: Blob | string, contentType: string) {
   const { error } = await supabase.storage.from("papers").upload(path, body, { upsert: true, contentType });
   if (error) throw new Error("Upload failed. Please try again.");
@@ -19,16 +26,16 @@ export async function processPaperUpload(paper: Paper, qp: File | null, ms: File
   await put(`${base}/mark-scheme.pdf`, ms, "application/pdf");
   const msDoc = await openPdf(ms);
   const msText = await extractText(msDoc);
-  if (msText.avgCharsPerPage < SCANNED_CHARS_PER_PAGE) {
-    const n = Math.min(msDoc.numPages, 40);
-    for (let i = 1; i <= n; i++) {
-      onProgress(`Reading scanned mark scheme page ${i} of ${n}…`);
-      const { blob } = await renderPage(msDoc, i, 1400);
-      const path = `${base}/ms-pages/${i}.jpg`;
-      await put(path, blob, "image/jpeg");
-      payload.ms_image_paths.push(path);
-    }
-  } else {
+  const scanned = msText.avgCharsPerPage < SCANNED_CHARS_PER_PAGE;
+  const n = Math.min(msDoc.numPages, scanned ? 40 : MAX_MARK_SCHEME_IMAGES);
+  for (let i = 1; i <= n; i++) {
+    onProgress(`Reading mark scheme page ${i} of ${n}…`);
+    const { blob } = await renderPage(msDoc, i, 1400);
+    const path = `${base}/ms-pages/${i}.jpg`;
+    await put(path, blob, "image/jpeg");
+    payload.ms_image_paths.push(path);
+  }
+  if (!scanned) {
     payload.ms_text_path = `${base}/ms-text.txt`;
     await put(payload.ms_text_path, msText.text, "text/plain");
   }

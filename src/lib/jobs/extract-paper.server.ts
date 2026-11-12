@@ -12,6 +12,14 @@ For each part return:
 - mark_scheme: the COMPLETE marking guidance for that part. Keep the examiner's wording: every marking point with its mark, every allow / accept / ignore / do not accept note, level descriptors and indicative content. Wrap words that are underlined in the mark scheme in _underscores_. Keep subscripts and superscripts that copied text loses: check the images and write chemical formulae and ions with subscript and superscript characters (H₂O, CO₂, SO₄²⁻, Fe³⁺) and powers with ^ (10^-3, cm^3), so "CO2", "Fe3+" or "10-3" in the text become CO₂, Fe³⁺ and 10^-3.
 - topic: the specification topic in a few words (e.g. "Kinetic energy")
 - page_number: the question paper page where the student writes this answer, or null
+SCHOOL MARK SCHEMES THAT ARE A FILLED-IN QUESTION PAPER
+Many school mark schemes are a copy of the question paper with the answers typed in, not a separate table. Then:
+- The answer is whatever the mark scheme copy has that the question paper does not. It is usually in red or another colour, sometimes highlighted, and sometimes in black. Use the page images, not the copied text, to tell the answer from the printed question: copied text loses colour. The mark_scheme holds only the answer and its notes, never the question wording or the dotted answer lines.
+- Tick-box and multiple-choice questions: the correct option is shown by its colour, a tick, a cross or a highlight, not by a letter. Record the correct option's text (and its letter if it has one), and type the question multiple_choice.
+- An answer drawn on a diagram or graph (a ray, a line, a box round a reading) is described in words in mark_scheme, with any note beside it, and the question is typed graph_diagram.
+- Marks are usually printed at the right of each part, as "1 mark", "2 marks" or "(2 marks)". One "5 marks" printed after a run of one-mark questions with no marks of their own is shared: one mark each. "Maximum 9 marks" or "Total" lines are section totals, not a question's marks.
+- "/" separates answers that are each accepted ("A/C/E" means any one of them). "(1)" after a step is one mark for that step. A list of answers for "Give two" means any two of them, one mark each. Keep notes such as "(or words to that effect)" or "doesn't have to be perfectly parallel".
+- If the paper prints the same part label twice (two (b) parts), keep each part and number them as printed with their sub-parts, so every number stays unique.
 Also return stated_total: the paper's total marks if printed, else null.
 Do not merge, skip or invent parts. Return only JSON.`;
 
@@ -46,7 +54,9 @@ export async function extractPaper({ admin, job }: JobContext) {
   const msText = await readText(p.ms_text_path);
   if (msText) parts.push({ type: "text", text: `MARK SCHEME (text):\n${msText}` });
   if (p.ms_image_paths.length) {
-    parts.push({ type: "text", text: "MARK SCHEME (scanned pages follow, in order):" });
+    parts.push({ type: "text", text: msText
+      ? "MARK SCHEME (page images follow, in order: use them for colour, highlighting, ticked boxes and drawn answers, which the text above has lost):"
+      : "MARK SCHEME (scanned pages follow, in order):" });
     for (const path of p.ms_image_paths.slice(0, 40)) parts.push(await readImage(path));
   }
   const qpText = await readText(p.qp_text_path);
