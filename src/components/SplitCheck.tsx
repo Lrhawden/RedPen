@@ -53,18 +53,20 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     for (const l of m.values()) l.sort((a, b) => (a.template_page_number ?? 1e9) - (b.template_page_number ?? 1e9) || a.page_index - b.page_index);
     return m;
   }, [pages]);
-  const blockers = useMemo(() => {
-    const out: string[] = [];
+  // A page numbered twice or an unsplit spread must be put right. A missing page only warns: the teacher may have
+  // left it out on purpose, and its questions come back as "answer not found" rather than as 0.
+  const { blockers, warnings } = useMemo(() => {
+    const out: string[] = [], warnings: string[] = [];
     for (const [sid, list] of groups) {
       const iss = splitIssues(list.map((p) => p.template_page_number), expected);
-      if (iss.countMismatch && expected != null) out.push(`${name(sid)}: ${pageCountMessage(expected, list.length)}`);
       if (iss.duplicates.length) out.push(`${name(sid)}: page ${iss.duplicates.join(", ")} appears twice`);
-      if (iss.missing.length) out.push(`${name(sid)}: missing page ${iss.missing.join(", ")}`);
+      if (iss.missing.length) warnings.push(`${name(sid)}: missing page ${iss.missing.join(", ")}`);
+      else if (iss.countMismatch && expected != null) warnings.push(`${name(sid)}: ${pageCountMessage(expected, list.length)}`);
     }
     // Only a page that will be read has to be split: a cover, a blank or an extra page is set aside as it is.
     if (pages.some((p) => p.flags.includes("possible_spread") && (!p.kind || ANSWER.has(p.kind) || p.kind === "unassigned"))) out.push("Split each landscape two-page spread into left and right pages.");
     if (pages.some((p) => p.flags.includes("cleanup_failed"))) out.push("Clean up each flagged photo so the whole A4 page is visible.");
-    return out;
+    return { blockers: out, warnings };
   }, [groups, pages, expected]);
   const unassigned = pages.filter((p) => p.kind === "unassigned");
   const setAside = pages.filter((p) => p.kind === "blank" || p.kind === "extra" || p.kind === "cover");
@@ -158,6 +160,12 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
         <ul className="list-disc space-y-1 pl-5">{blockers.map((x) => <li key={x}>{x}</li>)}</ul>
       </div>}
 
+      {warnings.length > 0 && <div role="status" className="rounded-lg border border-mark bg-mark-soft p-4 text-sm">
+        <h3 className="mb-2 font-medium">Some papers do not have every page</h3>
+        <p className="mb-2 text-muted-foreground">You can still start marking. A question on a page that was not scanned is shown as "answer not found" for you to mark, not given 0.</p>
+        <ul className="list-disc space-y-1 pl-5">{warnings.map((x) => <li key={x}>{x}</li>)}</ul>
+      </div>}
+
       {unassigned.length > 0 && (
         <div className="rounded-lg border border-mark bg-mark-soft p-4">
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -184,7 +192,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <h3 className="font-medium">{name(sid)}</h3>
               <span className="text-sm text-muted-foreground">{list.length} page{list.length === 1 ? "" : "s"}</span>
-              {iss.countMismatch && expected != null && <Badge variant="destructive">{pageCountMessage(expected, list.length)}</Badge>}
+              {iss.countMismatch && expected != null && <Badge variant="outline">{pageCountMessage(expected, list.length)}</Badge>}
               {iss.duplicates.length > 0 && <Badge variant="destructive">Page {iss.duplicates.join(", ")} twice</Badge>}
               {iss.missing.length > 0 && <Badge variant="outline">Missing {iss.missing.join(", ")}</Badge>}
               {canSort(list) && <Button size="sm" variant="outline" className="ml-auto" disabled={!!sorting} onClick={() => sortByQuestion(sid, list)}>{sorting === sid ? <><Loader2 className="h-4 w-4 animate-spin" />Sorting…</> : "Sort by question"}</Button>}
@@ -222,6 +230,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
             <p className="font-display text-3xl">About US${costCheck.estimate.credits.toFixed(3)}</p>
             <p className="text-muted-foreground">A planning estimate from page and question counts. {costCheck.estimate.historicalRoles} of {costCheck.estimate.totalRoles} roles use your real previous call averages; the rest use conservative defaults. Actual retries and disputes vary.</p>
             <p>US${costCheck.monthly.spent.toFixed(3)} estimated AI spend already this month{costCheck.monthly.limit == null ? "; no monthly limit set." : ` of US$${costCheck.monthly.limit}.`}</p>
+            {warnings.length > 0 && <p role="alert" className="rounded-md border border-mark bg-mark-soft p-3">{warnings.length} paper{warnings.length === 1 ? " does" : "s do"} not have every page. Questions on a page that was not scanned will be shown as "answer not found".</p>}
             {budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "warning" && <p role="alert" className="rounded-md border border-mark bg-mark-soft p-3">This class set may take you above 80% of your monthly limit.</p>}
             {budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "stopped" && <p role="alert" className="rounded-md border border-destructive bg-destructive/10 p-3">This estimate would reach your monthly limit. Raise the limit in Settings before starting.</p>}
           </div>}
