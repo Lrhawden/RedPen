@@ -137,11 +137,13 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
       img.close();
     }
 
+    // Every row carries the same fields. Rows inserted together with different fields have the missing ones sent
+    // as null, and a null transcription is refused, so one untouched answer stopped the whole class being confirmed.
     const { data: insertedAnswers, error: aErr } = await supabase.from("answers").insert(questions.map((q) => ({
-      teacher_id: assessment.teacher_id, script_id: script.id, question_id: q.id,
+      teacher_id: assessment.teacher_id, script_id: script.id, question_id: q.id, transcription: "",
       ...(autoBlank.has(q.id)
-        ? { reading_status: "blank_auto", transcription: "", marks: 0, exam_marks: 0, verdict: "unattempted", reason: "No new ink compared with the blank paper.", agreement: "single" }
-        : { reading_status: "pending" }),
+        ? { reading_status: "blank_auto", marks: 0, exam_marks: 0, verdict: "unattempted", reason: "No new ink compared with the blank paper.", agreement: "single" }
+        : { reading_status: "pending", marks: null, exam_marks: null, verdict: null, reason: null, agreement: null }),
     }))).select("id, question_id");
     if (aErr) throw new Error("Couldn't create the answers.");
     const ruleRows = (insertedAnswers ?? []).filter((a) => autoBlank.has(a.question_id)).map((a) => ({ teacher_id: assessment.teacher_id, answer_id: a.id, pass_type: "mark", role: "Rule", model: "rule", marks: 0, exam_marks: 0, verdict: "unattempted", reason: "No new ink compared with the blank paper." }));

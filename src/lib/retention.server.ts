@@ -136,13 +136,52 @@ export async function runRetention(admin: Admin, now = Date.now()) {
   return out;
 }
 
-/** Removes files belonging to deleted students, classes, assessments and papers. */
+/** Every column that names a file, by bucket. `list` marks a column holding several paths. */
+const FILE_REFERENCES: Record<string, { table: string; column: string; list?: boolean }[]> = {
+  scans: [
+    { table: "batch_pages", column: "image_path" }, { table: "batch_pages", column: "thumb_path" },
+    { table: "script_pages", column: "image_path" }, { table: "script_pages", column: "thumb_path" },
+    { table: "batches", column: "file_paths", list: true },
+  ],
+  crops: [{ table: "answer_crops", column: "image_path" }],
+  papers: [{ table: "paper_pages", column: "image_path" }, { table: "papers", column: "question_pdf_path" }, { table: "papers", column: "mark_scheme_pdf_path" }],
+};
+/** Paths asked about in one request, to keep its address short. */
+const REFERENCE_CHUNK = 40;
+
+/**
+ * Which of these queued files a row still names. Deleting a row queues its file, but the file is often
+ * still in use: confirming a split again deletes and re-creates a script's pages and crops at the same
+ * paths, and a script page shares its image with the upload's page. Such a file must not be removed.
+ */
+export async function pathsInUse(admin: Admin, bucket: string, paths: string[]): Promise<Set<string>> {
+  const asked = new Set(paths), used = new Set<string>();
+  for (const ref of FILE_REFERENCES[bucket] ?? []) {
+    for (let i = 0; i < paths.length; i += REFERENCE_CHUNK) {
+      const chunk = paths.slice(i, i + REFERENCE_CHUNK);
+      const query = admin.from(ref.table as "batch_pages").select(ref.column);
+      const { data, error } = await (ref.list ? query.overlaps(ref.column, chunk) : query.in(ref.column, chunk));
+      // Not knowing is no reason to delete: stop, and leave the queue for the next run.
+      if (error) throw new Error(`Couldn't check which ${bucket} files are still in use`);
+      for (const row of (data ?? []) as unknown as Record<string, string | string[] | null>[]) {
+        for (const path of [row[ref.column] ?? []].flat()) if (asked.has(path)) used.add(path);
+      }
+    }
+  }
+  return used;
+}
+
+/** Removes files belonging to deleted students, classes, assessments and papers, except any a row still names. */
 export async function drainPurge(admin: Admin) {
   const { data } = await admin.from("storage_purge").select("id, bucket, path").order("id").limit(LIMIT);
   if (!data?.length) return 0;
   const byBucket = new Map<string, string[]>();
   for (const r of data) byBucket.set(r.bucket, [...(byBucket.get(r.bucket) ?? []), r.path]);
-  for (const [bucket, paths] of byBucket) await removeObjects(admin, bucket, [...new Set(paths)]);
+  for (const [bucket, paths] of byBucket) {
+    const queued = [...new Set(paths)];
+    const used = await pathsInUse(admin, bucket, queued);
+    await removeObjects(admin, bucket, queued.filter((path) => !used.has(path)));
+  }
   await admin.from("storage_purge").delete().in("id", data.map((r) => r.id));
   return data.length;
 }
