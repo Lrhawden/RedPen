@@ -13,6 +13,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { analysisCsv, buildAnalysis, marksCsv, type AQuestion, type AStudent } from "@/lib/analysis";
 import { pilotRunStats, pilotStats, type PilotStats } from "@/lib/pilot";
 import { DIFFERS_REASON } from "@/lib/teacher-marks";
+import { ExaminerReport } from "@/components/ExaminerReport";
 import { fetchAllPages, fetchInChunks, PILOT_JOB_CHUNK_SIZE } from "@/lib/query-pagination";
 
 export const assessmentAnswersQuery = (assessmentId: string) => ({
@@ -66,6 +67,7 @@ export function Analysis({ assessmentId, feedbackParts, title, className, rigour
         <Button variant="outline" onClick={() => csvDownload(`${fname} analysis.csv`, analysisCsv(an))}><Download className="h-4 w-4" />Analysis (CSV)</Button>
       </section>
 
+      <ExaminerReport assessmentId={assessmentId} title={title} className={className} markedCount={new Set(marked.map((a) => a.script_id)).size} />
       <MarkDifferences assessmentId={assessmentId} answers={marked} students={students} questions={questions} />
       <p className="text-sm text-muted-foreground">Analysis uses exam-standard marks.</p>
       <section className="grid gap-2">

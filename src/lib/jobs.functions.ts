@@ -228,3 +228,25 @@ export const saveFeedbackSettings = createServerFn({ method: "POST" })
     await breakdownForAssessment(supabaseAdmin, context.userId, data.assessmentId);
     return { ok: true };
   });
+
+/** Queues the class examiner report for an assessment. Ownership is checked through RLS first. */
+export const requestExaminerReport = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: { assessmentId: string }) => z.object({ assessmentId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: a } = await context.supabase.from("assessments").select("id, paper_id").eq("id", data.assessmentId).maybeSingle();
+    if (!a) throw new Error("Assessment not found");
+    const { count } = await context.supabase.from("scripts").select("id", { count: "exact", head: true }).eq("assessment_id", a.id).in("status", ["marked", "reviewed"]);
+    if (!count) throw new Error("Mark some scripts first.");
+    const { supabaseAdmin: admin } = await import("@/integrations/supabase/client.server");
+    const { data: job, error } = await admin.from("ai_jobs").insert({ teacher_id: context.userId, paper_id: null, kind: "examiner_report", payload: { assessment_id: a.id } }).select("id").single();
+    if (error || !job) throw new Error("Couldn't queue the report");
+    const { data: existing } = await admin.from("examiner_reports").select("assessment_id").eq("assessment_id", a.id).maybeSingle();
+    const { error: saveError } = existing
+      ? await admin.from("examiner_reports").update({ job_id: job.id }).eq("assessment_id", a.id)
+      : await admin.from("examiner_reports").insert({ assessment_id: a.id, teacher_id: context.userId, job_id: job.id });
+    if (saveError) throw new Error("Couldn't queue the report");
+    const { chainWorker } = await import("./jobs/worker-config.server");
+    await chainWorker(admin, 0).catch(() => {});
+    return { jobId: job.id };
+  });

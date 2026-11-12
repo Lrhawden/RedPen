@@ -8,6 +8,7 @@ export const PRIVACY_SECTIONS: Section[] = [
     "Class lists (student names, optional candidate numbers and optional reading ages) so scripts can be matched to students and returned. A reading age, if set, is sent with the student's feedback request, without their name, so feedback is written in language they can read.",
     "Scans of students' written answers, cut into per-question images for template papers or overlapping page sections for answer booklets, so the handwriting can be read and marked.",
     "Transcriptions, marks, feedback and teacher corrections, so teachers can review marking and return feedback.",
+    "Class examiner reports, if a teacher asks for one: the class's marks per question, the markers' reasons and a few anonymous sample answers are sent, without any names, so the report can describe how the class did.",
     "For tests a teacher has already marked by hand: the teacher's own marks as read from the scans, the teacher's description of how they mark, and short descriptions of marks they corrected (never the student's words), so their marks can be read reliably on later tests.",
     "The lawful basis is the school's public task of educating and assessing students. The school is the data controller.",
   ] },

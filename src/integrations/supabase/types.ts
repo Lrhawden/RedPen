@@ -573,6 +573,33 @@ export type Database = {
           },
         ]
       }
+      examiner_reports: {
+        Row: {
+          assessment_id: string
+          content: Json | null
+          job_id: string | null
+          scripts_count: number
+          teacher_id: string
+          updated_at: string
+        }
+        Insert: {
+          assessment_id: string
+          content?: Json | null
+          job_id?: string | null
+          scripts_count?: number
+          teacher_id?: string
+          updated_at?: string
+        }
+        Update: {
+          assessment_id?: string
+          content?: Json | null
+          job_id?: string | null
+          scripts_count?: number
+          teacher_id?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       paper_pages: {
         Row: {
           created_at: string

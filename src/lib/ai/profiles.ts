@@ -56,3 +56,9 @@ export const MARKING_MODELS = {
   teacherMarkedExtended: CLAUDE.sonnet,
 } as const satisfies Record<string, ClaudeModel>;
 export type MarkingJob = keyof typeof MARKING_MODELS;
+
+/** Jobs that run once for a whole class, after its scripts are marked. */
+export const REPORT_MODELS = {
+  /** Writes the class examiner report: how the class did on each question and what to teach next. */
+  examinerReport: CLAUDE.sonnet,
+} as const satisfies Record<string, ClaudeModel>;
