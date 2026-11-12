@@ -540,6 +540,7 @@ export type Database = {
           created_at: string
           id: string
           name: string
+          reading_age: number | null
           rigour: string
           teacher_id: string
           year_group: string | null
@@ -548,6 +549,7 @@ export type Database = {
           created_at?: string
           id?: string
           name: string
+          reading_age?: number | null
           rigour?: string
           teacher_id: string
           year_group?: string | null
@@ -556,6 +558,7 @@ export type Database = {
           created_at?: string
           id?: string
           name?: string
+          reading_age?: number | null
           rigour?: string
           teacher_id?: string
           year_group?: string | null
@@ -569,6 +572,33 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      examiner_reports: {
+        Row: {
+          assessment_id: string
+          content: Json | null
+          job_id: string | null
+          scripts_count: number
+          teacher_id: string
+          updated_at: string
+        }
+        Insert: {
+          assessment_id: string
+          content?: Json | null
+          job_id?: string | null
+          scripts_count?: number
+          teacher_id?: string
+          updated_at?: string
+        }
+        Update: {
+          assessment_id?: string
+          content?: Json | null
+          job_id?: string | null
+          scripts_count?: number
+          teacher_id?: string
+          updated_at?: string
+        }
+        Relationships: []
       }
       paper_pages: {
         Row: {
@@ -1201,6 +1231,7 @@ export type Database = {
           first_name: string
           id: string
           last_name: string
+          reading_age: number | null
           teacher_id: string
         }
         Insert: {
@@ -1210,6 +1241,7 @@ export type Database = {
           first_name: string
           id?: string
           last_name: string
+          reading_age?: number | null
           teacher_id: string
         }
         Update: {
@@ -1219,6 +1251,7 @@ export type Database = {
           first_name?: string
           id?: string
           last_name?: string
+          reading_age?: number | null
           teacher_id?: string
         }
         Relationships: [

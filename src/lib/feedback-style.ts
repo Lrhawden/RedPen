@@ -15,6 +15,7 @@ export const FEEDBACK_WRITING = [
   'Praise only what earned a mark, and name it. No "great", "excellent", "well done" or "good effort".',
   'Do not open two comments in a row with the same words, and do not open most of them with "Your answer".',
   "No markdown, no lists, and no question number at the start of a comment on a question.",
+  "Write chemical formulae and ions with subscript and superscript characters: H₂O, CO₂, SO₄²⁻, Fe³⁺. Write powers in numbers and units as superscripts too: 3.0 × 10⁻³, cm³.",
 ] as const;
 
 /** The writing rules as a block of prompt text. */

@@ -6,6 +6,7 @@ import { afterReadPage, failReadPage, readPage } from "./read-page.server";
 import { feedback, markScript, referee } from "./mark-script.server";
 import { proposeRegions } from "./propose-regions.server";
 import { writeBreakdown } from "./write-breakdown.server";
+import { examinerReport } from "./examiner-report.server";
 import type { AiJob, JobContext } from "./types";
 import { shouldChain, shouldWaitForRetry, workerLeaseSeconds } from "../worker-chain";
 import { JobCancelledError } from "./cancellation";
@@ -185,6 +186,7 @@ const HANDLERS: Partial<Record<string, (c: JobContext) => Promise<unknown>>> = {
   expand_scheme: expandScheme,
   propose_regions: proposeRegions,
   write_breakdown: writeBreakdown,
+  examiner_report: examinerReport,
   read_page: readPage,
   mark_script: markScript,
   referee,

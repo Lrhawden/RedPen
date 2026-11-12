@@ -10,6 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Paper, Question, Student } from "@/lib/data";
 import { darkRatio } from "@/lib/scan-analysis";
 import { stampRect, type StampCorner } from "@/lib/stamp";
+import { printInstructions, printRoomFileName, type PrintFinish } from "@/lib/print-room";
 
 const CORNERS: { v: StampCorner; l: string }[] = [
   { v: "top_right", l: "Top right" }, { v: "top_left", l: "Top left" }, { v: "bottom_right", l: "Bottom right" },
@@ -20,6 +21,9 @@ interface Props { assessmentId: string; title: string; className: string; paper:
 export function Printables({ assessmentId, title, className, paper, students, questions, pages }: Props) {
   const qc = useQueryClient();
   const [split, setSplit] = useState<"combined" | "each">("combined");
+  const [finish, setFinish] = useState<PrintFinish>("staple");
+  const [doubleSided, setDoubleSided] = useState(true);
+  const [lastInstructions, setLastInstructions] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [overlap, setOverlap] = useState<number[]>([]);
@@ -66,9 +70,10 @@ export function Printables({ assessmentId, title, className, paper, students, qu
     try {
       const m = await import("@/lib/printables.browser");
       const base = (title || "assessment").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_");
+      const roomFile = split === "combined";
       let out: { combined: Uint8Array; perStudent: { name: string; bytes: Uint8Array }[] };
-      if (kind === "cover") out = await m.coverSheets(ctx);
-      else if (kind === "booklet") out = await m.answerBooklets(ctx, questions, corner);
+      if (kind === "cover") out = await m.coverSheets(ctx, false);
+      else if (kind === "booklet") out = await m.answerBooklets(ctx, questions, corner, false);
       else {
         const { data, error } = await supabase.storage.from("papers").download(paper.question_pdf_path!);
         if (error || !data) throw new Error("Couldn't read the question paper.");
@@ -78,11 +83,16 @@ export function Printables({ assessmentId, title, className, paper, students, qu
           setPreview(await m.previewFirstPage(r.combined));
           return;
         }
-        out = await m.personalisedPapers(ctx, buf, corner, split === "each");
+        out = await m.personalisedPapers(ctx, buf, corner, true, false);
       }
       const suffix = kind === "cover" ? "cover-sheets" : kind === "booklet" ? "answer-booklets" : "papers";
-      if (split === "combined") m.download(`${base}-${suffix}.pdf`, out.combined);
-      else await m.downloadZip(`${base}-${suffix}.zip`, out.perStudent);
+      if (roomFile) {
+        // Cover sheets are single sheets: they are never stapled or folded, only kept apart when double-sided.
+        const opt = { finish: kind === "cover" ? "none" as const : finish, doubleSided: finish === "booklet" && kind !== "cover" ? true : doubleSided };
+        const file = await m.printRoomFile(out.perStudent.map((f) => f.bytes), opt);
+        m.download(printRoomFileName(`${base}-${suffix}`, students.length, file.pages, opt), file.bytes);
+        setLastInstructions(printInstructions(students.length, file.pages, opt));
+      } else await m.downloadZip(`${base}-${suffix}.zip`, out.perStudent);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't create the PDF.");
     } finally { setBusy(null); }
@@ -97,9 +107,26 @@ export function Printables({ assessmentId, title, className, paper, students, qu
       <h2 className="mb-1 text-lg font-medium">Print</h2>
       <p className="mb-4 text-sm text-muted-foreground">Each sheet carries a QR code so scans are sorted by student automatically.</p>
       <RadioGroup value={split} onValueChange={(v) => setSplit(v as "combined" | "each")} className="mb-4 flex flex-wrap gap-4">
-        <div className="flex items-center gap-2"><RadioGroupItem value="combined" id="pr-c" /><Label htmlFor="pr-c">One PDF for printing</Label></div>
+        <div className="flex items-center gap-2"><RadioGroupItem value="combined" id="pr-c" /><Label htmlFor="pr-c">One PDF for the print room</Label></div>
         <div className="flex items-center gap-2"><RadioGroupItem value="each" id="pr-e" /><Label htmlFor="pr-e">One PDF per student (zip)</Label></div>
       </RadioGroup>
+      {split === "combined" && (
+        <div className="mb-4 grid gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>Finish each student's set</span>
+            <Select value={finish} onValueChange={(v) => setFinish(v as PrintFinish)}><SelectTrigger className="h-8 w-56"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="staple">Stapled top left</SelectItem>
+                <SelectItem value="booklet">Booklet (A3 folded to A4)</SelectItem>
+                <SelectItem value="none">No staples</SelectItem>
+              </SelectContent></Select>
+            <Select value={finish === "booklet" ? "double" : doubleSided ? "double" : "single"} onValueChange={(v) => setDoubleSided(v === "double")} disabled={finish === "booklet"}>
+              <SelectTrigger className="h-8 w-40"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="double">Double-sided</SelectItem><SelectItem value="single">Single-sided</SelectItem></SelectContent></Select>
+          </div>
+          <p className="text-muted-foreground">Every student's set comes out the same length, padded with blank pages where needed, so the print room sets their copier to staple (or fold and staple) every so many sheets. The file name says exactly what to set. Remove staples before scanning; blank pages are ignored and the QR codes put everything back in order.</p>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {btn("cover", "Cover sheets")}
         {template && btn("papers", "Personalised papers")}
@@ -119,6 +146,7 @@ export function Printables({ assessmentId, title, className, paper, students, qu
           <p>The QR may cover printed content on page{overlap.length > 1 ? "s" : ""} {overlap.join(", ")}. Try another corner.</p>
         </div>
       )}
+      {lastInstructions && split === "combined" && <p className="mt-3 rounded-md border bg-muted p-3 text-sm"><span className="font-medium">For the print room:</span> {lastInstructions}.</p>}
       {preview && <img src={preview} alt="Preview of a personalised page" className="mt-4 max-w-md rounded border" />}
     </section>
   );

@@ -54,5 +54,13 @@ export const MARKING_MODELS = {
   teacherMarks: CLAUDE.sonnet,
   /** On a teacher-marked script, the one marker for an extended answer: the teacher's mark counts, so this only explains it. */
   teacherMarkedExtended: CLAUDE.sonnet,
+  /** When a teacher settles a mark, finds other answers to that question that make the same point. */
+  similarAnswers: CLAUDE.haiku,
 } as const satisfies Record<string, ClaudeModel>;
 export type MarkingJob = keyof typeof MARKING_MODELS;
+
+/** Jobs that run once for a whole class, after its scripts are marked. */
+export const REPORT_MODELS = {
+  /** Writes the class examiner report: how the class did on each question and what to teach next. */
+  examinerReport: CLAUDE.sonnet,
+} as const satisfies Record<string, ClaudeModel>;

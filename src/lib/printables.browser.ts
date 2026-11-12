@@ -4,6 +4,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from "@ca
 import { coverPayload, pagePayload } from "./qr-payload";
 import { STAMP, stampRect, bookletLines, type StampCorner } from "./stamp";
 import { BOOKLET_ANSWER_START_MM } from "./answer-images";
+import { bookletSides, paddedPages, type PrintRoomOptions } from "./print-room";
 
 const MM = 72 / 25.4;
 export interface PrintStudent { id: string; first_name: string; last_name: string }
@@ -48,7 +49,8 @@ function stampPage(page: PDFPage, font: PDFFont, corner: StampCorner, text: stri
   page.drawText(label, { x: tx, y: y + size / 2 - 1.5, size: STAMP.nameFontPt, font, color: rgb(0, 0, 0) });
 }
 
-export async function coverSheets(ctx: PrintCtx): Promise<{ combined: Uint8Array; perStudent: { name: string; bytes: Uint8Array }[] }> {
+/** `combinedFile` false skips the all-students file, for when the print-room file is built from the per-student ones. */
+export async function coverSheets(ctx: PrintCtx, combinedFile = true): Promise<{ combined: Uint8Array; perStudent: { name: string; bytes: Uint8Array }[] }> {
   const { jsPDF } = await import("jspdf");
   const make = async (list: PrintStudent[]) => {
     const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
@@ -67,12 +69,12 @@ export async function coverSheets(ctx: PrintCtx): Promise<{ combined: Uint8Array
     }
     return new Uint8Array(doc.output("arraybuffer"));
   };
-  const combined = await make(ctx.students);
+  const combined = combinedFile ? await make(ctx.students) : new Uint8Array();
   const perStudent = await Promise.all(ctx.students.map(async (s) => ({ name: `${fileSafe(fullName(s))}-cover.pdf`, bytes: await make([s]) })));
   return { combined, perStudent };
 }
 
-export async function personalisedPapers(ctx: PrintCtx, questionPdf: ArrayBuffer, corner: StampCorner, perStudentFiles = true) {
+export async function personalisedPapers(ctx: PrintCtx, questionPdf: ArrayBuffer, corner: StampCorner, perStudentFiles = true, combinedFile = true) {
   // Exam-board PDFs are usually encrypted with an empty user password; decrypt so pages copy as vectors.
   const src = await PDFDocument.load(questionPdf, { ignoreEncryption: true, password: "" });
   const indices = src.getPageIndices();
@@ -85,13 +87,13 @@ export async function personalisedPapers(ctx: PrintCtx, questionPdf: ArrayBuffer
     }
     return out.save();
   };
-  const combined = await build(ctx.students);
+  const combined = combinedFile ? await build(ctx.students) : new Uint8Array();
   const perStudent = perStudentFiles ? await Promise.all(ctx.students.map(async (s) => ({ name: `${fileSafe(fullName(s))}.pdf`, bytes: await build([s]) }))) : [];
   return { combined, perStudent };
 }
 
 export interface BookletQuestion { number: string; max_marks: number }
-export async function answerBooklets(ctx: PrintCtx, questions: BookletQuestion[], corner: StampCorner) {
+export async function answerBooklets(ctx: PrintCtx, questions: BookletQuestion[], corner: StampCorner, combinedFile = true) {
   const W = 210 * MM, H = 297 * MM, margin = 18 * MM, lineGap = 9 * MM;
   const build = async (list: PrintStudent[]) => {
     const out = await PDFDocument.create();
@@ -121,9 +123,45 @@ export async function answerBooklets(ctx: PrintCtx, questions: BookletQuestion[]
     }
     return out.save();
   };
-  const combined = await build(ctx.students);
+  const combined = combinedFile ? await build(ctx.students) : new Uint8Array();
   const perStudent = await Promise.all(ctx.students.map(async (s) => ({ name: `${fileSafe(fullName(s))}-booklet.pdf`, bytes: await build([s]) })));
   return { combined, perStudent };
+}
+
+/**
+ * One PDF for the print room, built from each student's own file (print-room.ts has the rules).
+ * Stapled or unstapled sets are padded with blank pages; booklets are laid out two A4 pages to an
+ * A3 landscape side in saddle-stitch order. Returns the file and the page count per set before padding.
+ */
+export async function printRoomFile(sets: Uint8Array[], opt: PrintRoomOptions): Promise<{ bytes: Uint8Array; pages: number }> {
+  const out = await PDFDocument.create();
+  const docs = await Promise.all(sets.map((set) => PDFDocument.load(set)));
+  // Every set is padded to the longest one, so one "staple every N sheets" setting fits them all.
+  const pages = Math.max(0, ...docs.map((d) => d.getPageCount()));
+  const padded = paddedPages(pages, opt);
+  for (const src of docs) {
+    const count = src.getPageCount();
+    const first = src.getPage(0).getSize();
+    if (opt.finish === "booklet") {
+      const embedded = await out.embedPdf(src, src.getPageIndices());
+      const half = { w: 210 * MM, h: 297 * MM };
+      for (const [left, right] of bookletSides(padded)) {
+        const side = out.addPage([2 * half.w, half.h]);
+        for (const [slot, n] of [[0, left], [1, right]] as const) {
+          const page = n <= count ? embedded[n - 1] : undefined;
+          if (!page) continue;
+          // Scale each page to fit its half of the A3 side, centred, keeping its proportions.
+          const k = Math.min(half.w / page.width, half.h / page.height);
+          side.drawPage(page, { x: slot * half.w + (half.w - page.width * k) / 2, y: (half.h - page.height * k) / 2, xScale: k, yScale: k });
+        }
+      }
+    } else {
+      const copied = await out.copyPages(src, src.getPageIndices());
+      copied.forEach((p) => out.addPage(p));
+      for (let i = count; i < padded; i++) out.addPage([first.width, first.height]);
+    }
+  }
+  return { bytes: await out.save(), pages };
 }
 
 export { download } from "./download";

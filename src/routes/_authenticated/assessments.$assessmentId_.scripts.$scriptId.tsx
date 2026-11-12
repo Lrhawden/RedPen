@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { SimilarAnswers } from "@/components/SimilarAnswers";
 import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/AppShell";
@@ -86,8 +87,11 @@ function ReviewPage() {
     if (recalc) await recalcScript(scriptId, rigour);
     invalidate();
   }
+  // The last mark the teacher set here, so other students who wrote the same can be offered it too.
+  const [lastSet, setLastSet] = useState<{ answerId: string; marks: number } | null>(null);
   const setMark = (x: { q: Question; ans: ReviewAnswer }, n: number) => {
     const v = Math.max(0, Math.min(x.q.max_marks, n));
+    if (!pilot) setLastSet({ answerId: x.ans.id, marks: v });
     if (pilot) void saveAnswer(x.ans.id, { pilot_marks: v });
     // On a teacher-marked script the mark is always the teacher's, even where it matches the AI's.
     else void saveAnswer(x.ans.id, { teacher_marks: v === x.ans.marks && x.ans.teacher_marks_status == null ? null : v }, true);
@@ -170,6 +174,7 @@ function ReviewPage() {
       ) : (
         <EmptyState title="Nothing needs checking" body="Switch to All to look through every answer." />
       )}
+      {cur && lastSet?.answerId === cur.ans.id && <div className="mt-3"><SimilarAnswers answerId={lastSet.answerId} marks={lastSet.marks} maxMarks={cur.q.max_marks} /></div>}
 
       {!pilot && <OverallFeedback review={review} scriptId={scriptId} teacherId={script.teacher_id} onRewrite={async () => {
         try { await rewrite({ data: { scriptId } }); void kick().catch(() => {}); invalidate(); toast.success("Rewriting feedback."); }

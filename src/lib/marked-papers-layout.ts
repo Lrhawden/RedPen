@@ -32,6 +32,61 @@ export function fitImage(pxW: number, pxH: number, maxW: number, maxH: number): 
   return h > maxH ? { w: (pxW / pxH) * maxH, h: maxH } : { w: maxW, h };
 }
 
+/**
+ * How tall one line of handwriting is printed, in millimetres, measured from the top of the tallest
+ * letters to the bottom of the lowest. 11 point type runs about 3.9 mm from ascender to descender,
+ * so writing scaled to this sits comfortably beside the typed feedback instead of dwarfing it.
+ */
+export const HANDWRITING_LINE_MM = 4.2;
+
+/** Share of dark pixels in each row of an RGBA image. Dark is below mid-grey. */
+export function rowInk(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number): number[] {
+  const rows: number[] = [];
+  for (let y = 0; y < h; y++) {
+    let dark = 0;
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (0.299 * rgba[i]! + 0.587 * rgba[i + 1]! + 0.114 * rgba[i + 2]! < 140) dark++;
+    }
+    rows.push(w ? dark / w : 0);
+  }
+  return rows;
+}
+
+/**
+ * The typical height in pixels of one line of writing, from each row's share of ink: the median
+ * height of the bands of inked rows. A printed answer line (a row that is mostly ink) always ends a
+ * band; specks shorter than 3 rows are ignored. Null when
+ * there is no writing to measure.
+ */
+export function handwritingLineHeight(ink: number[]): number | null {
+  const bands: number[] = [];
+  let run = 0, gap = 0;
+  const close = () => { if (run >= 3) bands.push(run); run = 0; gap = 0; };
+  for (const v of ink) {
+    // A printed answer line always ends a line of writing, so two lines are never measured as one.
+    if (v >= 0.35) close();
+    else if (v > 0.004) { run += gap + 1; gap = 0; }
+    else if (run) { gap++; if (gap > 1) close(); }
+  }
+  close();
+  if (!bands.length) return null;
+  // With an even count take the larger middle band: small printed labels such as "(2)" pull the other way.
+  const sorted = bands.sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)]!;
+}
+
+/**
+ * Size of an answer image so its handwriting prints at HANDWRITING_LINE_MM a line, within the
+ * width and height allowed. Without a measurable line it falls back to fitting the space, as before.
+ */
+export function fitHandwriting(pxW: number, pxH: number, linePx: number | null, maxW: number, maxH: number): { w: number; h: number } {
+  if (!linePx || !(pxW > 0) || !(pxH > 0)) return fitImage(pxW, pxH, maxW, maxH);
+  const mmPerPx = HANDWRITING_LINE_MM / linePx;
+  const k = Math.min(1, maxW / (pxW * mmPerPx), maxH / (pxH * mmPerPx));
+  return { w: pxW * mmPerPx * k, h: pxH * mmPerPx * k };
+}
+
 /** Whether a block of this height has to start on a new page to stay in one piece. */
 export function needsNewPage(y: number, height: number, top = TOP, bottom = BOTTOM): boolean {
   return y + height > bottom && y > top + 1;

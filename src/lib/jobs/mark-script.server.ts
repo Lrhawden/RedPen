@@ -10,6 +10,7 @@ import { boardRulesText, PRECEDENCE, RIGOUR, rigourOf, ROLES, TRANSCRIPT_NOTE, t
 import { maxSentences, maxWords } from "../ai/retry";
 import { feedbackWritingText, tidyFeedback } from "../feedback-style";
 import { chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority } from "../feedback-tailoring";
+import { effectiveReadingAge, readingAgeGuidance } from "../reading-age";
 import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
 import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict, marksDiffer } from "../resolveMarks";
@@ -287,9 +288,11 @@ Return only JSON: {"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":""
 
 /** The feedback choices the teacher made for this script's assessment (feedback-tailoring.ts). */
 async function feedbackSettings(admin: Admin, scriptId: string) {
-  const { data } = await admin.from("scripts").select("assessments(feedback_parts, feedback_limit, feedback_priority)").eq("id", scriptId).single();
-  const a = data?.assessments as unknown as { feedback_parts: string[] | null; feedback_limit: number | null; feedback_priority: string | null } | null;
-  return { parts: feedbackParts(a?.feedback_parts), limit: feedbackLimit(a?.feedback_limit), priority: feedbackPriority(a?.feedback_priority) };
+  // Only the reading ages are read from the student and class rows, never a name.
+  const { data } = await admin.from("scripts").select("students(reading_age), assessments(feedback_parts, feedback_limit, feedback_priority, classes(reading_age))").eq("id", scriptId).single();
+  const a = data?.assessments as unknown as { feedback_parts: string[] | null; feedback_limit: number | null; feedback_priority: string | null; classes: { reading_age: number | null } | null } | null;
+  const st = data?.students as unknown as { reading_age: number | null } | null;
+  return { parts: feedbackParts(a?.feedback_parts), limit: feedbackLimit(a?.feedback_limit), priority: feedbackPriority(a?.feedback_priority), readingAge: effectiveReadingAge(st?.reading_age, a?.classes?.reading_age) };
 }
 
 export async function feedback({ admin, job }: JobContext) {
@@ -324,7 +327,9 @@ ${feedbackWritingText()}
 FULL QUESTIONS, MARK SCHEME AND GUIDANCE
 ${JSON.stringify(guidance(c, guidanceForFeedback(markable, items)))}
 Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":["",""],"ebi":["",""]}`;
-  const prompt = `${shared}\nYOUR ROLE: GCSE SCIENCE TEACHER WRITING SHORT, KIND, PRECISE PRINTED FEEDBACK.\nTHIS STUDENT'S ANSWERS BELOW FULL EXAM MARKS\n${JSON.stringify(items)}`;
+  // The reading age belongs to this student, so it goes after the shared part, never into it.
+  const reading = readingAgeGuidance(settings.readingAge);
+  const prompt = `${shared}\nYOUR ROLE: SCIENCE TEACHER WRITING SHORT, KIND, PRECISE PRINTED FEEDBACK.${reading ? `\n${reading}` : ""}\nTHIS STUDENT'S ANSWERS BELOW FULL EXAM MARKS\n${JSON.stringify(items)}`;
   let out: { questions: { number: string; feedback: string; keyword: string }[]; www: string[]; ebi: string[] } = { questions: [], www: [], ebi: [] };
   if (items.length) out = await callModel({ teacherId: c.teacherId, jobId: job.id, kind: "feedback", role: "Feedback", model: MARKING_MODELS.feedback,
     system: "You write short, kind, precise feedback for students. Reply with JSON only.", parts: [{ type: "text", text: prompt }], schema: feedbackSchema,
