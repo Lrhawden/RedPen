@@ -95,6 +95,27 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     finally { setSorting(null); }
   }
 
+  /**
+   * Removes a scanned page from the upload for good. Its image goes at the next clean-up, which leaves it
+   * alone if the page has been put back, so Undo only has to restore the row.
+   */
+  async function deletePage(p: Page) {
+    const key = ["batch_pages", batch.id];
+    setPages((ps) => ps.filter((x) => x.id !== p.id));
+    const { error } = await supabase.from("batch_pages").delete().eq("id", p.id);
+    // Read the pages again either way, so the saved list no longer holds the deleted page.
+    void qc.invalidateQueries({ queryKey: key });
+    if (error) { toast.error("Couldn't delete the page."); return; }
+    toast.success("Page deleted.", { action: { label: "Undo", onClick: () => {
+      const row: Partial<Page> = { ...p };
+      delete row.url; delete row.thumbUrl;
+      void supabase.from("batch_pages").insert(row as never).then(({ error: back }) => {
+        if (back) toast.error("Couldn't put the page back. Re-process this upload to get it back.");
+        return qc.invalidateQueries({ queryKey: key });
+      });
+    } } });
+  }
+
   function onDragEnd(sid: string, e: DragEndEvent) {
     const list = groups.get(sid)!;
     if (!e.over || e.active.id === e.over.id) return;
@@ -146,7 +167,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
 
   const thumb = (p: Page, sid: string | null) => <Thumb key={p.id} p={p} sid={sid} students={students} onZoom={() => setZoom(p)} onNumber={(n) => patch([p.id], { template_page_number: n })}
     onMove={(s) => moveTo(p, s)} onKind={(k) => patch([p.id], { kind: k, ...(k === "unassigned" ? { student_id: null, template_page_number: null } : { template_page_number: null }) })}
-    onSplit={() => recover(p, "split")} onCleanup={() => recover(p, "cleanup")} />;
+    onSplit={() => recover(p, "split")} onCleanup={() => recover(p, "cleanup")} onDelete={() => void deletePage(p)} />;
 
   return (
     <div className="grid gap-4">
@@ -278,8 +299,8 @@ function CropPreview({ studentId, pages, questions, regions, paper, paperPages, 
   </details>;
 }
 
-function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, onCleanup }: {
-  p: Page; sid: string | null; students: Student[]; onZoom: () => void; onNumber: (n: number) => void; onMove: (sid: string) => void; onKind: (k: string) => void; onSplit: () => void; onCleanup: () => void;
+function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, onCleanup, onDelete }: {
+  p: Page; sid: string | null; students: Student[]; onZoom: () => void; onNumber: (n: number) => void; onMove: (sid: string) => void; onKind: (k: string) => void; onSplit: () => void; onCleanup: () => void; onDelete: () => void;
 }) {
   const sortable = useSortable({ id: p.id, disabled: !sid || !p.kind || !ANSWER.has(p.kind) });
   const [num, setNum] = useState(String(p.template_page_number ?? ""));
@@ -309,6 +330,8 @@ function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, on
             {p.kind !== "blank" && <DropdownMenuItem onClick={() => onKind("blank")}>Mark blank</DropdownMenuItem>}
             {p.kind !== "extra" && <DropdownMenuItem onClick={() => onKind("extra")}>Mark extra</DropdownMenuItem>}
             {p.kind !== "unassigned" && <DropdownMenuItem onClick={() => onKind("unassigned")}>Unassign</DropdownMenuItem>}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={onDelete}>Delete page</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
