@@ -5,7 +5,7 @@ export interface Section { title: string; items: string[] }
 export const PRIVACY_SECTIONS: Section[] = [
   { title: "What Test-Marking processes and why", items: [
     "Teacher accounts (name, school, email) so you can sign in and keep your work private.",
-    "Class lists (student names and optional candidate numbers) so scripts can be matched to students and returned.",
+    "Class lists (student names, optional candidate numbers and optional reading ages) so scripts can be matched to students and returned. A reading age, if set, is sent with the student's feedback request, without their name, so feedback is written in language they can read.",
     "Scans of students' written answers, cut into per-question images for template papers or overlapping page sections for answer booklets, so the handwriting can be read and marked.",
     "Transcriptions, marks, feedback and teacher corrections, so teachers can review marking and return feedback.",
     "For tests a teacher has already marked by hand: the teacher's own marks as read from the scans, the teacher's description of how they mark, and short descriptions of marks they corrected (never the student's words), so their marks can be read reliably on later tests.",

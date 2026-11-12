@@ -6,7 +6,7 @@
 import type { jsPDF as JsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
 import { effectiveMark } from "./analysis";
-import { ANSWER_INDENT, BASELINE, BODY_PT, CONTENT_W as W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_PT, FOOTER_Y, IMAGE_GAP, LINE_H, MARGIN as M, NAME_PT, ORIGINAL_MARGIN, PAGE_H, PARA_GAP, QUESTION_GAP, TOP, fitImage, flowGroups, isExtendedAnswer, keywordLine, printedQuestionText, questionGroups } from "./marked-papers-layout";
+import { ANSWER_INDENT, BASELINE, BODY_PT, CONTENT_W as W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_PT, FOOTER_Y, IMAGE_GAP, LINE_H, MARGIN as M, NAME_PT, ORIGINAL_MARGIN, PAGE_H, PARA_GAP, QUESTION_GAP, TOP, fitHandwriting, fitImage, flowGroups, handwritingLineHeight, isExtendedAnswer, keywordLine, printedQuestionText, questionGroups, rowInk } from "./marked-papers-layout";
 import { PAPER_FONT, PDF_FONT } from "./pdf-fonts";
 import { addPaperFonts } from "./pdf-fonts.browser";
 import { fontRuns, setPdfProducer, wrapText } from "./pdf-text";
@@ -38,14 +38,30 @@ async function newDoc(): Promise<JsPDF> {
   return doc;
 }
 
-interface Img { data: Uint8Array; w: number; h: number; fmt: "JPEG" | "PNG" }
-async function loadImg(bucket: string, path: string): Promise<Img | null> {
+/** linePx: the height of a typical line of handwriting in the image, in its own pixels (null if none found). */
+interface Img { data: Uint8Array; w: number; h: number; fmt: "JPEG" | "PNG"; linePx: number | null }
+async function loadImg(bucket: string, path: string, measure = false): Promise<Img | null> {
   const { data } = await supabase.storage.from(bucket).download(path);
   if (!data) return null;
   const bmp = await createImageBitmap(data);
-  const img = { data: new Uint8Array(await data.arrayBuffer()), w: bmp.width, h: bmp.height, fmt: (data.type.includes("png") ? "PNG" : "JPEG") as "PNG" | "JPEG" };
+  const img = { data: new Uint8Array(await data.arrayBuffer()), w: bmp.width, h: bmp.height, fmt: (data.type.includes("png") ? "PNG" : "JPEG") as "PNG" | "JPEG", linePx: measure ? measureLines(bmp) : null };
   bmp.close();
   return img;
+}
+
+/** Measures handwriting on a copy at most 600 pixels wide, then scales the answer back to the image's own pixels. */
+function measureLines(bmp: ImageBitmap): number | null {
+  try {
+    const k = Math.min(1, 600 / bmp.width);
+    const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+    const c = new OffscreenCanvas(w, h);
+    const g = c.getContext("2d", { willReadFrequently: true });
+    if (!g) return null;
+    g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+    g.drawImage(bmp, 0, 0, w, h);
+    const line = handwritingLineHeight(rowInk(g.getImageData(0, 0, w, h).data, w, h));
+    return line == null ? null : line / k;
+  } catch { return null; }
 }
 
 type Style = "normal" | "bold";
@@ -106,12 +122,13 @@ async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperO
   for (const q of ctx.questions) {
     const a = s.answers.find((x) => x.question_id === q.id);
     if (!a) continue;
-    const imgs = (await Promise.all(s.crops.filter((c) => c.question_id === q.id).sort((x, z) => (x.region_index ?? 0) - (z.region_index ?? 0)).map((c) => loadImg("crops", c.path)))).filter((i): i is Img => !!i);
+    const imgs = (await Promise.all(s.crops.filter((c) => c.question_id === q.id).sort((x, z) => (x.region_index ?? 0) - (z.region_index ?? 0)).map((c) => loadImg("crops", c.path, true)))).filter((i): i is Img => !!i);
     const notFound = a.reading_status === "not_found" && a.teacher_marks == null;
     const extended = isExtendedAnswer(q);
     const showMark = !opt.feedbackOnly && !notFound;
     const qLines = t.wrap(printedQuestionText(q.question_text), W).slice(0, 3);
-    const sizes = imgs.map((i) => fitImage(i.w, i.h, W, extended ? EXTENDED_MAX_H : CROP_MAX_H));
+    // Each answer is scaled so its handwriting is about the size of the typed feedback beneath it.
+    const sizes = imgs.map((i) => fitHandwriting(i.w, i.h, i.linePx, W, extended ? EXTENDED_MAX_H : CROP_MAX_H));
     // With no image of the answer, the reading of it is printed, indented to set it apart from the feedback.
     const typed = a.transcription.trim();
     const answerText = notFound ? "Answer not found. Your teacher needs to check this question." : imgs.length ? "" : typed || "No answer written.";

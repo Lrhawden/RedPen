@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { currentUserId, type Student } from "@/lib/data";
 import { nameKey, parseStudents } from "@/lib/student-csv";
+import { formatReadingAge } from "@/lib/reading-age";
 
 export function ImportStudents({ open, onOpenChange, classId, existing }: { open: boolean; onOpenChange: (o: boolean) => void; classId: string; existing: Student[] }) {
   const qc = useQueryClient();
@@ -36,7 +37,7 @@ export function ImportStudents({ open, onOpenChange, classId, existing }: { open
     setBusy(true);
     const teacher_id = await currentUserId();
     const { error } = await supabase.from("students").insert(
-      valid.map((r) => ({ teacher_id, class_id: classId, first_name: r.first_name, last_name: r.last_name, candidate_number: r.candidate_number })),
+      valid.map((r) => ({ teacher_id, class_id: classId, first_name: r.first_name, last_name: r.last_name, candidate_number: r.candidate_number, reading_age: r.reading_age })),
     );
     setBusy(false);
     if (error) { toast.error("Couldn't add students."); return; }
@@ -52,8 +53,8 @@ export function ImportStudents({ open, onOpenChange, classId, existing }: { open
         <DialogHeader><DialogTitle className="font-display text-2xl font-medium">Import students</DialogTitle></DialogHeader>
         {step === "input" ? (
           <div className="grid gap-4">
-            <p className="text-sm text-muted-foreground">Paste from a spreadsheet or upload a CSV. Columns: first name, last name, and optionally candidate number. A header row is fine.</p>
-            <Textarea rows={10} className="font-mono text-sm" placeholder={"Amy,Khan,4021\nBen,Okafor,4022"} value={text} onChange={(e) => setText(e.target.value)} />
+            <p className="text-sm text-muted-foreground">Paste from a spreadsheet or upload a CSV. Columns: first name, last name, and optionally candidate number and reading age (such as 9y 6m or 9.5). A header row is fine.</p>
+            <Textarea rows={10} className="font-mono text-sm" placeholder={"Amy,Khan,4021,9y 6m\nBen,Okafor,4022,11y"} value={text} onChange={(e) => setText(e.target.value)} />
             <DialogFooter className="sm:justify-between">
               <label className="cursor-pointer text-sm font-medium text-primary">
                 Upload a CSV file
@@ -72,7 +73,7 @@ export function ImportStudents({ open, onOpenChange, classId, existing }: { open
             <div className="max-h-72 overflow-auto rounded-md border">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
-                  <tr><th className="px-3 py-2">First name</th><th className="px-3 py-2">Last name</th><th className="px-3 py-2">Candidate no.</th><th className="px-3 py-2"></th></tr>
+                  <tr><th className="px-3 py-2">First name</th><th className="px-3 py-2">Last name</th><th className="px-3 py-2">Candidate no.</th><th className="px-3 py-2">Reading age</th><th className="px-3 py-2"></th></tr>
                 </thead>
                 <tbody>
                   {parsed.rows.map((r) => (
@@ -80,6 +81,7 @@ export function ImportStudents({ open, onOpenChange, classId, existing }: { open
                       <td className="px-3 py-1.5">{r.first_name}</td>
                       <td className="px-3 py-1.5">{r.last_name}</td>
                       <td className="px-3 py-1.5">{r.candidate_number}</td>
+                      <td className="px-3 py-1.5">{formatReadingAge(r.reading_age)}</td>
                       <td className="px-3 py-1.5 text-xs">
                         {r.error ? <span className="text-destructive">{r.error}</span> : r.duplicate ? <span className="text-mark">Duplicate</span> : null}
                       </td>

@@ -540,6 +540,7 @@ export type Database = {
           created_at: string
           id: string
           name: string
+          reading_age: number | null
           rigour: string
           teacher_id: string
           year_group: string | null
@@ -548,6 +549,7 @@ export type Database = {
           created_at?: string
           id?: string
           name: string
+          reading_age?: number | null
           rigour?: string
           teacher_id: string
           year_group?: string | null
@@ -556,6 +558,7 @@ export type Database = {
           created_at?: string
           id?: string
           name?: string
+          reading_age?: number | null
           rigour?: string
           teacher_id?: string
           year_group?: string | null
@@ -1201,6 +1204,7 @@ export type Database = {
           first_name: string
           id: string
           last_name: string
+          reading_age: number | null
           teacher_id: string
         }
         Insert: {
@@ -1210,6 +1214,7 @@ export type Database = {
           first_name: string
           id?: string
           last_name: string
+          reading_age?: number | null
           teacher_id: string
         }
         Update: {
@@ -1219,6 +1224,7 @@ export type Database = {
           first_name?: string
           id?: string
           last_name?: string
+          reading_age?: number | null
           teacher_id?: string
         }
         Relationships: [

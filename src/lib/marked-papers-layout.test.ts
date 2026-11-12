@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BODY_PT, BOTTOM, CONTENT_W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_Y, LINE_H, MARGIN, PAGE_H, TOP, fitImage, flowGroups, isExtendedAnswer, keywordLine, needsNewPage, printedQuestionText, questionGroups } from "./marked-papers-layout";
+import { BODY_PT, BOTTOM, CONTENT_W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_Y, LINE_H, MARGIN, PAGE_H, TOP, fitHandwriting, fitImage, flowGroups, handwritingLineHeight, HANDWRITING_LINE_MM, rowInk, isExtendedAnswer, keywordLine, needsNewPage, printedQuestionText, questionGroups } from "./marked-papers-layout";
 
 describe("which answers are extended", () => {
   it("counts a question typed as extended, whatever its marks", () => expect(isExtendedAnswer({ type: "extended", max_marks: 4 })).toBe(true));
@@ -118,4 +118,44 @@ describe("the key word line", () => {
     expect(keywordLine("solute and solvent")).toBe("Key words: solute and solvent");
   });
   it("prints nothing when there is no key word", () => expect(keywordLine("  ")).toBe(""));
+});
+
+describe("handwriting printed at the size of the typed feedback", () => {
+  const lines = (...spec: [number, number][]) => spec.flatMap(([n, v]) => Array<number>(n).fill(v));
+
+  it("measures the typical line of writing and ignores ruled answer lines and specks", () => {
+    const ink = lines([10, 0], [30, 0.08], [2, 0.9], [12, 0], [28, 0.1], [12, 0], [32, 0.06], [1, 0.02], [10, 0]);
+    expect(handwritingLineHeight(ink)).toBe(30);
+  });
+
+  it("bridges a single pale row inside a line of writing", () => {
+    expect(handwritingLineHeight(lines([12, 0.1], [1, 0], [12, 0.1]))).toBe(25);
+  });
+
+  it("never joins two lines of writing across a printed answer line", () => {
+    expect(handwritingLineHeight(lines([34, 0.2], [1, 0.45], [19, 0.06], [4, 0], [14, 0.01]))).toBe(19);
+  });
+
+  it("finds nothing to measure on a blank image", () => {
+    expect(handwritingLineHeight(lines([50, 0]))).toBeNull();
+  });
+
+  it("scales the image so a line of writing is as tall as a line of type", () => {
+    const size = fitHandwriting(1200, 300, 60, CONTENT_W, CROP_MAX_H);
+    expect(size.h).toBeCloseTo(300 * (HANDWRITING_LINE_MM / 60));
+    expect(size.w).toBeCloseTo(1200 * (HANDWRITING_LINE_MM / 60));
+    expect(size.w).toBeLessThan(CONTENT_W);
+  });
+
+  it("never runs past the space allowed, and falls back to fitting it without a measurement", () => {
+    const big = fitHandwriting(3000, 400, 20, CONTENT_W, CROP_MAX_H);
+    expect(big.w).toBeCloseTo(CONTENT_W);
+    expect(fitHandwriting(1600, 800, null, CONTENT_W, EXTENDED_MAX_H)).toEqual({ w: 160, h: 80 });
+  });
+
+  it("measures rows of an image", () => {
+    const rgba = new Uint8Array(4 * 4 * 2).fill(255);
+    rgba.set([0, 0, 0, 255], 0);
+    expect(rowInk(rgba, 4, 2)).toEqual([0.25, 0]);
+  });
 });
