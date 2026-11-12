@@ -193,7 +193,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
                 <div className="flex flex-wrap gap-3">{list.map((p) => thumb(p, sid))}</div>
               </SortableContext>
             </DndContext>
-            {paper.layout_mode === "template" && <CropPreview studentId={sid} pages={list} questions={questions} regions={regions} paper={paper} paperPages={paperPages} reopened={reopenBlankKeys} onReopen={(key) => setReopenBlankKeys((old) => new Set(old).add(key))} />}
+            {paper.layout_mode === "template" && <CropPreview studentId={sid} pages={list} questions={questions} regions={regions} paper={paper} paperPages={paperPages} markedByTeacher={assessment.marked_by_teacher} reopened={reopenBlankKeys} onReopen={(key) => setReopenBlankKeys((old) => new Set(old).add(key))} />}
           </div>
         );
       })}
@@ -239,7 +239,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   );
 }
 
-function CropPreview({ studentId, pages, questions, regions, paper, paperPages, reopened, onReopen }: { studentId: string; pages: Page[]; questions: Question[]; regions: Region[]; paper: Paper; paperPages: PaperPage[]; reopened: Set<string>; onReopen: (key: string) => void }) {
+function CropPreview({ studentId, pages, questions, regions, paper, paperPages, reopened, onReopen, markedByTeacher }: { studentId: string; pages: Page[]; questions: Question[]; regions: Region[]; paper: Paper; paperPages: PaperPage[]; reopened: Set<string>; onReopen: (key: string) => void; markedByTeacher: boolean }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<import("@/lib/answer-crops.browser").CropPreview[]>([]);
   const [loading, setLoading] = useState(false);
@@ -248,11 +248,11 @@ function CropPreview({ studentId, pages, questions, regions, paper, paperPages, 
     if (!open) return;
     let live = true;
     setLoading(true); setError("");
-    import("@/lib/answer-crops.browser").then((m) => m.previewAnswerCrops({ pages, questions, regions, paper, paperPages })).then((crops) => {
+    import("@/lib/answer-crops.browser").then((m) => m.previewAnswerCrops({ pages, questions, regions, paper, paperPages, markedByTeacher })).then((crops) => {
       if (live) setItems(crops); else crops.forEach((c) => URL.revokeObjectURL(c.url));
     }).catch((e) => { if (live) setError(e instanceof Error ? e.message : "Couldn't preview crops"); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; setItems((old) => { old.forEach((c) => URL.revokeObjectURL(c.url)); return []; }); };
-  }, [open, pages, questions, regions, paper, paperPages]);
+  }, [open, pages, questions, regions, paper, paperPages, markedByTeacher]);
   return <details className="mt-4 border-t pt-3" onToggle={(e) => setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer text-sm font-medium">Answer crops labelled by question</summary>
     {open && <div className="mt-3">
