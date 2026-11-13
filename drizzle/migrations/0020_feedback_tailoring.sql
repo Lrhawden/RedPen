@@ -25,6 +25,12 @@ alter table public.questions add column if not exists breakdown jsonb;
 -- Whether this answer is one of the questions the student gets feedback on (within the limit).
 alter table public.answers add column if not exists feedback_selected boolean not null default false;
 
-alter table public.ai_jobs drop constraint if exists ai_jobs_kind_check;
-alter table public.ai_jobs add constraint ai_jobs_kind_check
-  check (kind in ('extract_paper','expand_scheme','propose_regions','read_page','mark_script','referee','feedback','write_breakdown'));
+-- Allowed job kinds: the app's own, plus any kind already in the table (older jobs on a live
+-- project may carry kinds this repository does not know; they are kept, never rejected).
+do $$
+declare kinds text[];
+begin
+  select array(select distinct k from unnest(array['extract_paper', 'expand_scheme', 'propose_regions', 'read_page', 'mark_script', 'referee', 'feedback', 'write_breakdown']::text[] || coalesce((select array_agg(distinct kind) from public.ai_jobs), '{}')) as k where k is not null order by k) into kinds;
+  alter table public.ai_jobs drop constraint if exists ai_jobs_kind_check;
+  execute format('alter table public.ai_jobs add constraint ai_jobs_kind_check check (kind = any (%L::text[]))', kinds);
+end $$;

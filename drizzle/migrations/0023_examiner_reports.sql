@@ -3,9 +3,15 @@
 -- Written by the examiner_report job; one report per assessment, replaced when rewritten.
 -- Run once in the Supabase SQL editor, after 0022.
 
-alter table public.ai_jobs drop constraint if exists ai_jobs_kind_check;
-alter table public.ai_jobs add constraint ai_jobs_kind_check
-  check (kind in ('extract_paper','expand_scheme','propose_regions','read_page','mark_script','referee','feedback','write_breakdown','examiner_report'));
+-- Allowed job kinds: the app's own, plus any kind already in the table (older jobs on a live
+-- project may carry kinds this repository does not know; they are kept, never rejected).
+do $$
+declare kinds text[];
+begin
+  select array(select distinct k from unnest(array['extract_paper', 'expand_scheme', 'propose_regions', 'read_page', 'mark_script', 'referee', 'feedback', 'write_breakdown', 'examiner_report']::text[] || coalesce((select array_agg(distinct kind) from public.ai_jobs), '{}')) as k where k is not null order by k) into kinds;
+  alter table public.ai_jobs drop constraint if exists ai_jobs_kind_check;
+  execute format('alter table public.ai_jobs add constraint ai_jobs_kind_check check (kind = any (%L::text[]))', kinds);
+end $$;
 
 create table if not exists public.examiner_reports (
   assessment_id uuid primary key references public.assessments(id) on delete cascade,
