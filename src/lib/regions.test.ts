@@ -89,3 +89,21 @@ describe("merging one question's answer regions", () => {
   });
 });
 
+
+describe("tick-box image", () => {
+  it("stretches the boxes' region across the page so the options' wording is in it", async () => {
+    const { tickBoxRect, TICK_BOX_MARGIN } = await import("./regions");
+    // Boxes down the right-hand side, wording to their left.
+    const r = tickBoxRect({ x: 0.6, y: 0.3, w: 0.08, h: 0.12 });
+    expect(r.x).toBeCloseTo(TICK_BOX_MARGIN);
+    expect(r.x + r.w).toBeCloseTo(1 - TICK_BOX_MARGIN);
+    expect(r.y).toBe(0.3);
+    expect(r.h).toBe(0.12);
+  });
+  it("never narrows a region that already reaches the edge", async () => {
+    const { tickBoxRect } = await import("./regions");
+    const r = tickBoxRect({ x: 0.01, y: 0.3, w: 0.98, h: 0.1 });
+    expect(r.x).toBeCloseTo(0.01);
+    expect(r.x + r.w).toBeCloseTo(0.99);
+  });
+});

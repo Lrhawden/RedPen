@@ -1,7 +1,7 @@
 /** Shared crop rendering and quality checks for preview and final AI images. */
 import type { BatchPage, Paper, PaperPage, Question, Region } from "./data";
 import { cropQualityFlags } from "./scan-analysis";
-import { clampRect, mergeQuestionRegions, paddedRect } from "./regions";
+import { clampRect, mergeQuestionRegions, paddedRect, tickBoxRect } from "./regions";
 import { alignRect, computeAlignment, stampRect, type Alignment, type StampCorner } from "./stamp";
 import { estimatePageAlignment } from "./page-align";
 import { isAutoBlank, newInkMetrics } from "./blank-diff";
@@ -166,7 +166,9 @@ export async function previewAnswerCrops({ pages, questions, regions, paper, pap
         const blankCrop = renderAnswerCrop(blank, blank.width, blank.height, { x: r.x, y: r.y, w: r.w, h: r.h });
         if (autoBlankCrop(c, blankCrop)) flags = [...flags, "auto_blank"];
       }
-      const blob = await new Promise<Blob>((resolve, reject) => c.toBlob((b) => b ? resolve(b) : reject(new Error("Couldn't preview crop")), "image/jpeg", 0.85));
+      // A tick-box question is shown with its options' wording, as it will be read (tickBoxRect).
+      const shown = q.type === "multiple_choice" ? renderAnswerCrop(img, img.width, img.height, tickBoxRect(rect)) : c;
+      const blob = await new Promise<Blob>((resolve, reject) => shown.toBlob((b) => b ? resolve(b) : reject(new Error("Couldn't preview crop")), "image/jpeg", 0.85));
       out.push({ questionId: q.id, number: q.number, regionIndex, pageNumber: region.page_number, url: URL.createObjectURL(blob), flags });
     }
   } finally {

@@ -9,6 +9,8 @@ import { readingOutputTokens } from "../ai/output-limits";
 import { cutRows, stripHalf, stripRows, type Where } from "../answer-band";
 import { combinePageMarks, isColourScan, markingStyleText, MAX_EXAMPLES, removeRedInk, type InkCount, type PageMark } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
+import { questionKey } from "../question-number";
+import { optionsForReader } from "../mcq-options";
 
 const LAYOUT_TEMPLATE = "Each image is one question's answer area, labelled above it.";
 const LAYOUT_WHOLE = "Each page is split into two images, the top part then the bottom part, which overlap slightly. Don't repeat text that appears in both.";
@@ -29,7 +31,8 @@ RULES
 - Put each line of working on its own line (use \n).
 - If a character or word could be read two ways, give both in square brackets with a slash, e.g. [7/1] or [reflection/refraction]. If you can't read it at all, write [?].
 - Crossed-out work: leave it out if the student replaced it. If it was crossed out and not replaced, write it as ~~like this~~.
-- Diagrams, graphs, ticks, circled options and drawings: describe them briefly in square brackets, e.g. [graph: straight line through origin, 5 points plotted] or [ticked box: C].
+- Tick boxes, multiple choice and ringed options: say which option the student has chosen, as [chosen: C Pupil], giving the option's printed letter and wording as they appear in the image or in the label above it. A tick, a cross or shading in one box, with the other boxes empty, is a choice. When more than one box is marked, the choice is the answer left standing: a tick where the others have crosses, or the option the student ticked, ringed or wrote again after scribbling one out. An option that is scribbled out or struck through has been withdrawn and is not a choice. Two choices left standing: write both, [chosen: A Iris] [chosen: C Pupil]. Nothing chosen: "". If you cannot tell which option is meant, give both, [chosen: B Cornea/C Pupil], with legibility "some_uncertain". If the options' wording is not in the image or its label, give the position instead, counting only this question's boxes, e.g. [chosen: 2nd box of 3].
+- Drawings, graphs and anything added to a printed diagram: describe only what the student drew, briefly, in square brackets: where each line starts and ends and how it runs compared with the printed lines, what was plotted, what was labelled. E.g. [graph: straight line through origin, 5 points plotted] or [diagram: straight line from the right-hand face of the block to the bottom right, steeper than the printed line inside the block]. Say only what you can see. You have not been told what the right drawing is, so do not say what it shows or means, and do not borrow words from the question to interpret it. If you cannot tell the student's lines from the printed ones, say so.
 - Printed text from the exam paper is not the student's answer; ignore it.
 - Never write out a student's name or any other personal details, even if written on the page.
 - answer_area_visible: true only when the question's printed answer space is visible, even if it is empty. Use false when the question or its answer area is absent, cropped away, or from the wrong page.
@@ -50,7 +53,7 @@ RULES
 - Only include question parts that appear on this page.
 ${style ? `${style}\n` : ""}Return only JSON: {"marks":[{"number":"","marks":0,"status":"read","seen":""}]}`;
 
-const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
+const norm = questionKey;
 
 async function download(admin: Admin, path: string): Promise<Uint8Array> {
   const { data, error } = await admin.storage.from("crops").download(path);
@@ -88,7 +91,7 @@ function redact(text: string, names: string[]) {
 
 interface Payload { template_page_number?: number | null; script_page_id?: string; top_path?: string; bottom_path?: string; prev_context_path?: string }
 type Reader = { role: string; key: "readerA" | "readerB"; focus: string; model: string };
-type Question = { id: string; number: string; order_index: number; type: string | null; max_marks: number };
+type Question = { id: string; number: string; order_index: number; type: string | null; max_marks: number; question_text?: string | null };
 type Answer = { id: string; question_id: string; transcription_edited: boolean; reading_status: string };
 type ScopeResult = { model: string; map: Map<string, Reading> };
 const A: Reader = { role: "Reader A", key: "readerA", focus: "", model: MARKING_MODELS.reader };
@@ -106,7 +109,7 @@ export async function readPage({ admin, job }: JobContext) {
   const ink: InkCount = { red: 0, coloured: 0, total: 0 };
   const readerImage = (path: string) => (teacherMarked ? studentImage(admin, path, ink) : image(admin, path));
   const [{ data: questions }, { data: answers }, { data: student }, { data: regions }] = await Promise.all([
-    admin.from("questions").select("id, number, order_index, type, max_marks").eq("paper_id", a.paper_id).order("order_index"),
+    admin.from("questions").select("id, number, order_index, type, max_marks, question_text").eq("paper_id", a.paper_id).order("order_index"),
     admin.from("answers").select("id, question_id, transcription_edited, reading_status").eq("script_id", script.id),
     script.student_id ? admin.from("students").select("first_name, last_name").eq("id", script.student_id).maybeSingle() : Promise.resolve({ data: null }),
     admin.from("question_regions").select("question_id, page_number, questions!inner(paper_id)").eq("questions.paper_id", a.paper_id),
@@ -129,7 +132,9 @@ export async function readPage({ admin, job }: JobContext) {
       const q = qById.get(c.question_id)!;
       if (c.flags.length && !(c.flags.length === 1 && c.flags[0] === "auto_blank")) flagged.add(c.question_id);
       const parts = partsByQ.get(q.id) ?? [];
-      parts.push({ type: "text", text: `Question ${q.number}:${(c.region_index ?? 0) > 0 ? ` (part ${(c.region_index ?? 0) + 1})` : ""}` });
+      // A tick-box question's printed options (never the answer) let the reader say which option was chosen, not just which box.
+      const options = q.type === "multiple_choice" ? optionsForReader(q.question_text) : "";
+      parts.push({ type: "text", text: `Question ${q.number}${options ? ` (${options})` : ""}:${(c.region_index ?? 0) > 0 ? ` (part ${(c.region_index ?? 0) + 1})` : ""}` });
       parts.push(await readerImage(c.image_path!));
       partsByQ.set(q.id, parts);
     }
@@ -144,6 +149,8 @@ export async function readPage({ admin, job }: JobContext) {
     wholePage = [...(before ? [{ type: "text" as const, text: CONTEXT_NOTE }, before, { type: "text" as const, text: PAGE_NOTE }] : []), await readerImage(p.top_path), await readerImage(p.bottom_path)];
     content.push(...wholePage);
     content.push({ type: "text", text: `Question numbers on this paper: ${questions.map((q) => q.number).join(", ")}. Only include questions answered on this page.` });
+    const tickBoxes = questions.flatMap((q) => { const options = q.type === "multiple_choice" ? optionsForReader(q.question_text) : ""; return options ? [`${q.number}: ${options}`] : []; });
+    if (tickBoxes.length) content.push({ type: "text", text: `Tick-box questions on this paper:\n${tickBoxes.join("\n")}` });
     expected = questions.filter((q) => ansByQ.get(q.id)?.reading_status !== "blank_auto");
   }
 
@@ -251,6 +258,7 @@ export async function readPage({ admin, job }: JobContext) {
     const wholeParts = (scope: Question[]): Part[] => [
       ...wholeImages,
       { type: "text", text: `Locate only these questions by their printed question numbers: ${scope.map((q) => q.number).join(", ")}. Read each from its printed answer area. If its answer area is not visible, return answer_area_visible false.` },
+      ...scope.flatMap((q) => { const options = q.type === "multiple_choice" ? optionsForReader(q.question_text) : ""; return options ? [{ type: "text" as const, text: `Question ${q.number}: ${options}` }] : []; }),
     ];
     const fallbackA = await runScope(wholeParts(fallback), LAYOUT_WHOLE, fallback, " (whole page)", A);
     const mergedA = new Map(first.map);

@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { supabase } from "@/integrations/supabase/client";
 import { assessmentQuery, profileQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Question, type Region } from "@/lib/data";
+import { guidanceEntry, hasReaderNote, READER_NOTE_MESSAGE } from "@/lib/answer-similarity";
 import { kickWorker, remarkScript, rewriteFeedback } from "@/lib/jobs.functions";
 import { recalcScript, scriptReviewQuery, type ReviewAnswer, type ScriptReview } from "@/lib/review";
 
@@ -216,17 +217,23 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
     if (t === ans.transcription && alt === undefined) return;
     await onSave(ans.id, { transcription: t, transcription_edited: true, reading_status: "teacher", reading_flags: [], ...(alt !== undefined ? { alt_transcription: alt } : {}) });
   }
-  async function addGuidance(kind: "accept" | "reject") {
-    const wording = ans.transcription.trim();
-    if (!wording) { toast.error("There's no wording to add."); return; }
+  /**
+   * Saves the teacher's mark for this wording to the mark scheme guidance. One button, driven by the
+   * mark already set, so a refused answer cannot be saved as accepted and part marks keep their number.
+   */
+  async function addGuidance() {
+    if (ans.teacher_marks == null) return;
+    if (hasReaderNote(ans.transcription)) { toast.message(READER_NOTE_MESSAGE); return; }
+    const entry = guidanceEntry(ans.transcription, ans.teacher_marks, q.max_marks);
+    if (!entry) { toast.error("There's no wording to add."); return; }
     const { data: g } = await supabase.from("scheme_guidance").select("accept, reject").eq("question_id", q.id).maybeSingle();
-    const listNow = (kind === "accept" ? g?.accept : g?.reject) ?? [];
-    const next = listNow.includes(wording) ? listNow : [...listNow, wording];
-    const { error } = await supabase.from("scheme_guidance").upsert({ question_id: q.id, teacher_id: teacherId, ...(kind === "accept" ? { accept: next } : { reject: next }), approved: true, approved_at: new Date().toISOString() }, { onConflict: "question_id" });
+    const listNow = (entry.list === "accept" ? g?.accept : g?.reject) ?? [];
+    const next = listNow.includes(entry.text) ? listNow : [...listNow, entry.text];
+    const { error } = await supabase.from("scheme_guidance").upsert({ question_id: q.id, teacher_id: teacherId, ...(entry.list === "accept" ? { accept: next } : { reject: next }), approved: true, approved_at: new Date().toISOString() }, { onConflict: "question_id" });
     if (error) { toast.error("Couldn't update the mark scheme guidance."); return; }
     qc.invalidateQueries({ queryKey: ["guidance"] });
-    setAdded(kind);
-    toast.success(kind === "accept" ? "Added to accepted answers." : "Added to do-not-accept.");
+    setAdded(entry.list);
+    toast.success(ans.teacher_marks >= q.max_marks ? "Saved: answers worded like this get full marks." : ans.teacher_marks <= 0 ? "Saved: answers worded like this get no marks." : `Saved: answers worded like this get ${ans.teacher_marks} of ${q.max_marks}.`);
   }
   async function reopenAutoBlank() {
     await onSave(ans.id, { reading_status: "unclear", marks: null, exam_marks: null, verdict: "unsure", reason: "Auto-blank reopened for AI marking.", agreement: null, review_reasons: ["auto-blank reopened"], needs_review: true }, true);
@@ -319,12 +326,12 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
           {exam !== effective && <span className="text-sm text-muted-foreground">Exam standard: {exam} / {q.max_marks}</span>}
         </div>
 
-        {!fromPaper && ans.teacher_marks != null && ans.transcription.trim() && (
+        {!fromPaper && ans.teacher_marks != null && ans.transcription.trim() && !hasReaderNote(ans.transcription) && (
           <div className="grid gap-2 rounded-md border border-dashed p-3">
             {!added ? (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => addGuidance("accept")}>Add this wording to accepted answers</Button>
-                <Button size="sm" variant="outline" onClick={() => addGuidance("reject")}>Add to do-not-accept</Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => void addGuidance()}>Mark this wording {ans.teacher_marks} / {q.max_marks} from now on</Button>
+                <span className="text-sm text-muted-foreground">Saves your mark for this wording to the mark scheme guidance.</span>
               </div>
             ) : unreviewed.length > 0 ? (
               <Button size="sm" onClick={() => setConfirm(true)}><RefreshCw className="h-4 w-4" />Re-mark unreviewed scripts with this change</Button>
@@ -335,7 +342,7 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Re-mark {unreviewed.length} unreviewed script{unreviewed.length === 1 ? "" : "s"}?</AlertDialogTitle>
-              <AlertDialogDescription>Handwriting readings are kept. Any marks you've changed on those scripts will be cleared. Reviewed scripts aren't touched.</AlertDialogDescription>
+              <AlertDialogDescription>Handwriting readings and any marks you've set on those scripts are kept. Reviewed scripts aren't touched.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={remarkOthers}>Re-mark</AlertDialogAction></AlertDialogFooter>
           </AlertDialogContent>

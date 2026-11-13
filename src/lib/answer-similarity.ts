@@ -63,13 +63,30 @@ export function groupByWording<T extends { transcription: string }>(answers: T[]
 }
 
 /**
+ * Whether a reading holds a reader's note rather than only the student's words: a described drawing or
+ * tick box ("[diagram: ...]", "[chosen: C Pupil]", "[mark in top box]"), two possible readings ("[7/1]")
+ * or an unreadable word ("[?]"). Such a reading is not wording a mark scheme can accept or refuse: a
+ * teacher once saved "[ticked box: second option shown]" as an accepted answer, and every student who
+ * ticked that question's first box, the right one, was then marked wrong.
+ */
+export function hasReaderNote(text: string): boolean {
+  return /\[\?\]|\[[^\]]*(?::|\/)[^\]]*\]|\[[^\]]*\b(?:box|boxes|tick|ticked|cross|crossed|circled|ringed|drawn|diagram|graph|arrow|line|blank)\b[^\]]*\]/i.test(text);
+}
+
+/** Guidance lists as the markers see them: entries that are reader's notes, not wording, are left out. */
+export const guidanceWordings = (entries: string[] | null | undefined): string[] => (entries ?? []).filter((e) => !hasReaderNote(e));
+
+/** Why a reading can't be saved as guidance, for the teacher. */
+export const READER_NOTE_MESSAGE = "This answer is a drawing, a tick box or an unclear reading, so there is no wording to save. Your mark for it is kept.";
+
+/**
  * The line saved to the mark scheme guidance, so future marking makes the same decision without a
  * flag: full marks go to "accept", no marks to "do not accept", and part marks to "accept" with the
- * marks the teacher gave.
+ * marks the teacher gave. Null when there is no wording to save (empty, or a reader's note).
  */
 export function guidanceEntry(answer: string, marks: number, maxMarks: number): { list: "accept" | "reject"; text: string } | null {
   const wording = answer.replace(/\s+/g, " ").trim().slice(0, 300);
-  if (!wording) return null;
+  if (!wording || hasReaderNote(wording)) return null;
   if (marks >= maxMarks) return { list: "accept", text: wording };
   if (marks <= 0) return { list: "reject", text: `${wording} (teacher gave 0)` };
   return { list: "accept", text: `${wording} (worth ${marks} of ${maxMarks} marks, teacher's decision)` };

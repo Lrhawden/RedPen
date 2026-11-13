@@ -46,8 +46,12 @@ export function boxOf(points: Pt[], w: number, h: number) {
 }
 
 export type PageKind = "cover" | "personalised" | "answer" | "blank" | "unassigned" | "extra";
-/** spread: which scanned side this page was cut from, and whether it is the left (0) or right (1) half. */
-export interface AnalysedPage { qr: QrPayload | null; blank: boolean; spread?: { source: number; side: 0 | 1 } | null }
+/**
+ * spread: which scanned side this page was cut from, and whether it is the left (0) or right (1) half as
+ * scanned; turned if the side came through upside down and was turned upright, so its left half is the
+ * sheet's right-hand page. match: the paper page its print matches (page-match.ts), when that is clear.
+ */
+export interface AnalysedPage { qr: QrPayload | null; blank: boolean; spread?: { source: number; side: 0 | 1; turned?: boolean } | null; match?: number | null }
 export interface Assigned { kind: PageKind; student_id: string | null; template_page_number: number | null; flags: string[] }
 
 /** Flags set by assignPages, cleared before pages are assigned again. */
@@ -84,16 +88,26 @@ export function assignPages(pages: AnalysedPage[], assessmentId: string, student
   for (const members of runs) {
     // A blank page that was not cut from a side (the back of a cover sheet) is not part of the booklet.
     const halves = members.filter((i) => pages[i]!.spread || !pages[i]!.blank);
-    const sides: [boolean, boolean][] = [];
+    const sides: [boolean, boolean][] = [], matched: [number | null, number | null][] = [], turned: boolean[] = [];
     let whole = halves.length > 0 && halves.length % 2 === 0;
     for (let k = 0; whole && k < halves.length; k += 2) {
       const left = pages[halves[k]!]!, right = pages[halves[k + 1]!]!;
-      if (left.spread?.side !== 0 || right.spread?.side !== 1 || left.spread.source !== right.spread.source) whole = false;
-      else sides.push([left.blank, right.blank]);
+      if (left.spread?.side !== 0 || right.spread?.side !== 1 || left.spread.source !== right.spread.source) { whole = false; break; }
+      // A side that came through upside down has been turned upright, so its halves are the sheet's pages the other way round.
+      const [a, b] = left.spread.turned ? [right, left] : [left, right];
+      sides.push([a.blank, b.blank]);
+      matched.push([a.blank ? null : a.match ?? null, b.blank ? null : b.match ?? null]);
+      turned.push(!!left.spread.turned);
     }
-    const numbers = whole ? spreadPageNumbers(sides) : null;
-    if (!numbers) continue;
-    halves.forEach((i, k) => { if (out[i]!.kind === "answer") out[i]!.template_page_number = numbers[k >> 1]![k & 1]!; });
+    const numbers = whole ? spreadPageNumbers(sides, matched) : null;
+    if (numbers) {
+      halves.forEach((i, k) => { if (out[i]!.kind === "answer") out[i]!.template_page_number = numbers[k >> 1]![turned[k >> 1] ? 1 - (k & 1) : k & 1]!; });
+      continue;
+    }
+    // Loose pages, or sides that do not make a whole booklet: a page whose print names it takes that number.
+    const answers = members.filter((i) => out[i]!.kind === "answer");
+    const fixed = numbersFromMatches(answers.map((i) => out[i]!.template_page_number!), answers.map((i) => pages[i]!.match ?? null));
+    answers.forEach((i, k) => { out[i]!.template_page_number = fixed[k]!; });
   }
   return out;
 }
@@ -169,20 +183,69 @@ export function centredPageLeft(data: Uint8ClampedArray, w: number, h: number): 
 }
 
 /**
- * Page numbers for the two halves of each scanned side of one student's set, given which halves are
- * blank. Tries a folded booklet fed outer sheet first, then inner sheet first, then pages printed two
- * to a side in reading order, and takes the first in which the written pages are 1, 2, 3 … with any
- * blank pages after them (a booklet is padded at the back). With no blank page to go by it is a booklet,
- * outer sheet first. Null unless the sides make whole sheets: an odd count is not a booklet.
+ * Page numbers for loose pages of one student's set, given the number each got by counting and the
+ * paper page its print matches, if any. Pages in order keep their counted numbers. Otherwise each
+ * matched page takes its match. An unmatched page takes the one number left over when there is exactly
+ * one; with more than one it keeps its counted number, even if that is now a duplicate: a page numbered
+ * twice stops the split being confirmed until the teacher has looked, where a guess would file the
+ * page's answers under the wrong questions without a word.
  */
-export function spreadPageNumbers(blank: [boolean, boolean][]): [number, number][] | null {
+export function numbersFromMatches(counted: number[], matched: (number | null)[]): number[] {
+  const named = matched.filter((m): m is number => m != null);
+  if (!named.length || new Set(named).size !== named.length || matched.every((m, i) => m == null || m === counted[i])) return counted;
+  const taken = new Set(named);
+  const free: number[] = [];
+  for (let n = 1; free.length + named.length < counted.length || n <= Math.max(...named); n++) if (!taken.has(n)) free.push(n);
+  const unmatched = matched.filter((m) => m == null).length;
+  return counted.map((n, i) => matched[i] ?? (unmatched === 1 && free.length === 1 ? free[0]! : n));
+}
+
+/**
+ * Page numbers for the two halves of each scanned side of one student's set, as [left, right] of the
+ * sheet the right way up. The sides are tried as a folded booklet fed outer sheet first, then inner
+ * sheet first, then pages printed two to a side in reading order.
+ *
+ * `matched` gives, where it is known, the paper page each half's print matches (page-match.ts). The
+ * order that agrees with those pages is taken, and it numbers the halves that matched nothing (a page
+ * of ruled lines, a back cover with a doodle on it). If no order agrees, the sheets were shuffled: each
+ * side of a booklet still holds an even page on the left and the page that makes N + 1 with it on the
+ * right, so a side with one matched half is numbered from it.
+ *
+ * Without matches the blank halves decide: the first order in which the written pages are 1, 2, 3 …
+ * with any blank pages after them (a booklet is padded at the back). With nothing to go by it is a
+ * booklet, outer sheet first. Null unless the sides make whole sheets: an odd count is not a booklet.
+ */
+export function spreadPageNumbers(blank: [boolean, boolean][], matched?: [number | null, number | null][]): [number, number][] | null {
   const sides = blank.length;
   if (!sides || sides % 2) return null;
-  const booklet = bookletSides(sides * 2);
+  const pages = sides * 2;
+  const booklet = bookletSides(pages);
+  const reading = booklet.map((_, k): [number, number] => [2 * k + 1, 2 * k + 2]);
+  const orders = [booklet, [...booklet].reverse(), reading];
+  if (matched?.some((pair) => pair.some((n) => n != null))) {
+    let best: [number, number][] | null = null, bestAgree = 0;
+    for (const order of orders) {
+      let agree = 0, clash = 0;
+      order.forEach((pair, k) => pair.forEach((n, side) => { const m = matched[k]?.[side]; if (m === n) agree++; else if (m != null) clash++; }));
+      // One stray match in a long booklet is outvoted; an order most matches contradict is not the order.
+      if (agree >= 2 && clash * 4 <= agree && agree > bestAgree) { best = order; bestAgree = agree; }
+    }
+    if (best) return best;
+    const out: ([number, number] | null)[] = matched.map(([l, r]) => {
+      const left = l != null ? l : r != null ? pages + 1 - r : null, right = r != null ? r : l != null ? pages + 1 - l : null;
+      return left != null && right != null && left % 2 === 0 && left + right === pages + 1 && left >= 1 && left <= pages ? [left, right] : null;
+    });
+    const used = new Set(out.flatMap((pair) => pair ?? []));
+    const unknown = out.flatMap((pair, k) => (pair ? [] : [k]));
+    if (used.size === (sides - unknown.length) * 2 && unknown.length <= 1) {
+      if (unknown.length) { const left = booklet.map(([l]) => l).find((l) => !used.has(l))!; out[unknown[0]!] = [left, pages + 1 - left]; }
+      return out as [number, number][];
+    }
+    return null;
+  }
   const written = blank.flat().filter((b) => !b).length;
   const fits = (numbers: [number, number][]) => numbers.every((pair, k) => pair.every((n, side) => blank[k]![side] === n > written));
-  const reading = booklet.map((_, k): [number, number] => [2 * k + 1, 2 * k + 2]);
-  return [booklet, [...booklet].reverse(), reading].find(fits) ?? booklet;
+  return orders.find(fits) ?? booklet;
 }
 
 /** Phone backgrounds and non-A4 captures need edge/perspective clean-up before cropping. */

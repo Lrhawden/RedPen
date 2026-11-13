@@ -129,7 +129,8 @@ export function flowGroups(groups: number[][], start: number, top = TOP, bottom 
  * a note to the marker, so it is left off.
  */
 export function printedQuestionText(text: string): string {
-  return text.replace(/^\s*(\[[^\]\n]{1,40}\]\s*)+/, "").trim();
+  // A tick-box question keeps its options on a last line for the reader and markers (mcq-options.ts); the sheet shows the student's own page.
+  return text.replace(/^[ \t]*Options:.*$/gim, "").replace(/^\s*(\[[^\]\n]{1,40}\]\s*)+/, "").trim();
 }
 
 /** "Key word" for one term, "Key words" for several. */

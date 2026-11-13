@@ -5,6 +5,7 @@ import { feedbackWritingText, tidyFeedback } from "../feedback-style";
 import { readBreakdown, type Breakdown } from "../feedback-tailoring";
 import { examinerNotesFor } from "../examiner-notes";
 import type { Admin, JobContext } from "./types";
+import { questionKey } from "../question-number";
 
 const PROMPT = (board: string, questions: string) => `You are an experienced GCSE science teacher writing a question-by-question breakdown of a ${board} paper.
 It is printed under a student's marked answer, only for questions the student lost marks on, so each part must make sense on its own.
@@ -23,7 +24,7 @@ Return only JSON: {"questions":[{"number":"","steps":[""],"model_answer":"","mis
 Questions:
 ${questions}`;
 
-const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
+const norm = questionKey;
 
 /**
  * Writes the breakdown for each question of a paper that has none yet, or every question that the

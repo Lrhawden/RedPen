@@ -1,6 +1,7 @@
 import { callModel, type Part } from "../ai/call-model.server";
 import { PAPER_MODELS } from "../ai/profiles";
 import { extractPaperSchema } from "../ai/schemas";
+import { cleanOptions, withCorrectOption, withOptions } from "../mcq-options";
 import type { JobContext } from "./types";
 
 const PROMPT = (board: string) => `You are setting up AI marking for a UK GCSE science exam paper (${board}). From the mark scheme and question paper provided, list every markable question part in paper order.
@@ -10,12 +11,14 @@ For each part return:
 - type: multiple_choice | short | calculation | extended | graph_diagram. Use extended for level-of-response questions; graph_diagram where the answer is drawn, plotted or labelled on a diagram.
 - question_text: the question wording from the question paper. If there is no question paper, one plain sentence saying what the question asks, with no tag or label in square brackets
 - mark_scheme: the COMPLETE marking guidance for that part. Keep the examiner's wording: every marking point with its mark, every allow / accept / ignore / do not accept note, level descriptors and indicative content. Wrap words that are underlined in the mark scheme in _underscores_. Keep subscripts and superscripts that copied text loses: check the images and write chemical formulae and ions with subscript and superscript characters (H₂O, CO₂, SO₄²⁻, Fe³⁺) and powers with ^ (10^-3, cm^3), so "CO2", "Fe3+" or "10-3" in the text become CO₂, Fe³⁺ and 10^-3.
+- options: for multiple_choice questions only (tick boxes, crosses in boxes, ring the answer), every option the student chooses between, in printed order, top to bottom then left to right: {"label": the letter or number printed beside that option's box, or "" when the boxes have none, "text": that option's printed wording}. Take them from the question paper when there is one. [] for every other type.
+- correct_options: for multiple_choice questions only, the position in that list (1 for the first option) of each option the mark scheme gives as correct. [] for every other type, or if the mark scheme does not show it.
 - topic: the specification topic in a few words (e.g. "Kinetic energy")
 - page_number: the question paper page where the student writes this answer, or null
 SCHOOL MARK SCHEMES THAT ARE A FILLED-IN QUESTION PAPER
 Many school mark schemes are a copy of the question paper with the answers typed in, not a separate table. Then:
 - The answer is whatever the mark scheme copy has that the question paper does not. It is usually in red or another colour, sometimes highlighted, and sometimes in black. Use the page images, not the copied text, to tell the answer from the printed question: copied text loses colour. The mark_scheme holds only the answer and its notes, never the question wording or the dotted answer lines.
-- Tick-box and multiple-choice questions: the correct option is shown by its colour, a tick, a cross or a highlight, not by a letter. Record the correct option's text (and its letter if it has one), and type the question multiple_choice.
+- Tick-box and multiple-choice questions: the correct option is shown by its colour, a tick, a cross or a highlight, not by a letter. Record the correct option's text (and its letter if it has one) in mark_scheme, give its position in correct_options, and type the question multiple_choice. Students are marked on which box they ticked, so count the options carefully: the first option is 1.
 - An answer drawn on a diagram or graph (a ray, a line, a box round a reading) is described in words in mark_scheme, with any note beside it, and the question is typed graph_diagram.
 - Marks are usually printed at the right of each part, as "1 mark", "2 marks" or "(2 marks)". One "5 marks" printed after a run of one-mark questions with no marks of their own is shared: one mark each. "Maximum 9 marks" or "Total" lines are section totals, not a question's marks.
 - "/" separates answers that are each accepted ("A/C/E" means any one of them). "(1)" after a step is one mark for that step. A list of answers for "Give two" means any two of them, one mark each. Keep notes such as "(or words to that effect)" or "doesn't have to be perfectly parallel".
@@ -86,18 +89,23 @@ export async function extractPaper({ admin, job }: JobContext) {
 
   await admin.from("questions").delete().eq("paper_id", paper.id);
   const { error: insErr } = await admin.from("questions").insert(
-    qs.map((q, i) => ({
-      teacher_id: job.teacher_id,
-      paper_id: paper.id,
-      number: q.number,
-      order_index: i,
-      max_marks: q.max_marks,
-      type: q.type,
-      question_text: q.question_text,
-      mark_scheme: q.mark_scheme,
-      topic: q.topic,
-      page_number: q.page_number,
-    })),
+    qs.map((q, i) => {
+      // A tick-box question keeps its options with the question and the correct one with the mark scheme,
+      // so the reader can name the option chosen and no marker has to guess what "the middle box" says.
+      const options = q.type === "multiple_choice" ? cleanOptions(q.options) : [];
+      return {
+        teacher_id: job.teacher_id,
+        paper_id: paper.id,
+        number: q.number,
+        order_index: i,
+        max_marks: q.max_marks,
+        type: q.type,
+        question_text: options.length >= 2 ? withOptions(q.question_text, options) : q.question_text,
+        mark_scheme: options.length >= 2 ? withCorrectOption(q.mark_scheme, options, q.correct_options) : q.mark_scheme,
+        topic: q.topic,
+        page_number: q.page_number,
+      };
+    }),
   );
   if (insErr) throw new Error("Couldn't save the questions");
   const total = qs.reduce((n, q) => n + q.max_marks, 0);

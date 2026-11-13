@@ -42,7 +42,7 @@ export const BOARD_RULES: Record<string, string[]> = {
 export type Rigour = "supportive" | "standard" | "exam";
 export const RIGOUR: Record<Rigour, { mark: string; feedback: string }> = {
   supportive: {
-    mark: "SUPPORTIVE: give the mark when the correct physics idea is clearly present, even in everyday words or with an imprecise term. Still withhold marks for wrong physics and for the mark scheme's explicit 'do not accept' notes about wrong ideas. Ignore spelling unless the word could be a different scientific term.",
+    mark: "SUPPORTIVE: give the mark when the correct science idea is clearly present, even in everyday words or with an imprecise term. Still withhold marks for wrong science and for the mark scheme's explicit 'do not accept' notes about wrong ideas. Ignore spelling unless the word could be a different scientific term.",
     feedback: "Short sentences, plain words, reading age about 11, one clear action per question. Where a mark was given despite an imprecise word, still teach the proper key word, e.g. \"Mark given. Next time use the key word 'perpendicular'.\"",
   },
   standard: {
@@ -57,14 +57,34 @@ export const RIGOUR: Record<Rigour, { mark: string; feedback: string }> = {
 
 export const ROLES = {
   Strict: "YOUR ROLE: STRICT MARKER. Check each answer against the marking points, the also-accept list and the do-not-accept list. Credit only what is actually written.",
-  Meaning: "YOUR ROLE: MEANING MARKER. For each answer, first work out what the student means as a precise physics statement, then decide whether that meaning satisfies each marking point, even if the wording is unusual or informal. The do-not-accept notes and board rules still override you.",
-  Sceptic: "YOUR ROLE: SCEPTIC. Look actively for reasons marks should not be given: contradictions, list-rule breaches, wrong physics alongside right physics, an unclear 'it', missing essential words, wrong or missing units, arithmetic slips. Then award the marks that survive. Do not withhold a mark without a specific reason.",
+  Meaning: "YOUR ROLE: MEANING MARKER. For each answer, first work out what the student means as a precise scientific statement, then decide whether that meaning satisfies each marking point, even if the wording is unusual or informal. The do-not-accept notes and board rules still override you.",
+  Sceptic: "YOUR ROLE: SCEPTIC. Look actively for reasons marks should not be given: contradictions, list-rule breaches, wrong science alongside right science, an unclear 'it', missing essential words, wrong or missing units, arithmetic slips. Then award the marks that survive. Do not withhold a mark without a specific reason.",
 } as const;
 export type MarkerRole = keyof typeof ROLES;
 
 export const PRECEDENCE = "When guidance conflicts: (1) the mark scheme's 'do not accept' and 'ignore' notes, (2) the board rules, (3) the marking points, 'allow' notes and also-accept list, (4) examiner_notes, which record what exam board examiners have credited and refused on this topic in past series, (5) your own judgement that a wording is equivalent.";
 
-export const TRANSCRIPT_NOTE = "These transcriptions were made by separate readers who did NOT see the mark scheme. Mark exactly what is written: do not assume the student meant something different. [a/b] means the readers could not tell which; [?] means unreadable; other [square brackets] describe drawings. If a mark depends on an unclear part, use verdict 'unsure'. reading 'teacher' means the teacher has checked that transcription.";
+export const TRANSCRIPT_NOTE = "These transcriptions were made by separate readers who did NOT see the mark scheme. Mark exactly what is written: do not assume the student meant something different. [a/b] means the readers could not tell which; [?] means unreadable; [chosen: ...] is the tick-box option the student chose; other [square brackets] describe drawings. If a mark depends on an unclear part, use verdict 'unsure'. reading 'teacher' means the teacher has checked that transcription.";
+
+/**
+ * How answers that are not words are marked. A reader describes a drawing without knowing the question,
+ * and such a description was once marked as if it were the drawing ("bends away from the normal" for a
+ * line drawn straight on); a tick box read as "the middle box" was marked by guessing what the middle box said.
+ */
+export const IMAGE_ANSWER_NOTE = "Drawn answers (graph and diagram questions): the attached image of the answer is what you mark. The reader's description in square brackets is only a caption, written without knowing the question, and it may be wrong: where the caption and the image differ, the image is right. Judge what the student drew against the mark scheme yourself. Tick-box and multiple-choice answers: compare the option the student chose with the mark scheme's correct option, by its wording or its letter. A position such as 'second box' means something only when the question lists its options in order; otherwise look at the attached image. If you still cannot tell which option was chosen, use verdict 'unsure' with 0 marks. Never guess which option a box belongs to.";
+
+/** The teacher's own rulings on particular answers, saved from the review page (answer-similarity.ts). */
+export const TEACHER_RULING_NOTE = "An also_accept or do_not_accept entry ending \"teacher's decision\" or \"teacher gave 0\" is this teacher's own ruling on an answer they read. Give an answer that makes the same point in the same way the same marks. It settles that wording only: it does not change what the rest of the mark scheme asks for.";
+
+/**
+ * What the markers are told about the class when it is below GCSE. School tests for Years 7 to 9 come
+ * with a short mark scheme the department wrote, and were being marked as GCSE papers.
+ */
+export function classNote(yearGroup: string | null | undefined): string {
+  const year = Number((yearGroup ?? "").match(/\b(\d{1,2})\b/)?.[1]);
+  if (!Number.isInteger(year) || year < 7 || year > 9) return "";
+  return `THIS CLASS: Year ${year} (key stage 3). This is a school test, not a GCSE paper, and its mark scheme is the school's own short list: each line gives the idea wanted, not the words required. Credit an answer that gives that idea in a Year ${year} student's own words. Do not ask for GCSE vocabulary or detail the mark scheme does not ask for. An answer that gives a different idea in similar words still does not score.`;
+}
 
 export const boardRulesText = (board: string) => [...COMMON_RULES, ...(BOARD_RULES[board] ?? [])].map((r) => `- ${r}`).join("\n");
 export const rigourOf = (r: string | null | undefined): Rigour => (r === "supportive" || r === "exam" ? r : "standard");

@@ -7,17 +7,19 @@
  * cache rate. Anything that differs per student or per marker goes in the closing part only:
  * a single changed character in the opening would make every script pay full price again.
  */
-export function sharedMarkingPrefix({ header, precedence, transcriptNote, board, guidance }: {
+export function sharedMarkingPrefix({ header, precedence, transcriptNote, notes = [], board, guidance }: {
   header: string;
   precedence: string;
   transcriptNote: string;
+  /** Further standing instructions (how drawings and tick boxes are marked, the teacher's own rulings). The same for every script. */
+  notes?: string[];
   board: string;
   guidance: unknown;
 }): string {
   return `${header}
 ${precedence}
 ${transcriptNote}
-For every question give two marks:
+${notes.map((n) => `${n}\n`).join("")}For every question give two marks:
 - marks: the mark at this class's rigour
 - exam_marks: what a ${board} examiner would award applying the board rules strictly
 At exam-strict rigour these are the same. exam_marks can never be higher than marks.

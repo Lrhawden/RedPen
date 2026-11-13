@@ -6,7 +6,8 @@ import type { ReasoningEffort } from "../ai/models";
 import { needsSceptic } from "../marking-policy";
 import { isExtendedAnswer, markersFor, markingDepth, type Depth } from "../question-depth";
 import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
-import { boardRulesText, PRECEDENCE, RIGOUR, rigourOf, ROLES, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
+import { boardRulesText, classNote, IMAGE_ANSWER_NOTE, PRECEDENCE, RIGOUR, rigourOf, ROLES, TEACHER_RULING_NOTE, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
+import { guidanceWordings } from "../answer-similarity";
 import { maxSentences, maxWords } from "../ai/retry";
 import { feedbackWritingText, tidyFeedback } from "../feedback-style";
 import { chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority } from "../feedback-tailoring";
@@ -18,17 +19,18 @@ import { image } from "./read-page.server";
 import { examinerNotesFor } from "../examiner-notes";
 import { DIFFERS_REASON, marksDifferALot, NOT_READ_REASON } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
+import { questionKey } from "../question-number";
 
-const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
+const norm = questionKey;
 
 interface Q { id: string; number: string; max_marks: number; type: string | null; question_text: string; mark_scheme: string; topic: string | null }
 interface Ans { id: string; question_id: string; transcription: string; reading_status: string; reading_flags: string[]; teacher_marks: number | null; teacher_marks_status: string | null; marks: number | null; exam_marks: number | null; reason: string | null; needs_review: boolean; calc_check: string }
-interface Ctx { scriptId: string; teacherId: string; board: string; paperTitle: string | null; rigour: Rigour; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
+interface Ctx { scriptId: string; teacherId: string; board: string; paperTitle: string | null; rigour: Rigour; yearGroup: string | null; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
 
 /** Loads everything marking needs. Student names are never loaded. */
 async function load(admin: Admin, scriptId: string): Promise<Ctx> {
-  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board, title), classes(rigour))").eq("id", scriptId).single();
-  const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null; title: string | null }; classes: { rigour: string } } | null;
+  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board, title), classes(rigour, year_group))").eq("id", scriptId).single();
+  const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null; title: string | null }; classes: { rigour: string; year_group?: string | null } } | null;
   if (!s || !a) throw new Error("Script not found");
   const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme, topic").eq("paper_id", a.paper_id).order("order_index");
   if (!qs?.length) throw new Error("The paper has no questions");
@@ -37,14 +39,17 @@ async function load(admin: Admin, scriptId: string): Promise<Ctx> {
     admin.from("scheme_guidance").select("question_id, concept, accept, reject, keywords, approved").in("question_id", qs.map((q) => q.id)),
   ]);
   return {
-    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", paperTitle: a.papers.title, rigour: rigourOf(a.classes.rigour), markedByTeacher: a.marked_by_teacher === true,
+    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", paperTitle: a.papers.title, rigour: rigourOf(a.classes.rigour), yearGroup: a.classes.year_group ?? null, markedByTeacher: a.marked_by_teacher === true,
     qs,
     ans: new Map((ans ?? []).map((x) => [x.question_id, x as Ans])),
     guide: new Map((g ?? []).map((x) => [x.question_id, x])),
   };
 }
 
-const header = (c: Ctx) => `BOARD RULES (${c.board}), apply throughout:\n${boardRulesText(c.board)}\nRIGOUR FOR THIS CLASS: ${RIGOUR[c.rigour].mark}`;
+const header = (c: Ctx) => { const cls = classNote(c.yearGroup); return `BOARD RULES (${c.board}), apply throughout:\n${boardRulesText(c.board)}\nRIGOUR FOR THIS CLASS: ${RIGOUR[c.rigour].mark}${cls ? `\n${cls}` : ""}`; };
+
+/** Questions whose answer is on the page rather than in words: a marker is shown the image, not just a reader's caption. */
+const markedFromImage = (q: Q) => q.type === "graph_diagram" || q.type === "multiple_choice";
 
 async function cropsFor(admin: Admin, c: Ctx, questionIds: string[], note: string): Promise<Part[]> {
   if (!questionIds.length) return [];
@@ -112,7 +117,7 @@ function guidance(c: Ctx, questions: Q[]) {
     const g = c.guide.get(q.id);
     // What exam board examiners say about this topic, on AQA physics papers only. It depends on the paper and the question, so the cached opening is unchanged per script.
     const notes = examinerNotesFor(q, { board: c.board, title: c.paperTitle });
-    return { number: q.number, max_marks: q.max_marks, type: q.type, question_text: q.question_text, mark_scheme: q.mark_scheme, idea_rewarded: g?.concept ?? "", also_accept: g?.accept ?? [], do_not_accept: g?.reject ?? [], key_words: g?.keywords ?? [], guidance_approved: !!g?.approved, ...(notes.length ? { examiner_notes: notes } : {}) };
+    return { number: q.number, max_marks: q.max_marks, type: q.type, question_text: q.question_text, mark_scheme: q.mark_scheme, idea_rewarded: g?.concept ?? "", also_accept: guidanceWordings(g?.accept), do_not_accept: guidanceWordings(g?.reject), key_words: g?.keywords ?? [], guidance_approved: !!g?.approved, ...(notes.length ? { examiner_notes: notes } : {}) };
   });
 }
 
@@ -124,7 +129,7 @@ export async function markScript({ admin, job }: JobContext) {
   const markable = qs.filter((q) => !["not_found", "blank_auto"].includes(c.ans.get(q.id)!.reading_status) && !auto.has(q.id));
   // The whole paper goes first and is identical for every script and marker, so it can be cached.
   // Only what follows it (which questions, which role, this student's answers) changes.
-  const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, board: c.board, guidance: guidance(c, c.qs) });
+  const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, notes: [IMAGE_ANSWER_NOTE, TEACHER_RULING_NOTE], board: c.board, guidance: guidance(c, c.qs) });
   // Each answer gets the markers its question calls for: one for a tick box or a one-word answer,
   // two for most, and the strongest models, three markers every time, for an extended answer.
   // A mark the teacher wrote on the page counts, so one marker is enough to say what was missed.
@@ -141,7 +146,7 @@ export async function markScript({ admin, job }: JobContext) {
     const saved = new Set((before ?? []).filter((p) => p.role === m.role).map((p) => p.answer_id));
     if (scopeIds.every((id) => saved.has(id))) return;
     const transcripts = m.scope.map((q) => { const a = c.ans.get(q.id)!; return { number: q.number, student_wrote: a.transcription, reading: a.reading_status }; });
-    const images = await cropsFor(admin, c, m.scope.filter((q) => q.type === "graph_diagram").map((q) => q.id), "Images are attached only for graph/diagram questions.");
+    const images = await cropsFor(admin, c, m.scope.filter(markedFromImage).map((q) => q.id), "Images are attached only for graph, diagram and tick-box questions. For those, the image is the answer.");
     const suffix = scopedMarkingSuffix(ROLES[m.role], m.scope.map((q) => q.number), transcripts);
     const meta = await callModelMeta({
       teacherId: c.teacherId, jobId: job.id, kind: "mark_script", role: m.callRole, model: m.model, effort: m.effort,
@@ -257,10 +262,12 @@ export async function referee({ admin, job }: JobContext) {
       return { number: q.number, max_marks: q.max_marks, student_wrote: a.transcription, reading: a.reading_status,
         markers: (passes ?? []).filter((p) => p.answer_id === a.id).map(({ answer_id: _a, ...p }) => p) };
     });
-    const images = await cropsFor(admin, c, disputed.filter((q) => ["unclear", "differ", "illegible"].includes(c.ans.get(q.id)!.reading_status)).map((q) => q.id), "Use the images only to settle what was written, not what the student meant.");
+    const images = await cropsFor(admin, c, disputed.filter((q) => markedFromImage(q) || ["unclear", "differ", "illegible"].includes(c.ans.get(q.id)!.reading_status)).map((q) => q.id), "Use the images to settle what was written or drawn, not what the student meant.");
     const shared = `${header(c)}
 ${PRECEDENCE}
 ${TRANSCRIPT_NOTE}
+${IMAGE_ANSWER_NOTE}
+${TEACHER_RULING_NOTE}
 Give marks (at this rigour) and exam_marks (strict ${c.board} standard; never higher than marks).
 Reasons must be at most 25 words and name the marker view upheld and why.
 QUESTIONS, MARK SCHEME AND GUIDANCE
@@ -346,7 +353,7 @@ Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":
     }
     const d = auto.get(q.id);
     if (d) {
-      await admin.from("answers").update({ feedback: wantMissed ? `Correct option is ${d.correct}.` : "", keyword: "", feedback_selected: true }).eq("id", a.id);
+      await admin.from("answers").update({ feedback: wantMissed ? `The correct answer is ${d.correct}.` : "", keyword: "", feedback_selected: true }).eq("id", a.id);
       continue;
     }
     await admin.from("answers").update({

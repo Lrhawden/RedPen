@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { examMark } from "./analysis";
 import { examinerNotesFor, type NotesPaper } from "./examiner-notes";
+import { questionKey } from "./question-number";
 
 export interface ReportQuestion { id: string; number: string; max_marks: number; type?: string | null; question_text: string; mark_scheme: string; topic?: string | null }
 export interface ReportAnswer {
@@ -128,7 +129,7 @@ export interface ExaminerReport {
   written_at: string;
 }
 
-const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
+const norm = questionKey;
 
 /** Joins the model's words to the computed figures, in paper order; a question the model skipped keeps its figures. */
 export function assembleReport(input: ReportInputQuestion[], out: ExaminerReportOut, scripts: number, writtenAt: string): ExaminerReport {

@@ -114,6 +114,54 @@ describe("booklets scanned as A3 sides", () => {
     expect(out.map((p) => p.student_id)).toEqual(["s1", "s1", "s1", "s1", "s1", "s1", "s2", "s2", "s2", "s2", "s2", "s2"]);
     expect(out[2]!.kind).toBe("blank");
   });
+  // A 17-page paper printed as a 20-page booklet, with "Blank page" pages of its own at 6 and 12.
+  // Sides are [20|1] [2|19] [18|3] [4|17] [16|5] [6|15] [14|7] [8|13] [12|9] [10|11].
+  const BOOKLET: [number, number][] = [[20, 1], [2, 19], [18, 3], [4, 17], [16, 5], [6, 15], [14, 7], [8, 13], [12, 9], [10, 11]];
+  const EMPTY = new Set([6, 12, 18, 19]);
+  /** Pages whose print is too like another page, or too covered in writing, to be named. */
+  const UNNAMED = new Set([15, 17, 20]);
+  const named = (n: number) => (EMPTY.has(n) || UNNAMED.has(n) ? null : n);
+
+  it("numbers a booklet from the pages its print names, where the blank pages alone would mislead", () => {
+    const blank = BOOKLET.map(([l, r]): [boolean, boolean] => [EMPTY.has(l), EMPTY.has(r)]);
+    const matched = BOOKLET.map(([l, r]): [number | null, number | null] => [named(l), named(r)]);
+    expect(spreadPageNumbers(blank, matched)).toEqual(BOOKLET);
+    // Fed inner sheet first, the blank pages alone say nothing (they are not all at the back), so the
+    // guess is outer sheet first and every page is misnumbered. The print gets it right.
+    const inner = [...BOOKLET].reverse();
+    expect(spreadPageNumbers([...blank].reverse())).toEqual(BOOKLET);
+    expect(spreadPageNumbers([...blank].reverse(), [...matched].reverse())).toEqual(inner);
+  });
+  it("outvotes one stray match", () => {
+    const matched = BOOKLET.map(([l, r]): [number | null, number | null] => [named(l), named(r)]);
+    matched[5] = [null, 7];
+    const blank = BOOKLET.map(([l, r]): [boolean, boolean] => [EMPTY.has(l), EMPTY.has(r)]);
+    expect(spreadPageNumbers(blank, matched)).toEqual(BOOKLET);
+  });
+  it("numbers shuffled sheets side by side: an even page on the left, and the two make N + 1", () => {
+    const shuffled: [number, number][] = [[4, 5], [8, 1], [2, 7], [6, 3]];
+    // One half of each side named; the last side not at all, so it takes the pair left over.
+    expect(spreadPageNumbers(shuffled.map((): [boolean, boolean] => [false, false]), [[4, null], [null, 1], [2, null], [null, null]])).toEqual(shuffled);
+    // Two sides unnamed: no guessing.
+    expect(spreadPageNumbers(shuffled.map((): [boolean, boolean] => [false, false]), [[4, null], [null, 1], [null, null], [null, null]])).toBeNull();
+  });
+  it("numbers a booklet that went through upside down, each side's halves being the other way round", () => {
+    // As scanned, a turned side shows its right-hand page on the left.
+    const scanned = BOOKLET.flatMap(([l, r], source) => ([r, l] as const).map((n, s) => ({ qr: null, blank: EMPTY.has(n), spread: { source, side: s as 0 | 1, turned: true }, match: named(n) })));
+    const out = assignPages([c("s1"), ...scanned], A, ids);
+    const want = BOOKLET.flatMap(([l, r]) => [r, l]).map((n) => (EMPTY.has(n) ? null : n));
+    expect(numbers(out).slice(1)).toEqual(want);
+  });
+  it("gives loose pages out of order the numbers their print names, and flags what it cannot place", () => {
+    const loose = (match: number | null) => ({ qr: null, blank: false, match });
+    // In order already: counting stands, matched or not.
+    expect(numbers(assignPages([c("s1"), loose(1), loose(null), loose(3)], A, ids))).toEqual([null, 1, 2, 3]);
+    // Out of order, one page unnamed: it takes the number left over.
+    expect(numbers(assignPages([c("s1"), loose(3), loose(null), loose(1)], A, ids))).toEqual([null, 3, 2, 1]);
+    // Two unnamed: they keep their counted numbers, and the duplicate stops the split until the teacher has looked.
+    expect(numbers(assignPages([c("s1"), loose(4), loose(null), loose(null), loose(1)], A, ids))).toEqual([null, 4, 2, 3, 1]);
+    expect(numbers(assignPages([c("s1"), loose(2), loose(null), loose(null), loose(1)], A, ids))).toEqual([null, 2, 2, 3, 1]);
+  });
   it("leaves scan order alone when a set is not whole sides, or follows a page QR", () => {
     const loose = { qr: null, blank: false };
     expect(numbers(assignPages([c("s1"), ...side(1), loose, ...side(3)], A, ids))).toEqual([null, 1, 2, 3, 4, 5]);

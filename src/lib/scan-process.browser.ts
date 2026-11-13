@@ -8,6 +8,7 @@ import type { ScanResult } from "./scan.worker";
 import { canvasBlob, cleanUpPage, cropCanvas, splitPageCanvases } from "./page-cleanup.browser";
 import type { StampCorner } from "./stamp";
 import { UNREADABLE_SCAN_MESSAGE, everyPageBlank } from "./pdf-options";
+import { MATCH_IMAGE_WIDTH, matchPrint, pageOfPrint, printSignature, sideTurned, turnedSignature, type PaperPageSignature, type Signature } from "./page-match";
 
 /** Pixels across one page. A landscape source may hold two pages, so it is drawn twice as wide. */
 export const SCAN_WIDTH = 2000;
@@ -84,15 +85,47 @@ export interface QrInfo {
   box: { x: number; y: number; w: number; h: number } | null;
   corners: { tl: Pt; tr: Pt; br: Pt; bl: Pt } | null;
   blank: boolean;
-  /** Set on a page cut from a two-page side: the side's place in the upload and which half this is. */
-  spread?: { source: number; side: 0 | 1 } | null;
+  /** Set on a page cut from a two-page side: the side's place in the upload, which half this is, and whether the side came through upside down. */
+  spread?: { source: number; side: 0 | 1; turned?: boolean } | null;
+  /** The question paper page this page's print matches, for a page with no QR code (page-match.ts). */
+  match?: number | null;
 }
 
-async function stampCornerFor(batch: Batch): Promise<StampCorner> {
+/** A page reduced to the grid its print is matched on. */
+function signatureOf(src: CanvasImageSource & { width: number; height: number }): Signature {
+  const c = document.createElement("canvas");
+  c.width = Math.min(MATCH_IMAGE_WIDTH, src.width); c.height = Math.max(1, Math.round((src.height / src.width) * c.width));
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(src, 0, 0, c.width, c.height);
+  return printSignature(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+}
+
+/**
+ * The paper's stamp corner, and each page of the blank question paper as a signature, so a scanned
+ * page with no QR code can be turned the right way up and numbered from its print. Matching is a help,
+ * not a requirement: if the paper's pages cannot be read, pages are numbered as before.
+ */
+async function paperFor(batch: Batch): Promise<{ stampCorner: StampCorner; pages: PaperPageSignature[] }> {
   const { data: assessment } = await supabase.from("assessments").select("paper_id").eq("id", batch.assessment_id).single();
-  if (!assessment) return "top_right";
+  if (!assessment) return { stampCorner: "top_right", pages: [] };
   const { data: paper } = await supabase.from("papers").select("stamp_corner").eq("id", assessment.paper_id).single();
-  return (paper?.stamp_corner ?? "top_right") as StampCorner;
+  const stampCorner = (paper?.stamp_corner ?? "top_right") as StampCorner;
+  try {
+    const { data: rows } = await supabase.from("paper_pages").select("page_number, image_path").eq("paper_id", assessment.paper_id).order("page_number");
+    const pages: PaperPageSignature[] = [];
+    for (const row of rows ?? []) {
+      if (!row.image_path) continue;
+      const { data: blob } = await supabase.storage.from("papers").download(row.image_path);
+      if (!blob) continue;
+      const bmp = await createImageBitmap(blob);
+      pages.push({ page: row.page_number, sig: signatureOf(bmp) });
+      bmp.close();
+    }
+    return { stampCorner, pages };
+  } catch {
+    return { stampCorner, pages: [] };
+  }
 }
 
 /**
@@ -107,7 +140,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
   }
   await supabase.from("batches").update({ status: "processing", error: null }).eq("id", batch.id);
   try {
-    const stampCorner = await stampCornerFor(batch);
+    const { stampCorner, pages: paperPages } = await paperFor(batch);
     const { data: existing } = await supabase.from("batch_pages").select("page_index, image_path, thumb_path").eq("batch_id", batch.id);
     const written: string[] = [];
     const have = new Set(opts.reprocess ? [] : (existing ?? []).map((r) => r.page_index));
@@ -133,6 +166,10 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         }
       }
       const parts = layout === "spread" ? splitPageCanvases(original) : layout === "centred" ? [cropCanvas(original, centredLeft, half)] : [original];
+      // Pages with no QR code are matched to the question paper by their print. The halves of a side are on
+      // one sheet, so they are the same way up: a booklet fed upside down is turned upright here.
+      const prints = paperPages.length ? parts.map((part) => { const sig = signatureOf(part); return { sig, match: matchPrint(sig, paperPages) }; }) : [];
+      const turnSide = sideTurned(prints.map((x) => x.match));
       for (const [side, part] of parts.entries()) {
         const i = pageIndex++;
         if (have.has(i)) continue;
@@ -150,6 +187,12 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
             br: rotatePoint(corners.br, part.width, part.height, rotation), bl: rotatePoint(corners.bl, part.width, part.height, rotation),
           };
         }
+        const print = prints[side];
+        // A QR code says which way up its page is. Without one, the print does.
+        const turned = !corners && !!print && turnSide;
+        if (turned) { rotation = 180; upright = rotateCanvas(part, 180); }
+        const printPage = !corners && print && !res.blank && (print.match.turned == null || print.match.turned === turnSide)
+          ? pageOfPrint(turnSide ? turnedSignature(print.sig) : print.sig, paperPages) : null;
         const flags: string[] = [];
         if (layout === "unsure" && !res.blank) flags.push("possible_spread");
         const quality = pageQualityIssues(upright.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
@@ -159,7 +202,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
             const cleanedCtx = upright.getContext("2d", { willReadFrequently: true })!;
             res = await analyse(cleanedCtx.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
             corners = res.corners;
-            rotation = 0;
+            rotation = turned ? 180 : 0;
             if (corners) {
               rotation = rotationFromCorners(corners.tl, corners.tr);
               const cleanedW = upright.width, cleanedH = upright.height;
@@ -181,7 +224,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         const thumbPath = `${batch.teacher_id}/${batch.assessment_id}/${batch.id}/thumbs/${i}.jpg`;
         const thumbOk = !(await supabase.storage.from("scans").upload(thumbPath, await canvasBlob(thumbnail(upright, 400), 0.8), { upsert: true, contentType: "image/jpeg" })).error;
         written.push(path, ...(thumbOk ? [thumbPath] : []));
-        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank, spread: layout === "spread" ? { source, side: side as 0 | 1 } : null };
+        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank, spread: layout === "spread" ? { source, side: side as 0 | 1, ...(turned ? { turned: true } : {}) } : null, match: qr ? null : printPage };
         const row = {
           teacher_id: batch.teacher_id, batch_id: batch.id, page_index: i, image_path: path, thumb_path: thumbOk ? thumbPath : null,
           kind: res.blank ? "blank" : "unassigned", rotation, qr_payload: info as never, flags,
@@ -221,7 +264,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
 async function assignBatch(batch: Batch, studentIds: Set<string>) {
   const { data: rows } = await supabase.from("batch_pages").select("*").eq("batch_id", batch.id).order("page_index");
   if (!rows) return;
-  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank, spread: q?.spread ?? null }; }), batch.assessment_id, studentIds);
+  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank, spread: q?.spread ?? null, match: q?.match ?? null }; }), batch.assessment_id, studentIds);
   await Promise.all(rows.map((r, i) => supabase.from("batch_pages").update({
     // Flags from an earlier assignment are dropped, so re-processing can clear them.
     ...out[i]!, flags: [...new Set([...r.flags.filter((f) => !ASSIGNMENT_FLAGS.includes(f)), ...out[i]!.flags])], template_page_number: out[i]!.template_page_number,

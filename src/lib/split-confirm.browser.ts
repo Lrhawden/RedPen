@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Assessment, Batch, BatchPage, Paper, PaperPage, Question, Region } from "./data";
 import { CONTEXT_WIDTH, bandRows, hasIdentityBand, wholePageBands } from "./answer-images";
 import { NO_READING_JOBS_MESSAGE, partitionScriptsByReadingJobs } from "./split-status";
-import { mergeQuestionRegions } from "./regions";
+import { mergeQuestionRegions, tickBoxRect } from "./regions";
 import { alignedRegion, autoBlankCrop, fittedRegion, pageInk, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
@@ -91,8 +91,10 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
             const blankCrop = renderAnswerCrop(blank, blank.width, blank.height, { x: r.x, y: r.y, w: r.w, h: r.h });
             if (autoBlankCrop(c, blankCrop)) flags = [...flags, "auto_blank"];
           }
+          // The blank check above looks at the boxes alone; the image kept for a tick-box question also takes in the options' wording beside them.
+          const shown = q.type === "multiple_choice" ? renderAnswerCrop(img, img.width, img.height, tickBoxRect(rect)) : c;
           const path = `${assessment.teacher_id}/${script.id}/${q.id}_${ri}.jpg`;
-          const { error: upErr } = await supabase.storage.from("crops").upload(path, await toBlob(c, 0.85), { upsert: true, contentType: "image/jpeg" });
+          const { error: upErr } = await supabase.storage.from("crops").upload(path, await toBlob(shown, 0.85), { upsert: true, contentType: "image/jpeg" });
           if (upErr) throw new Error("Couldn't save a crop.");
           crops.push({ teacher_id: assessment.teacher_id, script_id: script.id, question_id: q.id, page_number: region.page_number, region_index: ri, image_path: path, flags });
         }

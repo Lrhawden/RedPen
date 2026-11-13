@@ -31,6 +31,20 @@ export function paddedRect(r: Rect): Rect {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+/** How close to the page edge a tick-box question's image reaches, as a fraction of the page width. */
+export const TICK_BOX_MARGIN = 0.04;
+
+/**
+ * The area shown to readers and markers for a tick-box question: its answer region stretched across
+ * the page. The stored region is only the boxes, which is right for telling a blank answer from an
+ * answered one, but an image of bare boxes cannot say which option was ticked: the wording sits beside
+ * them, to the left on some papers and to the right on others.
+ */
+export function tickBoxRect(r: Rect): Rect {
+  const x0 = Math.min(r.x, TICK_BOX_MARGIN), x1 = Math.max(r.x + r.w, 1 - TICK_BOX_MARGIN);
+  return { x: x0, y: r.y, w: x1 - x0, h: r.h };
+}
+
 /** Regions of one question on one page that are this close (a fraction of the page) are treated as one answer area. */
 export const MERGE_GAP = 0.02;
 

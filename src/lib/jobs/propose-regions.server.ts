@@ -3,10 +3,11 @@ import { PAPER_MODELS } from "../ai/profiles";
 import { proposeRegionsSchema } from "../ai/schemas";
 import { boxToRect, mergeQuestionRegions } from "../regions";
 import type { JobContext } from "./types";
+import { questionKey } from "../question-number";
 
 const PROMPT = `This is a page from a blank exam question paper. For each listed question part that has an answer space on this page, give the bounding box of the area where the student writes their answer: answer lines, answer boxes, tables to complete, graph grids, diagrams to label, tick boxes, and any blank working space for calculations. Include the space beside 'Answer = ____' lines. Do not include the printed question text unless the answer is written within it. A question can have more than one box. Coordinates are [ymin, xmin, ymax, xmax] on a 0–1000 scale relative to the full page. Return only JSON: {"regions":[{"number":"","box":[0,0,0,0]}]}`;
 
-const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
+const norm = questionKey;
 
 export async function proposeRegions({ admin, job }: JobContext) {
   if (!job.paper_id) throw new Error("Job has no paper");

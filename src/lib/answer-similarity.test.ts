@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerWords, groupByWording, guidanceEntry, wordingSimilarity } from "./answer-similarity";
+import { answerWords, groupByWording, guidanceEntry, guidanceWordings, hasReaderNote, wordingSimilarity } from "./answer-similarity";
 
 describe("comparing wording", () => {
   it("ignores case, punctuation, filler words, word endings and word order", () => {
@@ -32,5 +32,28 @@ describe("saving a decision for future marking", () => {
     expect(guidanceEntry("H2O", 0, 1)).toEqual({ list: "reject", text: "H2O (teacher gave 0)" });
     expect(guidanceEntry("copper chloride + H2O", 1, 2)).toEqual({ list: "accept", text: "copper chloride + H2O (worth 1 of 2 marks, teacher's decision)" });
     expect(guidanceEntry("  ", 1, 2)).toBeNull();
+  });
+});
+
+describe("reader's notes are not wording", () => {
+  // Entries a teacher saved to one paper's guidance, after which right answers were marked wrong.
+  const saved = ["[ticked box: second option shown]", "[mark in top box]", "[ticked box: third box from top]", "[diagram: refracted ray continued from the exit point, not bending away from the normal]", "Q: [dihydrogen/hydrogen?] oxide R: carbon oxide"];
+  it("are recognised", () => {
+    for (const text of saved) expect(hasReaderNote(text), text).toBe(true);
+    expect(hasReaderNote("[chosen: C Pupil]")).toBe(true);
+    expect(hasReaderNote("moves [?] the normal")).toBe(true);
+  });
+  it("leave ordinary wording alone, square brackets included", () => {
+    expect(hasReaderNote("because blue is reflected")).toBe(false);
+    expect(hasReaderNote("pH = -log[H+]")).toBe(false);
+    expect(hasReaderNote("~~decreases~~ increases")).toBe(false);
+  });
+  it("are never saved as guidance", () => {
+    expect(guidanceEntry("[chosen: 2nd box of 3]", 1, 1)).toBeNull();
+    expect(guidanceEntry("[diagram: line continues straight]", 0, 1)).toBeNull();
+  });
+  it("are left out of the lists a marker is given, without touching what is stored", () => {
+    expect(guidanceWordings(["bone marrow", ...saved, "marrow"])).toEqual(["bone marrow", "marrow"]);
+    expect(guidanceWordings(null)).toEqual([]);
   });
 });

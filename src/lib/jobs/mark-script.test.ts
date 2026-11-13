@@ -128,4 +128,41 @@ describe("marking routes each answer by its question", () => {
     expect(call("Strict extended")).toBeUndefined();
     expect(call("Sceptic")).toMatchObject({ numbers: ["4"], effort: "low" });
   });
+
+  it("marks a tick box by the option chosen when the paper recorded its options, and tells the student the right one", async () => {
+    const admin = setup();
+    const q = admin.tables["questions"]!.find((x) => x["id"] === "q7")!;
+    q["question_text"] = "In which part of a bone are blood cells produced?\nOptions: 1 Bone marrow | 2 Ends of bone | 3 Cartilage";
+    q["mark_scheme"] = "Bone marrow (1)\nCorrect option: 1 Bone marrow";
+    admin.tables["answers"]!.find((a) => a["id"] === "a7")!["transcription"] = "[chosen: 2 Ends of bone]";
+    await run(admin);
+    expect(calls.some((c) => c.numbers.includes("7"))).toBe(false);
+    expect(finalAnswer(admin, "7")).toMatchObject({ marks: 0, verdict: "incorrect", reason: "Chose 2 Ends of bone. The correct option is 1 Bone marrow." });
+  });
+
+  it("leaves a reader's description saved as guidance out of what the markers are told", async () => {
+    const admin = setup();
+    admin.tables["scheme_guidance"] = [{ question_id: "q2", concept: "", accept: ["a gas", "[ticked box: second option shown]"], reject: ["[diagram: line drawn straight on]", "liquid"], keywords: [], approved: true }];
+    await run(admin);
+    const opening = calls[0]!.opening;
+    expect(opening).toContain('"also_accept":["a gas"]');
+    expect(opening).toContain('"do_not_accept":["liquid"]');
+    expect(opening).not.toContain("second option shown");
+  });
+
+  it("tells every marker to mark a drawing from its image and never to guess a tick box", async () => {
+    await run(setup());
+    expect(calls[0]!.opening).toContain("where the caption and the image differ, the image is right");
+    expect(calls[0]!.opening).toContain("Never guess which option a box belongs to");
+  });
+
+  it("tells the markers when the class is below GCSE", async () => {
+    const admin = setup();
+    (admin.tables["scripts"]![0]!["assessments"] as { classes: Record<string, unknown> }).classes["year_group"] = "8";
+    await run(admin);
+    expect(calls[0]!.opening).toContain("THIS CLASS: Year 8 (key stage 3)");
+    calls.length = 0;
+    await run(setup());
+    expect(calls[0]!.opening).not.toContain("key stage 3");
+  });
 });

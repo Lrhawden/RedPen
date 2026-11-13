@@ -17,6 +17,12 @@ export const extractPaperSchema = z.object({
         mark_scheme: z.string().nullable().optional().transform((v) => v ?? ""),
         topic: z.string().nullable().optional().transform((v) => v ?? null),
         page_number: intish.nullable().optional().transform((v) => (v == null || !Number.isFinite(v) ? null : Math.round(v))),
+        /** Tick-box and multiple-choice questions only: the printed options in order, and which are correct (mcq-options.ts). A malformed value is dropped, never an error. */
+        options: z.array(z.object({
+          label: z.union([z.string(), z.number()]).nullable().optional().transform((v) => (v == null ? "" : String(v))),
+          text: z.union([z.string(), z.number()]).nullable().optional().transform((v) => (v == null ? "" : String(v))),
+        })).nullable().optional().catch(undefined).transform((v) => v ?? []),
+        correct_options: z.array(z.coerce.number()).nullable().optional().catch(undefined).transform((v) => (v ?? []).filter((n) => Number.isInteger(n))),
       }),
     )
     .min(1),

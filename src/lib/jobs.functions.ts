@@ -132,7 +132,12 @@ export const retryScript = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-/** Re-mark a script, either keeping transcriptions or re-reading everything. Teacher marks are cleared; pilot marks kept. */
+/**
+ * Re-mark a script, either keeping transcriptions or re-reading everything. Pilot marks are kept.
+ * Keeping the readings also keeps every mark the teacher has set: a teacher corrects a reading, sets a
+ * few marks, then re-marks to see the rest again, and their own marks must not vanish with the AI's.
+ * Re-reading everything starts the script afresh and clears them.
+ */
 export const remarkScript = createServerFn({ method: "POST" })
   .middleware([requireAppAdmin])
   .inputValidator((d: { scriptId: string; mode: "keep_transcriptions" | "full" }) => z.object({ scriptId: z.string().uuid(), mode: z.enum(["keep_transcriptions", "full"]) }).parse(d))
@@ -146,9 +151,13 @@ export const remarkScript = createServerFn({ method: "POST" })
     const { data: ans } = await admin.from("answers").select("id, transcription_edited").eq("script_id", s.id);
     const ids = (ans ?? []).map((a) => a.id);
     const cleared = { marks: null, exam_marks: null, verdict: null, reason: null, agreement: null, review_reasons: [], needs_review: false, calc_check: "na", feedback: "", keyword: "" };
-    // Marks a teacher wrote on a teacher-marked script are theirs, not a review override, so re-marking keeps them.
-    await admin.from("answers").update({ ...cleared, teacher_marks: null }).eq("script_id", s.id).is("teacher_marks_status", null);
-    await admin.from("answers").update(cleared).eq("script_id", s.id).not("teacher_marks_status", "is", null);
+    if (data.mode === "full") {
+      // Marks a teacher wrote on a teacher-marked script are theirs, not a review override, so even a fresh start keeps them.
+      await admin.from("answers").update({ ...cleared, teacher_marks: null }).eq("script_id", s.id).is("teacher_marks_status", null);
+      await admin.from("answers").update(cleared).eq("script_id", s.id).not("teacher_marks_status", "is", null);
+    } else {
+      await admin.from("answers").update(cleared).eq("script_id", s.id);
+    }
     if (ids.length) await admin.from("passes").delete().in("answer_id", ids).in("pass_type", ["mark", "referee"]);
     await admin.from("script_feedback").delete().eq("script_id", s.id);
     if (data.mode === "full") {

@@ -1,4 +1,6 @@
 /** Deterministic answer handling. Anything ambiguous still goes to an AI marker. */
+import { chosenPositions, correctPositions, optionForStudent, optionName, parseOptions } from "./mcq-options";
+
 export type McqDecision =
   | { kind: "mark"; correct: string; chosen: string; marks: 0 | 1; reason: string }
   | { kind: "multiple"; correct: string; marks: 0; reason: "more than one option chosen" }
@@ -25,11 +27,42 @@ export function transcribedOptions(text: string): { letters: string[]; uncertain
   return { letters: residue || uncertain ? [] : [...new Set(letters)], uncertain };
 }
 
-export function autoMcq(question: { type: string | null; mark_scheme: string }, answer: { transcription: string; reading_status: string }): McqDecision {
+/** A letter a reader gave as the choice: "[chosen: C gamma]" names C even when the options are not known. */
+function chosenLetters(text: string): string[] | null {
+  const notes = [...text.matchAll(/\[\s*chosen\s*:\s*([^\]]*)\]/gi)].map((m) => m[1]!.trim());
+  if (!notes.length || text.replace(/\[\s*chosen\s*:[^\]]*\]/gi, "").trim()) return null;
+  const letters = notes.map((n) => (/[?/]/.test(n) ? null : n.match(/^\(?([A-Da-d])\)?(?:[\s.:)]|$)/)?.[1]?.toUpperCase() ?? null));
+  return letters.every((l): l is string => l != null) ? [...new Set(letters)] : null;
+}
+
+type McqQuestion = { type: string | null; mark_scheme: string; question_text?: string | null; max_marks?: number };
+
+/**
+ * A one-mark tick-box question whose options were recorded when the paper was set up (mcq-options.ts):
+ * the reading names the chosen option and the mark scheme names the correct one, so no AI is needed
+ * and none can guess. Anything less certain returns null and falls through.
+ */
+function byOptions(question: McqQuestion, transcription: string): McqDecision | null {
+  const options = parseOptions(question.question_text);
+  const correct = correctPositions(question.mark_scheme, options);
+  if (correct.length !== 1 || (question.max_marks ?? 1) !== 1) return null;
+  const chosen = chosenPositions(transcription, options);
+  if (!chosen?.length) return null;
+  const right = options[correct[0]! - 1]!;
+  if (chosen.length > 1) return { kind: "multiple", correct: optionForStudent(right), marks: 0, reason: "more than one option chosen" };
+  const marks = chosen[0] === correct[0] ? 1 as const : 0 as const;
+  const picked = options[chosen[0]! - 1]!;
+  return { kind: "mark", correct: optionForStudent(right), chosen: optionName(picked), marks, reason: marks ? `Chose ${optionName(picked)}, the correct option.` : `Chose ${optionName(picked)}. The correct option is ${optionName(right)}.` };
+}
+
+export function autoMcq(question: McqQuestion, answer: { transcription: string; reading_status: string }): McqDecision {
   if (question.type !== "multiple_choice" || !["agree", "single", "teacher"].includes(answer.reading_status)) return { kind: "ai" };
+  const known = byOptions(question, answer.transcription);
+  if (known) return known;
   const correct = singleCorrectOption(question.mark_scheme);
   if (!correct) return { kind: "ai" };
-  const { letters, uncertain } = transcribedOptions(answer.transcription);
+  const named = chosenLetters(answer.transcription);
+  const { letters, uncertain } = named ? { letters: named, uncertain: false } : transcribedOptions(answer.transcription);
   if (uncertain) return { kind: "ai" };
   if (letters.length > 1) return { kind: "multiple", correct, marks: 0, reason: "more than one option chosen" };
   if (letters.length !== 1) return { kind: "ai" };

@@ -12,3 +12,15 @@ describe("marking rules", () => {
     }
   });
 });
+
+describe("class note", () => {
+  it("tells markers when the class is below GCSE", async () => {
+    const { classNote } = await import("./rules");
+    expect(classNote("8")).toMatch(/Year 8 \(key stage 3\)/);
+    expect(classNote("Year 7")).toMatch(/Year 7/);
+  });
+  it("says nothing for GCSE classes or when the year is not known", async () => {
+    const { classNote } = await import("./rules");
+    for (const y of ["10", "11", "Year 12", "", null, undefined, "Set 3 of 20", "9X2"]) expect(classNote(y)).toBe("");
+  });
+});

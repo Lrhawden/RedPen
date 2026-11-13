@@ -105,6 +105,7 @@ describe("the question wording printed on the sheet", () => {
   it("keeps square brackets that are part of the question", () => {
     expect(printedQuestionText("Calculate the energy. [3 marks]")).toBe("Calculate the energy. [3 marks]");
     expect(printedQuestionText("Name the state.")).toBe("Name the state.");
+    expect(printedQuestionText("Which part lets light in?\nOptions: A Iris | B Cornea | C Pupil | D Retina")).toBe("Which part lets light in?");
   });
 });
 
