@@ -48,6 +48,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const [costCheck, setCostCheck] = useState<{ estimate: ReturnType<typeof estimateClassSet>; monthly: { spent: number; limit: number | null } } | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }));
   const expected = paper.layout_mode === "template" ? paperPages.length || null : null;
+  // Only a page with somewhere to write an answer can be missing: not the cover, the paper's own blank pages or a booklet's padding.
+  const needed = useMemo(() => (paper.layout_mode === "template" ? new Set(regions.map((r) => r.page_number)) : undefined), [paper.layout_mode, regions]);
   const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown"; };
 
   const groups = useMemo(() => {
@@ -61,7 +63,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const { blockers, warnings } = useMemo(() => {
     const out: string[] = [], warnings: string[] = [];
     for (const [sid, list] of groups) {
-      const iss = splitIssues(list.map((p) => p.template_page_number), expected);
+      const iss = splitIssues(list.map((p) => p.template_page_number), expected, needed);
       if (iss.duplicates.length) out.push(`${name(sid)}: page ${iss.duplicates.join(", ")} appears twice`);
       if (iss.missing.length) warnings.push(`${name(sid)}: missing page ${iss.missing.join(", ")}`);
       else if (iss.countMismatch && expected != null) warnings.push(`${name(sid)}: ${pageCountMessage(expected, list.length)}`);
@@ -70,9 +72,11 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     if (pages.some((p) => p.flags.includes("possible_spread") && (!p.kind || ANSWER.has(p.kind) || p.kind === "unassigned"))) out.push("Split each landscape two-page spread into left and right pages.");
     if (pages.some((p) => p.flags.includes("cleanup_failed"))) out.push("Clean up each flagged photo so the whole A4 page is visible.");
     return { blockers: out, warnings };
-  }, [groups, pages, expected]);
+  }, [groups, pages, expected, needed]);
   const unassigned = pages.filter((p) => p.kind === "unassigned");
-  const setAside = pages.filter((p) => p.kind === "blank" || p.kind === "extra" || p.kind === "cover");
+  // A student's blank pages are shown with the rest of their paper, in their place, not in one pile for the whole class.
+  const blanksOf = (sid: string) => pages.filter((p) => p.kind === "blank" && p.student_id === sid).sort((a, b) => (a.template_page_number ?? 1e9) - (b.template_page_number ?? 1e9) || a.page_index - b.page_index);
+  const setAside = pages.filter((p) => p.kind === "extra" || p.kind === "cover" || (p.kind === "blank" && !(p.student_id && groups.has(p.student_id))));
   const missing = students.filter((s) => !groups.has(s.id));
 
   async function patch(ids: string[], values: Partial<Page>[] | Partial<Page>) {
@@ -82,7 +86,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     if (res.some((r) => r.error)) { toast.error("Couldn't save the change."); qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] }); }
   }
   const nextNumber = (sid: string) => Math.max(0, ...(groups.get(sid) ?? []).map((p) => p.template_page_number ?? 0)) + 1;
-  const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: nextNumber(sid), flags: [] });
+  // A page taken for blank that goes back to its own student returns to its place in the paper, not to the end.
+  const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: p.kind === "blank" && p.student_id === sid && p.template_page_number != null ? p.template_page_number : nextNumber(sid), flags: [] });
 
   // Pages printed by Test-Marking carry their own page number. Ordinary pages are in whatever order the files arrived, so ask.
   const canSort = (list: Page[]) => paper.layout_mode === "whole_page" && list.length > 1 && list.length <= MAX_PAGES_TO_ORDER && list.every((p) => p.kind === "answer");
@@ -169,7 +174,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   }
 
   const thumb = (p: Page, sid: string | null) => <Thumb key={p.id} p={p} sid={sid} students={students} onZoom={() => setZoom(p)} onNumber={(n) => patch([p.id], { template_page_number: n })}
-    onMove={(s) => moveTo(p, s)} onKind={(k) => patch([p.id], { kind: k, ...(k === "unassigned" ? { student_id: null, template_page_number: null } : { template_page_number: null }) })}
+    onMove={(s) => moveTo(p, s)} onKind={(k) => patch([p.id], { kind: k, ...(k === "unassigned" ? { student_id: null, template_page_number: null } : k === "blank" ? {} : { template_page_number: null }) })}
     onSplit={() => recover(p, "split")} onCleanup={() => recover(p, "cleanup")} onDelete={() => void deletePage(p)} />;
 
   return (
@@ -225,7 +230,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
       )}
 
       {[...groups.entries()].sort((a, b) => name(a[0]).localeCompare(name(b[0]))).map(([sid, list]) => {
-        const iss = splitIssues(list.map((p) => p.template_page_number), expected);
+        const iss = splitIssues(list.map((p) => p.template_page_number), expected, needed);
+        const blanks = blanksOf(sid);
         return (
           <div key={sid} className="rounded-lg border bg-card p-4">
             <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -241,6 +247,13 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
                 <div className="flex flex-wrap gap-3">{list.map((p) => thumb(p, sid))}</div>
               </SortableContext>
             </DndContext>
+            {blanks.length > 0 && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-sm text-muted-foreground">{blanks.length} blank page{blanks.length === 1 ? "" : "s"} in this paper</summary>
+                <p className="mt-2 text-xs text-muted-foreground">Blank pages are not read. If one of these has writing on it, open its menu and choose "Not blank: put it back".</p>
+                <div className="mt-2 flex flex-wrap gap-3">{blanks.map((p) => thumb(p, sid))}</div>
+              </details>
+            )}
             {paper.layout_mode === "template" && <CropPreview studentId={sid} pages={list} questions={questions} regions={regions} paper={paper} paperPages={paperPages} markedByTeacher={assessment.marked_by_teacher} reopened={reopenBlankKeys} onReopen={(key) => setReopenBlankKeys((old) => new Set(old).add(key))} />}
           </div>
         );
@@ -324,7 +337,7 @@ function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, on
   const sortable = useSortable({ id: p.id, disabled: !sid || !p.kind || !ANSWER.has(p.kind) });
   const [num, setNum] = useState(String(p.template_page_number ?? ""));
   useEffect(() => setNum(String(p.template_page_number ?? "")), [p.template_page_number]);
-  const label = p.kind === "cover" ? "Cover" : p.kind === "blank" ? "Blank" : p.kind === "extra" ? "Extra" : null;
+  const label = p.kind === "cover" ? "Cover" : p.kind === "blank" ? (p.template_page_number != null ? `Blank · p${p.template_page_number}` : "Blank") : p.kind === "extra" ? "Extra" : null;
   const flag = p.flags.includes("other_assessment") ? "Not this class" : p.flags.includes("unknown_student") ? "Unknown student" : p.flags.includes("possible_spread") ? "Two-page spread" : p.flags.includes("cleanup_failed") ? "Clean-up needed" : null;
   return (
     <div ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }} className="w-28">
@@ -344,6 +357,7 @@ function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, on
           <DropdownMenuContent className="max-h-80 overflow-y-auto">
             {p.flags.includes("possible_spread") && <DropdownMenuItem onClick={onSplit}>Split into two pages</DropdownMenuItem>}
             {(p.flags.includes("cleanup_failed") || p.flags.includes("possible_spread")) && <DropdownMenuItem onClick={onCleanup}>Clean up page</DropdownMenuItem>}
+            {p.kind === "blank" && sid && <><DropdownMenuItem onClick={() => onMove(sid)}>Not blank: put it back</DropdownMenuItem><DropdownMenuSeparator /></>}
             <DropdownMenuLabel>Move to</DropdownMenuLabel>
             {students.filter((s) => s.id !== sid || !p.kind || !ANSWER.has(p.kind)).map((s) => <DropdownMenuItem key={s.id} onClick={() => onMove(s.id)}>{s.first_name} {s.last_name}</DropdownMenuItem>)}
             <DropdownMenuSeparator />

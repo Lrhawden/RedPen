@@ -101,7 +101,9 @@ export function assignPages(pages: AnalysedPage[], assessmentId: string, student
     }
     const numbers = whole ? spreadPageNumbers(sides, matched) : null;
     if (numbers) {
-      halves.forEach((i, k) => { if (out[i]!.kind === "answer") out[i]!.template_page_number = numbers[k >> 1]![turned[k >> 1] ? 1 - (k & 1) : k & 1]!; });
+      // A blank half keeps its place in the booklet too, so the split check can show it where it belongs
+      // and a page wrongly taken for blank can be put back under its own number.
+      halves.forEach((i, k) => { if (out[i]!.kind === "answer" || out[i]!.kind === "blank") out[i]!.template_page_number = numbers[k >> 1]![turned[k >> 1] ? 1 - (k & 1) : k & 1]!; });
       continue;
     }
     // Loose pages, or sides that do not make a whole booklet: a page whose print names it takes that number.
@@ -112,14 +114,21 @@ export function assignPages(pages: AnalysedPage[], assessmentId: string, student
   return out;
 }
 
-/** Problems with one student's pages. expected = paper page count (null in whole-page mode). */
-export function splitIssues(numbers: (number | null)[], expected: number | null) {
+/**
+ * Problems with one student's pages. expected = paper page count (null in whole-page mode).
+ * `needed` is the paper pages that have somewhere to write an answer. When it is given, only those can
+ * be missing and the page count is not compared: a paper's cover and its own blank pages hold no
+ * answers, and a booklet's padding pages are not part of the paper, so their absence (or presence) is
+ * no problem. Without it every page from 1 to `expected` is wanted.
+ */
+export function splitIssues(numbers: (number | null)[], expected: number | null, needed?: ReadonlySet<number>) {
   const nums = numbers.filter((n): n is number => n != null);
   const seen = new Set<number>(), dup = new Set<number>();
   for (const n of nums) (seen.has(n) ? dup : seen).add(n);
   const missing: number[] = [];
-  if (expected) for (let i = 1; i <= expected; i++) if (!seen.has(i)) missing.push(i);
-  return { countMismatch: expected != null && nums.length !== expected, duplicates: [...dup].sort((a, b) => a - b), missing };
+  if (needed?.size) { for (const n of [...needed].sort((a, b) => a - b)) if (!seen.has(n)) missing.push(n); }
+  else if (expected) for (let i = 1; i <= expected; i++) if (!seen.has(i)) missing.push(i);
+  return { countMismatch: !needed?.size && expected != null && nums.length !== expected, duplicates: [...dup].sort((a, b) => a - b), missing };
 }
 
 /** Wider than this (width / height) is a landscape image. */

@@ -110,7 +110,8 @@ describe("booklets scanned as A3 sides", () => {
   it("reorders only between one QR code and the next", () => {
     const blankBack = { qr: null, blank: true };
     const out = assignPages([c("s1"), blankBack, ...side(2, [0]), ...side(3), c("s2"), blankBack, ...side(6), ...side(7)], A, ids);
-    expect(numbers(out)).toEqual([null, null, null, 1, 2, 3, null, null, 4, 1, 2, 3]);
+    // The blank half of the first side is the booklet's padding page, 4: it keeps its place though it is not read.
+    expect(numbers(out)).toEqual([null, null, 4, 1, 2, 3, null, null, 4, 1, 2, 3]);
     expect(out.map((p) => p.student_id)).toEqual(["s1", "s1", "s1", "s1", "s1", "s1", "s2", "s2", "s2", "s2", "s2", "s2"]);
     expect(out[2]!.kind).toBe("blank");
   });
@@ -149,8 +150,9 @@ describe("booklets scanned as A3 sides", () => {
     // As scanned, a turned side shows its right-hand page on the left.
     const scanned = BOOKLET.flatMap(([l, r], source) => ([r, l] as const).map((n, s) => ({ qr: null, blank: EMPTY.has(n), spread: { source, side: s as 0 | 1, turned: true }, match: named(n) })));
     const out = assignPages([c("s1"), ...scanned], A, ids);
-    const want = BOOKLET.flatMap(([l, r]) => [r, l]).map((n) => (EMPTY.has(n) ? null : n));
-    expect(numbers(out).slice(1)).toEqual(want);
+    expect(numbers(out).slice(1)).toEqual(BOOKLET.flatMap(([l, r]) => [r, l]));
+    // The paper's own blank pages keep their numbers and stay blank.
+    expect(out.slice(1).filter((p) => p.kind === "blank").map((p) => p.template_page_number).sort((a, b) => a! - b!)).toEqual([6, 12, 18, 19]);
   });
   it("gives loose pages out of order the numbers their print names, and flags what it cannot place", () => {
     const loose = (match: number | null) => ({ qr: null, blank: false, match });
@@ -206,6 +208,17 @@ describe("splitIssues", () => {
   it("reports count, duplicates and missing pages", () => {
     expect(splitIssues([1, 2, 2, 4], 4)).toEqual({ countMismatch: false, duplicates: [2], missing: [3] });
     expect(splitIssues([1, 2], 3).countMismatch).toBe(true);
+  });
+  it("only misses pages that have somewhere to write an answer, when it is told which those are", () => {
+    // A 17-page paper: page 1 is the cover, 6 and 12 are printed "Blank page". The booklet's back cover came through as page 20.
+    const answerPages = new Set([2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]);
+    const scanned = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 20];
+    expect(splitIssues(scanned, 17)).toMatchObject({ countMismatch: true, missing: [6, 12] });
+    expect(splitIssues(scanned, 17, answerPages)).toEqual({ countMismatch: false, duplicates: [], missing: [] });
+    expect(splitIssues(scanned.filter((n) => n !== 9), 17, answerPages).missing).toEqual([9]);
+    expect(splitIssues([2, 2, 3], 17, answerPages).duplicates).toEqual([2]);
+    // A paper with no answer regions yet falls back to wanting every page.
+    expect(splitIssues([1, 2], 3, new Set()).missing).toEqual([3]);
   });
   it("gives the exact blocking page-count message", () => {
     expect(pageCountMessage(6, 4)).toBe("Expected 6 pages, found 4");
