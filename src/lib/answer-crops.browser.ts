@@ -109,12 +109,13 @@ export function pageInk(scan: CanvasImageSource & { width: number; height: numbe
 
 /**
  * One answer box fitted to the student's writing on its page (see ink-fit.ts): grown to take in
- * writing that ran outside it, shrunk to the lines used. Tick boxes and diagrams only grow.
+ * writing that ran outside it. It never shrinks: only dark ink is found, so shrinking to it cut
+ * faint pencil lines out of the image the readers see.
  * `pageRegions` are all the answer boxes on that page, so writing goes to the nearest one.
  */
-export function fittedRegion<R extends Region>(r: R, pageRegions: Region[], blobs: InkBlob[], questionType: string | null | undefined): R {
+export function fittedRegion<R extends Region>(r: R, pageRegions: Region[], blobs: InkBlob[]): R {
   const others = pageRegions.filter((o) => o !== r && o.page_number === r.page_number);
-  const fit = fitToInk(r, others, blobs, { shrink: questionType !== "multiple_choice" && questionType !== "graph_diagram" });
+  const fit = fitToInk(r, others, blobs, { shrink: false });
   return { ...r, ...fit };
 }
 
@@ -150,13 +151,13 @@ export async function previewAnswerCrops({ pages, questions, regions, paper, pap
       const paperPage = paperPages.find((p) => p.page_number === region.page_number);
       let blank = blanks.get(region.page_number);
       if (!blank && paperPage?.url) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(region.page_number, blank); }
-      // Fit the box to where this student actually wrote, unless the page is the wrong one.
+      // Grow the box to take in writing that ran outside it, unless the page is the wrong one.
       let r = region;
       let ink: ReturnType<typeof pageInk> | undefined;
       if (blank && !wrongPrintedPage(page)) {
         ink = inks.get(page.id);
         if (!ink) { ink = pageInk(img, blank, page, paper, aspect, markedByTeacher); inks.set(page.id, ink); }
-        r = fittedRegion(region, merged, ink.blobs, q.type);
+        r = fittedRegion(region, merged, ink.blobs);
       }
       const rect = alignedRegion(page, r, paper, aspect, ink?.alignment);
       const c = renderAnswerCrop(img, img.width, img.height, rect);

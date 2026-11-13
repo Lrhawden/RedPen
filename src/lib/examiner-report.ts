@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import { examMark } from "./analysis";
-import { examinerNotesFor } from "./examiner-notes";
+import { examinerNotesFor, type NotesPaper } from "./examiner-notes";
 
 export interface ReportQuestion { id: string; number: string; max_marks: number; type?: string | null; question_text: string; mark_scheme: string; topic?: string | null }
 export interface ReportAnswer {
@@ -42,7 +42,7 @@ export interface ReportInputQuestion {
   stats: QuestionStats;
   marker_reasons: string[];
   sample_answers: { marks: number; answer: string }[];
-  /** What exam board examiners report students nationally getting wrong on this topic (examiner-notes.ts). */
+  /** What exam board examiners report students nationally getting wrong on this topic (examiner-notes.ts; AQA physics papers only). */
   national_notes?: string[];
 }
 
@@ -92,7 +92,7 @@ export function commonReasons(q: ReportQuestion, answers: ReportAnswer[], rigour
 }
 
 /** Everything the model is given for one class, question by question, in paper order. */
-export function reportInput(questions: ReportQuestion[], answers: ReportAnswer[], rigour: string): ReportInputQuestion[] {
+export function reportInput(questions: ReportQuestion[], answers: ReportAnswer[], rigour: string, paper?: NotesPaper | null): ReportInputQuestion[] {
   return questions.map((q) => {
     const mine = answers.filter((a) => a.question_id === q.id);
     return {
@@ -101,7 +101,7 @@ export function reportInput(questions: ReportQuestion[], answers: ReportAnswer[]
       stats: questionStats(q, mine, rigour),
       marker_reasons: commonReasons(q, mine, rigour),
       sample_answers: sampleAnswers(q, mine, rigour),
-      ...((n) => (n.length ? { national_notes: n } : {}))(examinerNotesFor(q)),
+      ...((n) => (n.length ? { national_notes: n } : {}))(examinerNotesFor(q, paper)),
     };
   });
 }

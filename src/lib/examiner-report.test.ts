@@ -40,9 +40,13 @@ describe("what the model sees", () => {
     const input = reportInput([q], [ans(1)], "standard");
     expect(Object.keys(input[0]!).sort()).toEqual(["mark_scheme", "marker_reasons", "max_marks", "number", "question", "sample_answers", "stats", "type"]);
   });
-  it("adds what examiners report nationally when the topic matches", () => {
-    const input = reportInput([{ ...q, question_text: "Explain what is meant by a renewable energy resource.", mark_scheme: "replenished (1)" }], [ans(1)], "standard");
+  it("adds what examiners report nationally when the topic matches, on an AQA physics paper", () => {
+    const renewable = { ...q, question_text: "Explain what is meant by a renewable energy resource.", mark_scheme: "replenished (1)" };
+    const input = reportInput([renewable], [ans(1)], "standard", { board: "AQA", title: "Physics Paper 1" });
     expect(input[0]!.national_notes?.join(" ")).toMatch(/replenished/);
+    // Not on another subject's paper, another board's, or one whose subject is not known.
+    expect(reportInput([renewable], [ans(1)], "standard", { board: "AQA", title: "Chemistry Paper 1" })[0]!.national_notes).toBeUndefined();
+    expect(reportInput([renewable], [ans(1)], "standard")[0]!.national_notes).toBeUndefined();
   });
 });
 

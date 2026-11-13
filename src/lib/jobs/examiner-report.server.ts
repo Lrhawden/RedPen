@@ -26,9 +26,9 @@ ${questions}`;
 export async function examinerReport({ admin, job }: JobContext) {
   const assessmentId = (job.payload as { assessment_id?: string } | null)?.assessment_id;
   if (!assessmentId) throw new Error("Job has no assessment");
-  const { data: a } = await admin.from("assessments").select("id, teacher_id, paper_id, papers(board), classes(rigour)").eq("id", assessmentId).single();
+  const { data: a } = await admin.from("assessments").select("id, teacher_id, paper_id, papers(board, title), classes(rigour)").eq("id", assessmentId).single();
   if (!a) throw new Error("Assessment not found");
-  const meta = a as unknown as { papers: { board: string | null } | null; classes: { rigour: string } | null };
+  const meta = a as unknown as { papers: { board: string | null; title: string | null } | null; classes: { rigour: string } | null };
   const rigour = rigourOf(meta.classes?.rigour);
   const [{ data: questions }, { data: scripts }] = await Promise.all([
     admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme, topic").eq("paper_id", a.paper_id).order("order_index"),
@@ -44,7 +44,7 @@ export async function examinerReport({ admin, job }: JobContext) {
     if (error) throw new Error("Couldn't load the class's answers");
     answers.push(...(data ?? []));
   }
-  const input = reportInput(questions, answers, rigour);
+  const input = reportInput(questions, answers, rigour, meta.papers);
   const out = await callModel({
     teacherId: job.teacher_id, jobId: job.id, kind: "examiner_report", role: "Examiner report", model: REPORT_MODELS.examinerReport,
     system: "You are a senior GCSE science examiner. Reply with JSON only.",

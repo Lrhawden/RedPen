@@ -8,8 +8,12 @@
  * students keep making. They are not the reports' text.
  *
  * The notes go into the paper's guidance, which every marker, the feedback writer, the breakdown
- * writer and the class examiner report read. Matching depends only on the question, never on a
- * student, so the marking request's cached opening stays identical for every script.
+ * writer and the class examiner report read. Matching depends only on the paper and the question,
+ * never on a student, so the marking request's cached opening stays identical for every script.
+ *
+ * They are used only on AQA physics papers (examinerNotesApply). Topics are matched by keywords, and
+ * the same words turn up in other subjects: a chemistry question on why sodium chloride has a high
+ * melting point was given the static electricity and latent heat notes.
  */
 
 export interface TopicNotes {
@@ -20,6 +24,18 @@ export interface TopicNotes {
 }
 
 export const EXAMINER_NOTES_SOURCE = "AQA GCSE Physics 8463 Paper 1 examiner reports, 2019 to 2025";
+
+/** The paper a question belongs to: its exam board and the title the teacher gave it. */
+export interface NotesPaper { board?: string | null; title?: string | null }
+
+/**
+ * Whether the notes may be used on this paper: the board is AQA and the title says it is physics.
+ * A paper has no subject field, so the title is the only evidence; a paper that does not say
+ * "physics" gets no notes and is marked from its mark scheme alone, as every paper was before.
+ */
+export function examinerNotesApply(paper: NotesPaper | null | undefined): boolean {
+  return (paper?.board ?? "").trim().toUpperCase() === "AQA" && /physics/i.test(paper?.title ?? "");
+}
 
 export const TOPIC_NOTES: TopicNotes[] = [
   {
@@ -199,13 +215,15 @@ export const MAX_NOTES_PER_QUESTION = 6;
 export const MAX_NOTES_PER_TOPIC = 3;
 
 /**
- * The examiner notes for one question. Each topic is scored by how often its words appear in the
+ * The examiner notes for one question of `paper`: none unless the paper is AQA physics
+ * (examinerNotesApply). Each topic is scored by how often its words appear in the
  * question's wording, mark scheme and topic; topics scoring at least half the best score are used,
  * best first, up to MAX_NOTES_PER_TOPIC notes each (a topic's notes are listed most important first)
  * and MAX_NOTES_PER_QUESTION in all. A passing mention ("alpha particle" in a radiation question) does
  * not pull in a weaker topic. Deterministic.
  */
-export function examinerNotesFor(q: { question_text?: string | null; mark_scheme?: string | null; topic?: string | null }): string[] {
+export function examinerNotesFor(q: { question_text?: string | null; mark_scheme?: string | null; topic?: string | null }, paper: NotesPaper | null | undefined): string[] {
+  if (!examinerNotesApply(paper)) return [];
   const text = [q.topic, q.question_text, q.mark_scheme].filter(Boolean).join("\n");
   if (!text.trim()) return [];
   const scored = TOPIC_NOTES.map((t, i) => {

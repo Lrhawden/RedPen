@@ -23,12 +23,12 @@ const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
 
 interface Q { id: string; number: string; max_marks: number; type: string | null; question_text: string; mark_scheme: string; topic: string | null }
 interface Ans { id: string; question_id: string; transcription: string; reading_status: string; reading_flags: string[]; teacher_marks: number | null; teacher_marks_status: string | null; marks: number | null; exam_marks: number | null; reason: string | null; needs_review: boolean; calc_check: string }
-interface Ctx { scriptId: string; teacherId: string; board: string; rigour: Rigour; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
+interface Ctx { scriptId: string; teacherId: string; board: string; paperTitle: string | null; rigour: Rigour; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
 
 /** Loads everything marking needs. Student names are never loaded. */
 async function load(admin: Admin, scriptId: string): Promise<Ctx> {
-  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board), classes(rigour))").eq("id", scriptId).single();
-  const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null }; classes: { rigour: string } } | null;
+  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board, title), classes(rigour))").eq("id", scriptId).single();
+  const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null; title: string | null }; classes: { rigour: string } } | null;
   if (!s || !a) throw new Error("Script not found");
   const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme, topic").eq("paper_id", a.paper_id).order("order_index");
   if (!qs?.length) throw new Error("The paper has no questions");
@@ -37,7 +37,7 @@ async function load(admin: Admin, scriptId: string): Promise<Ctx> {
     admin.from("scheme_guidance").select("question_id, concept, accept, reject, keywords, approved").in("question_id", qs.map((q) => q.id)),
   ]);
   return {
-    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", rigour: rigourOf(a.classes.rigour), markedByTeacher: a.marked_by_teacher === true,
+    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", paperTitle: a.papers.title, rigour: rigourOf(a.classes.rigour), markedByTeacher: a.marked_by_teacher === true,
     qs,
     ans: new Map((ans ?? []).map((x) => [x.question_id, x as Ans])),
     guide: new Map((g ?? []).map((x) => [x.question_id, x])),
@@ -110,8 +110,8 @@ function autoDecisions(questions: Q[], answers: Map<string, Ans>) {
 function guidance(c: Ctx, questions: Q[]) {
   return questions.map((q) => {
     const g = c.guide.get(q.id);
-    // What exam board examiners say about this topic. It depends on the question only, so the cached opening is unchanged per script.
-    const notes = examinerNotesFor(q);
+    // What exam board examiners say about this topic, on AQA physics papers only. It depends on the paper and the question, so the cached opening is unchanged per script.
+    const notes = examinerNotesFor(q, { board: c.board, title: c.paperTitle });
     return { number: q.number, max_marks: q.max_marks, type: q.type, question_text: q.question_text, mark_scheme: q.mark_scheme, idea_rewarded: g?.concept ?? "", also_accept: g?.accept ?? [], do_not_accept: g?.reject ?? [], key_words: g?.keywords ?? [], guidance_approved: !!g?.approved, ...(notes.length ? { examiner_notes: notes } : {}) };
   });
 }

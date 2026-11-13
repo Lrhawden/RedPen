@@ -4,9 +4,11 @@
  * A student's page is compared with the blank question paper, both drawn in the paper's own
  * coordinates, to find the ink the student added. That ink is cut into blobs (words, lines,
  * drawings), and each blob belongs to the answer box nearest to it. An answer box then grows to take
- * in its writing that ran outside it, and shrinks in height to the part actually written in, so
- * readers see the whole answer and no empty lines. A box with no writing is left alone: the blank
- * check skips it anyway. All positions are fractions of the page (0..1), like stored regions.
+ * in its writing that ran outside it, so readers see the whole answer. fitToInk can also shrink a
+ * box to the part written in, but the app does not use that (fittedRegion, answer-crops.browser.ts):
+ * only ink darker than INK_GREY is found, so a box shrunk to it lost faint pencil lines. A box with no
+ * writing is left alone: the blank check skips it anyway. All positions are fractions of the page
+ * (0..1), like stored regions.
  */
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Blob { x0: number; y0: number; x1: number; y1: number; pixels: number }
@@ -117,9 +119,9 @@ export function ownedBlobs(target: Rect, others: Rect[], blobs: Blob[], reachMm 
 /**
  * The box to crop for one answer. It takes in all of its writing, with FIT_PAD_MM around it, and
  * shrinks in height to the written part when writing fills only some of it; its width never shrinks,
- * so a line is never cut short. `shrink` false only grows it: tick boxes and diagrams need the
- * printed options or drawing around the student's mark. With no writing of its own, the box is
- * returned unchanged.
+ * so a line is never cut short. `shrink` false only grows it, which is how the app calls it: writing
+ * fainter than INK_GREY is not found, and shrinking would crop it out. With no writing of its own,
+ * the box is returned unchanged.
  */
 export function fitToInk(target: Rect, others: Rect[], blobs: Blob[], { shrink = true }: { shrink?: boolean } = {}): Rect {
   const mine = ownedBlobs(target, others, blobs);

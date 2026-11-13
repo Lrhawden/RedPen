@@ -32,7 +32,7 @@ const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
 export async function writeBreakdown({ admin, job }: JobContext) {
   if (!job.paper_id) throw new Error("Job has no paper");
   const rewrite = (job.payload as { rewrite?: boolean } | null)?.rewrite === true;
-  const { data: paper } = await admin.from("papers").select("board").eq("id", job.paper_id).single();
+  const { data: paper } = await admin.from("papers").select("board, title").eq("id", job.paper_id).single();
   const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme, topic, breakdown").eq("paper_id", job.paper_id).order("order_index");
   if (!qs?.length) throw new Error("This paper has no questions yet");
   const todo = qs.filter((q) => { const b = readBreakdown(q.breakdown); return !b || (rewrite && !b.edited); });
@@ -41,7 +41,7 @@ export async function writeBreakdown({ admin, job }: JobContext) {
   const out = await callModel({
     teacherId: job.teacher_id, jobId: job.id, kind: "write_breakdown", role: "Breakdown", model: PAPER_MODELS.breakdown,
     system: "You are an experienced GCSE science teacher. Reply with JSON only.",
-    parts: [{ type: "text", text: PROMPT(paper?.board ?? "GCSE", JSON.stringify(todo.map(({ id: _id, breakdown: _b, ...q }) => { const notes = examinerNotesFor(q); return notes.length ? { ...q, examiner_notes: notes } : q; }))) }],
+    parts: [{ type: "text", text: PROMPT(paper?.board ?? "GCSE", JSON.stringify(todo.map(({ id: _id, breakdown: _b, ...q }) => { const notes = examinerNotesFor(q, paper); return notes.length ? { ...q, examiner_notes: notes } : q; }))) }],
     schema: writeBreakdownSchema,
     maxTokens: Math.min(32000, 1000 + todo.length * 450),
   });

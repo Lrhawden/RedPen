@@ -75,13 +75,13 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
           const paperPage = paperPages.find((p) => p.page_number === region.page_number);
           let blank = blanks.get(region.page_number);
           if (!blank && paperPage?.url) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(region.page_number, blank); }
-          // The answer box follows the student's writing: grown past the printed box, shrunk to the lines used.
+          // The answer box grows to take in writing that ran past the printed box. It never shrinks.
           let r = region;
           let ink: ReturnType<typeof pageInk> | undefined;
           if (blank && !wrongPrintedPage(page)) {
             ink = inks.get(page.id);
             if (!ink) { ink = pageInk(img, blank, page, paper, aspect, assessment.marked_by_teacher); inks.set(page.id, ink); }
-            r = fittedRegion(region, mergedRegions, ink.blobs, q.type);
+            r = fittedRegion(region, mergedRegions, ink.blobs);
           }
           // A page without a QR stamp is lined up by its print, so its crop lands where the answer is.
           const rect = alignedRegion(page, r, paper, aspect, ink?.alignment);

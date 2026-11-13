@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { examinerNotesFor, MAX_NOTES_PER_QUESTION, TOPIC_NOTES } from "./examiner-notes";
+import { examinerNotesApply, examinerNotesFor as notesFor, MAX_NOTES_PER_QUESTION, TOPIC_NOTES } from "./examiner-notes";
+
+const physics = { board: "AQA", title: "Physics Paper 1 Higher" };
+const examinerNotesFor = (q: Parameters<typeof notesFor>[0]) => notesFor(q, physics);
 
 describe("examiner notes for a question", () => {
   it("gives a renewable-energy question the replenished rule", () => {
@@ -32,6 +35,23 @@ describe("examiner notes for a question", () => {
 
   it("adds nothing to a question outside these topics", () => {
     expect(examinerNotesFor({ question_text: "Name the organ that pumps blood.", mark_scheme: "heart" })).toEqual([]);
+  });
+
+  it("is used only on AQA physics papers", () => {
+    expect(examinerNotesApply(physics)).toBe(true);
+    expect(examinerNotesApply({ board: "aqa", title: "Combined Science: Trilogy, Physics 1F" })).toBe(true);
+    expect(examinerNotesApply({ board: "AQA", title: "Chemistry Paper 1" })).toBe(false);
+    expect(examinerNotesApply({ board: "Edexcel", title: "Physics Paper 1" })).toBe(false);
+    expect(examinerNotesApply({ board: "AQA", title: "Year 10 end of unit test" })).toBe(false);
+    expect(examinerNotesApply({ board: null, title: null })).toBe(false);
+    expect(examinerNotesApply(null)).toBe(false);
+  });
+
+  it("gives a chemistry question none of the physics notes, though its words match", () => {
+    const q = { topic: "States of matter", question_text: "Explain why the melting point of sodium chloride is high.", mark_scheme: "strong electrostatic forces between oppositely charged ions (1) lots of energy needed to overcome (1)" };
+    expect(notesFor(q, physics).length).toBeGreaterThan(0);
+    expect(notesFor(q, { board: "AQA", title: "Chemistry Paper 1" })).toEqual([]);
+    expect(notesFor(q, { board: "OCR", title: "Physics Paper 1" })).toEqual([]);
   });
 
   it("keeps every note to one or two sentences", () => {

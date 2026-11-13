@@ -29,7 +29,7 @@ export async function expandScheme({ admin, job }: JobContext) {
   });
   try {
   watcher.signal.throwIfAborted();
-  const { data: paper } = await admin.from("papers").select("board").eq("id", job.paper_id).single();
+  const { data: paper } = await admin.from("papers").select("board, title").eq("id", job.paper_id).single();
   const { data: qs } = await admin
     .from("questions")
     .select("id, number, max_marks, type, question_text, mark_scheme, topic")
@@ -37,7 +37,7 @@ export async function expandScheme({ admin, job }: JobContext) {
     .order("order_index");
   if (!qs?.length) throw new Error("This paper has no questions yet");
   const board = paper?.board ?? "GCSE";
-  const qJson = JSON.stringify(qs.map(({ id: _id, ...q }) => { const notes = examinerNotesFor(q); return notes.length ? { ...q, examiner_notes: notes } : q; }));
+  const qJson = JSON.stringify(qs.map(({ id: _id, ...q }) => { const notes = examinerNotesFor(q, paper); return notes.length ? { ...q, examiner_notes: notes } : q; }));
 
   const run = (role: "expandA" | "expandB", focus: string) =>
     callModel({

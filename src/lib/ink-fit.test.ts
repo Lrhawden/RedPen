@@ -52,7 +52,7 @@ describe("fitting an answer box to its writing", () => {
     expect(fitted.h * 297).toBeGreaterThanOrEqual(MIN_FIT_HEIGHT_MM - 1e-6);
   });
 
-  it("only grows when told not to shrink, for tick boxes and diagrams", () => {
+  it("only grows when told not to shrink, which is how answers are cropped", () => {
     const fitted = fitToInk(box, [], [blob(0.2, 0.45, 0.3, 0.48)], { shrink: false });
     for (const k of ["x", "y", "w", "h"] as const) expect(fitted[k]).toBeCloseTo(box[k]);
   });
