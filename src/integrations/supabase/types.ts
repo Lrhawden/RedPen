@@ -828,6 +828,7 @@ export type Database = {
           is_admin: boolean
           marking_style: string
           monthly_credit_limit: number | null
+          read_names_with_ai: boolean
           retention_days: number
           school_name: string | null
         }
@@ -842,6 +843,7 @@ export type Database = {
           is_admin?: boolean
           marking_style?: string
           monthly_credit_limit?: number | null
+          read_names_with_ai?: boolean
           retention_days?: number
           school_name?: string | null
         }
@@ -856,6 +858,7 @@ export type Database = {
           is_admin?: boolean
           marking_style?: string
           monthly_credit_limit?: number | null
+          read_names_with_ai?: boolean
           retention_days?: number
           school_name?: string | null
         }

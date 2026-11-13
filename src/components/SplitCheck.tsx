@@ -13,7 +13,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { batchPagesQuery, type Assessment, type Batch, type Paper, type PaperPage, type Question, type Region, type Student } from "@/lib/data";
+import { NameSort } from "@/components/NameSort";
+import { batchPagesQuery, profileQuery, type Assessment, type Batch, type Paper, type PaperPage, type Question, type Region, type Student } from "@/lib/data";
 import { pageCountMessage, splitIssues } from "@/lib/scan-analysis";
 import { enqueueReadJobs, kickWorker, budgetStatus } from "@/lib/jobs.functions";
 import { sortPagesByQuestion } from "@/lib/page-order.functions";
@@ -37,6 +38,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const [busy, setBusy] = useState<string | null>(null);
   const [assignAll, setAssignAll] = useState("");
   const [reopenBlankKeys, setReopenBlankKeys] = useState<Set<string>>(new Set());
+  const { data: profile } = useSuspenseQuery(profileQuery);
+  const [byName, setByName] = useState(true);
   const enqueue = useServerFn(enqueueReadJobs);
   const kick = useServerFn(kickWorker);
   const getBudget = useServerFn(budgetStatus);
@@ -172,7 +175,22 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
               }}>Assign</Button>
             </div>
           </div>
-          <div className="flex flex-wrap gap-3">{unassigned.map((p) => thumb(p, null))}</div>
+          {unassigned.length > 1 && (
+            <div className="mb-3 flex gap-2 text-sm">
+              <Button size="sm" variant={byName ? "default" : "outline"} onClick={() => setByName(true)}>Sort by name</Button>
+              <Button size="sm" variant={byName ? "outline" : "default"} onClick={() => setByName(false)}>Page by page</Button>
+            </div>
+          )}
+          {byName && unassigned.length > 1
+            ? <NameSort pages={unassigned} students={students} assignedIds={new Set(groups.keys())} paperPageCount={expected} classId={assessment.class_id} assessmentId={assessment.id}
+                aiNames={profile.read_names_with_ai === true} onZoom={setZoom}
+                onAssign={async (run, sid) => {
+                  const start = nextNumber(sid);
+                  await patch(run.map((p) => p.id), run.map((_, i) => ({ student_id: sid, kind: "answer", template_page_number: start + i, flags: [] as string[] })));
+                  const added = run.map((p, i) => ({ ...p, student_id: sid, kind: "answer", template_page_number: start + i }));
+                  void sortByQuestion(sid, [...(groups.get(sid) ?? []), ...added], true);
+                }} />
+            : <div className="flex flex-wrap gap-3">{unassigned.map((p) => thumb(p, null))}</div>}
         </div>
       )}
 
