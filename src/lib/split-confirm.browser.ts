@@ -5,7 +5,6 @@ import { CONTEXT_WIDTH, bandRows, hasIdentityBand, wholePageBands } from "./answ
 import { NO_READING_JOBS_MESSAGE, partitionScriptsByReadingJobs } from "./split-status";
 import { mergeQuestionRegions } from "./regions";
 import { alignedRegion, autoBlankCrop, fittedRegion, pageInk, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
-import type { Blob as InkBlob } from "./ink-fit";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
 
@@ -62,7 +61,7 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
       for (const p of list) if (p.template_page_number != null && !pageFor.has(p.template_page_number)) pageFor.set(p.template_page_number, p);
       const images = new Map<string, ImageBitmap>();
       const blanks = new Map<number, ImageBitmap>();
-      const inks = new Map<string, InkBlob[]>();
+      const inks = new Map<string, ReturnType<typeof pageInk>>();
       const crops = [];
       for (const q of questions) {
         const rs = regionsByQ.get(q.id) ?? [];
@@ -78,12 +77,14 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
           if (!blank && paperPage?.url) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(region.page_number, blank); }
           // The answer box follows the student's writing: grown past the printed box, shrunk to the lines used.
           let r = region;
+          let ink: ReturnType<typeof pageInk> | undefined;
           if (blank && !wrongPrintedPage(page)) {
-            let ink = inks.get(page.id);
+            ink = inks.get(page.id);
             if (!ink) { ink = pageInk(img, blank, page, paper, aspect, assessment.marked_by_teacher); inks.set(page.id, ink); }
-            r = fittedRegion(region, mergedRegions, ink, q.type);
+            r = fittedRegion(region, mergedRegions, ink.blobs, q.type);
           }
-          const rect = alignedRegion(page, r, paper, aspect);
+          // A page without a QR stamp is lined up by its print, so its crop lands where the answer is.
+          const rect = alignedRegion(page, r, paper, aspect, ink?.alignment);
           const c = renderAnswerCrop(img, img.width, img.height, rect);
           let flags = qualityFlags(c, wrongPrintedPage(page));
           if (blank && !flags.includes("wrong_page") && !reopenBlankKeys.has(`${studentId}:${q.id}`)) {

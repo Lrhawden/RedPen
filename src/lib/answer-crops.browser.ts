@@ -2,7 +2,8 @@
 import type { BatchPage, Paper, PaperPage, Question, Region } from "./data";
 import { cropQualityFlags } from "./scan-analysis";
 import { clampRect, mergeQuestionRegions, paddedRect } from "./regions";
-import { alignRect, computeAlignment, stampRect, type StampCorner } from "./stamp";
+import { alignRect, computeAlignment, stampRect, type Alignment, type StampCorner } from "./stamp";
+import { estimatePageAlignment } from "./page-align";
 import { isAutoBlank, newInkMetrics } from "./blank-diff";
 import { fitToInk, inkBlobs, inkMask, insideAny, type Blob as InkBlob } from "./ink-fit";
 import { isRedInk } from "./teacher-marks";
@@ -48,12 +49,20 @@ export function qualityFlags(c: HTMLCanvasElement, wrongPage: boolean) {
   return wrongPage ? [...flags, "wrong_page"] : flags;
 }
 
-export function alignedRegion(page: BatchPage, region: Region, paper: Paper, aspect: number) {
-  const rect = { x: region.x, y: region.y, w: region.w, h: region.h };
+/** The alignment a page's own QR stamp gives, or null for a page without one (see page-align.ts for those). */
+export function stampAlignment(page: BatchPage, paper: Paper, aspect: number): Alignment | null {
   const box = (page.qr_payload as unknown as QrBox | null)?.box;
-  return page.kind === "personalised" && box
-    ? alignRect(rect, computeAlignment(stampRect(paper.stamp_corner as StampCorner, aspect), box))
-    : rect;
+  return page.kind === "personalised" && box ? computeAlignment(stampRect(paper.stamp_corner as StampCorner, aspect), box) : null;
+}
+
+/**
+ * Where an answer box on the paper lands on this scan: by the page's QR stamp when it has one, else by
+ * `fallback` (the alignment found by matching the page's print, pageInk), else as drawn.
+ */
+export function alignedRegion(page: BatchPage, region: Region, paper: Paper, aspect: number, fallback?: Alignment | null) {
+  const rect = { x: region.x, y: region.y, w: region.w, h: region.h };
+  const a = stampAlignment(page, paper, aspect) ?? fallback ?? null;
+  return a ? alignRect(rect, a) : rect;
 }
 
 /** Width of the grid a page is compared on: about half a millimetre a cell on A4. */
@@ -62,13 +71,15 @@ const INK_GRID_W = 420;
 const EDGE = 0.03;
 
 /**
- * The writing the student added to one page, as blobs in the paper's own coordinates: the scan,
- * lined up with the paper by its QR stamp when it has one, is compared with the blank question
- * paper. The stamp and its name label, the page edge and (on a teacher-marked test) red pen are left out.
+ * The writing the student added to one page, as blobs in the paper's own coordinates, and how the
+ * page lines up with the paper. A page with a QR stamp is lined up by it; any other page (a booklet
+ * printed smaller and shifted, a plain photocopy) is lined up by matching its print against the blank
+ * paper (estimatePageAlignment), and that alignment is returned so its answer crops land in the same
+ * place. The stamp and its name label, the page edge and (on a teacher-marked test) red pen are left out.
  */
-export function pageInk(scan: CanvasImageSource & { width: number; height: number }, blank: CanvasImageSource & { width: number; height: number }, page: BatchPage, paper: Paper, aspect: number, ignoreRed = false): InkBlob[] {
+export function pageInk(scan: CanvasImageSource & { width: number; height: number }, blank: CanvasImageSource & { width: number; height: number }, page: BatchPage, paper: Paper, aspect: number, ignoreRed = false): { blobs: InkBlob[]; alignment: Alignment | null } {
   const W = INK_GRID_W, H = Math.max(1, Math.round(INK_GRID_W * aspect));
-  const whole = alignedRegion(page, { x: 0, y: 0, w: 1, h: 1 } as Region, paper, aspect);
+  const fromStamp = stampAlignment(page, paper, aspect);
   const grid = (img: CanvasImageSource & { width: number; height: number }, r: { x: number; y: number; w: number; h: number }) => {
     const c = document.createElement("canvas");
     c.width = W; c.height = H;
@@ -77,19 +88,23 @@ export function pageInk(scan: CanvasImageSource & { width: number; height: numbe
     ctx.drawImage(img, r.x * img.width, r.y * img.height, r.w * img.width, r.h * img.height, 0, 0, W, H);
     return ctx.getImageData(0, 0, W, H).data;
   };
-  const s = grid(scan, whole), b = grid(blank, { x: 0, y: 0, w: 1, h: 1 });
-  const sg = new Uint8Array(W * H), bg = new Uint8Array(W * H), red = new Uint8Array(W * H);
-  for (let i = 0, p = 0; i < sg.length; i++, p += 4) {
-    sg[i] = 0.299 * s[p]! + 0.587 * s[p + 1]! + 0.114 * s[p + 2]!;
-    bg[i] = 0.299 * b[p]! + 0.587 * b[p + 1]! + 0.114 * b[p + 2]!;
-    if (ignoreRed && isRedInk(s[p]!, s[p + 1]!, s[p + 2]!)) red[i] = 1;
+  const greyOf = (d: Uint8ClampedArray) => { const g = new Uint8Array(W * H); for (let i = 0, p = 0; i < g.length; i++, p += 4) g[i] = 0.299 * d[p]! + 0.587 * d[p + 1]! + 0.114 * d[p + 2]!; return g; };
+  const full = { x: 0, y: 0, w: 1, h: 1 };
+  const bg = greyOf(grid(blank, full));
+  let alignment = fromStamp;
+  if (!alignment) {
+    const found = estimatePageAlignment(greyOf(grid(scan, full)), bg, W, H);
+    alignment = found.sx === 1 && found.sy === 1 && found.dx === 0 && found.dy === 0 ? null : found;
   }
+  const s = grid(scan, alignment ? alignRect(full, alignment) : full);
+  const sg = greyOf(s), red = new Uint8Array(W * H);
+  if (ignoreRed) for (let i = 0, p = 0; i < sg.length; i++, p += 4) if (isRedInk(s[p]!, s[p + 1]!, s[p + 2]!)) red[i] = 1;
   const stamp = stampRect(paper.stamp_corner as StampCorner, aspect);
   // The student's name is printed beside the QR, on the side away from the page edge.
   const label = paper.stamp_corner === "top_left" ? { ...stamp, w: stamp.w * 3.8 } : { ...stamp, x: stamp.x - stamp.w * 2.8, w: stamp.w * 3.8 };
   const skipStamp = page.kind === "personalised" ? insideAny([label], W, H) : () => false;
   const skip = (x: number, y: number) => red[y * W + x] === 1 || x < EDGE * W || x > (1 - EDGE) * W || y < EDGE * H || y > (1 - EDGE) * H || skipStamp(x, y);
-  return inkBlobs(inkMask(sg, bg, W, H, skip), W, H);
+  return { blobs: inkBlobs(inkMask(sg, bg, W, H, skip), W, H), alignment };
 }
 
 /**
@@ -119,7 +134,7 @@ export async function previewAnswerCrops({ pages, questions, regions, paper, pap
   const aspects = new Map(paperPages.map((p) => [p.page_number, p.width && p.height ? p.height / p.width : 297 / 210]));
   const images = new Map<string, ImageBitmap>();
   const blanks = new Map<number, ImageBitmap>();
-  const inks = new Map<string, InkBlob[]>();
+  const inks = new Map<string, ReturnType<typeof pageInk>>();
   const out: CropPreview[] = [];
   try {
     const merged = mergeQuestionRegions(regions);
@@ -137,12 +152,13 @@ export async function previewAnswerCrops({ pages, questions, regions, paper, pap
       if (!blank && paperPage?.url) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(region.page_number, blank); }
       // Fit the box to where this student actually wrote, unless the page is the wrong one.
       let r = region;
+      let ink: ReturnType<typeof pageInk> | undefined;
       if (blank && !wrongPrintedPage(page)) {
-        let ink = inks.get(page.id);
+        ink = inks.get(page.id);
         if (!ink) { ink = pageInk(img, blank, page, paper, aspect, markedByTeacher); inks.set(page.id, ink); }
-        r = fittedRegion(region, merged, ink, q.type);
+        r = fittedRegion(region, merged, ink.blobs, q.type);
       }
-      const rect = alignedRegion(page, r, paper, aspect);
+      const rect = alignedRegion(page, r, paper, aspect, ink?.alignment);
       const c = renderAnswerCrop(img, img.width, img.height, rect);
       let flags = qualityFlags(c, wrongPrintedPage(page));
       if (blank && !flags.includes("wrong_page")) {
