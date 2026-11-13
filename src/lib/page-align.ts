@@ -23,12 +23,12 @@ const INK = 165, PRINT = 215;
 /** Dark pixels used in the coarse search. */
 const COARSE_POINTS = 1500;
 
-/** Print on the blank paper, spread by one cell so a near miss still counts. */
-function printMap(blank: ArrayLike<number>, w: number, h: number): Uint8Array {
+/** Print on the blank paper, spread by `reach` cells so a near miss still counts. */
+function printMap(blank: ArrayLike<number>, w: number, h: number, reach: number): Uint8Array {
   const p = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     if (blank[y * w + x]! >= PRINT) continue;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++) {
       const yy = y + dy, xx = x + dx;
       if (yy >= 0 && yy < h && xx >= 0 && xx < w) p[yy * w + xx] = 1;
     }
@@ -57,7 +57,8 @@ function coverage(dark: Int32Array, print: Uint8Array, w: number, h: number, a: 
  * alignment matches at least MIN_GAIN times better than the page as scanned.
  */
 export function estimatePageAlignment(scan: ArrayLike<number>, blank: ArrayLike<number>, w: number, h: number): Alignment {
-  const print = printMap(blank, w, h);
+  // The coarse search steps several cells at a time, so it matches against print spread wider; the refine uses the print itself.
+  const print = printMap(blank, w, h, 1), wide = printMap(blank, w, h, 3);
   const darkList: number[] = [];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (scan[y * w + x]! < INK) darkList.push(x, y);
   if (darkList.length < 200) return IDENTITY;
@@ -65,8 +66,9 @@ export function estimatePageAlignment(scan: ArrayLike<number>, blank: ArrayLike<
   // The coarse search uses an even sample of at most COARSE_POINTS dark pixels, so a page takes milliseconds.
   const every = Math.max(1, Math.ceil(dark.length / 2 / COARSE_POINTS));
   const sample = every === 1 ? dark : Int32Array.from(darkList.filter((_, i) => Math.floor(i / 2) % every === 0));
-  let best = { a: IDENTITY, v: coverage(sample, print, w, h, IDENTITY) };
-  const tryA = (a: Alignment, pts: Int32Array) => { const v = coverage(pts, print, w, h, a); if (v > best.v) best = { a, v }; };
+  let best = { a: IDENTITY, v: coverage(sample, wide, w, h, IDENTITY) };
+  let map = wide;
+  const tryA = (a: Alignment, pts: Int32Array) => { const v = coverage(pts, map, w, h, a); if (v > best.v) best = { a, v }; };
   const stepX = 4 / w, stepY = 4 / h;
   for (let s = MIN_SCALE; s <= MAX_SCALE + 1e-9; s += 0.01) {
     // Scaling is about the page centre, so search the shift around the centre-keeping shift for this scale.
@@ -78,6 +80,7 @@ export function estimatePageAlignment(scan: ArrayLike<number>, blank: ArrayLike<
   // Refine scale and shift with every dark pixel, around the best coarse match.
   const base = coverage(dark, print, w, h, IDENTITY);
   const c = best.a;
+  map = print;
   best = { a: c, v: coverage(dark, print, w, h, c) };
   for (let s = c.sx - 0.008; s <= c.sx + 0.008 + 1e-9; s += 0.002) {
     const sh = (s - c.sx) / 2;
