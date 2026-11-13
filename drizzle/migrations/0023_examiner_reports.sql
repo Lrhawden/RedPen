@@ -19,8 +19,11 @@ create table if not exists public.examiner_reports (
 grant select, delete on public.examiner_reports to authenticated;
 grant all on public.examiner_reports to service_role;
 alter table public.examiner_reports enable row level security;
+drop policy if exists "own examiner reports read" on public.examiner_reports;
 create policy "own examiner reports read" on public.examiner_reports for select to authenticated using (teacher_id = auth.uid());
+drop policy if exists "own examiner reports delete" on public.examiner_reports;
 create policy "own examiner reports delete" on public.examiner_reports for delete to authenticated using (teacher_id = auth.uid());
 -- Same private-preview rule as every other table (0014).
+drop policy if exists "Private preview admins only" on public.examiner_reports;
 create policy "Private preview admins only" on public.examiner_reports as restrictive for all to authenticated
   using (public.has_role(auth.uid(), 'admin')) with check (public.has_role(auth.uid(), 'admin'));
