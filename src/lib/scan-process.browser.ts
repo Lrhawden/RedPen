@@ -3,12 +3,13 @@ import { REPROCESS_IN_USE_MESSAGE, stalePagePaths } from "./batch-reprocess";
 import { supabase } from "@/integrations/supabase/client";
 import type { Batch } from "./data";
 import { parseQr } from "./qr-payload";
-import { ASSIGNMENT_FLAGS, assignPages, boxOf, pageQualityIssues, rotatePoint, rotationFromCorners, spreadDetection, type Pt } from "./scan-analysis";
+import { ASSIGNMENT_FLAGS, LANDSCAPE_ASPECT, assignPages, boxOf, centredPageLeft, isDoubleSheet, pageQualityIssues, rotatePoint, rotationFromCorners, sheetLayout, spreadDetection, type Pt } from "./scan-analysis";
 import type { ScanResult } from "./scan.worker";
-import { canvasBlob, cleanUpPage, splitPageCanvases } from "./page-cleanup.browser";
+import { canvasBlob, cleanUpPage, cropCanvas, splitPageCanvases } from "./page-cleanup.browser";
 import type { StampCorner } from "./stamp";
 import { UNREADABLE_SCAN_MESSAGE, everyPageBlank } from "./pdf-options";
 
+/** Pixels across one page. A landscape source may hold two pages, so it is drawn twice as wide. */
 export const SCAN_WIDTH = 2000;
 
 let worker: Worker | null = null;
@@ -45,27 +46,35 @@ function rotateCanvas(src: HTMLCanvasElement, deg: 0 | 90 | 180 | 270) {
   return c;
 }
 
-/** Every page source in the batch, in order, as lazily rendered canvases. */
-async function* pageSources(paths: string[]) {
-  const { openPdf, renderToCanvas } = await import("./pdf.browser");
+/**
+ * Every page source in the batch, in order, as lazily rendered canvases.
+ * doubleSheet: a PDF page the size of two pages side by side (A3), which only a PDF can tell us.
+ */
+async function* pageSources(paths: string[]): AsyncGenerator<{ doubleSheet: boolean; render: () => Promise<HTMLCanvasElement> }> {
+  const { openPdf, pageSize, renderToCanvas } = await import("./pdf.browser");
   for (const path of paths) {
     const { data: blob, error } = await supabase.storage.from("scans").download(path);
     if (error || !blob) throw new Error("Couldn't read an uploaded file.");
     if (/\.pdf$/i.test(path) || blob.type === "application/pdf") {
       const doc = await openPdf(new File([blob], "scan.pdf"));
-      for (let i = 1; i <= doc.numPages; i++) yield () => renderToCanvas(doc, i, SCAN_WIDTH);
+      for (let i = 1; i <= doc.numPages; i++) {
+        const size = await pageSize(doc, i);
+        const width = size.width / size.height >= LANDSCAPE_ASPECT ? 2 * SCAN_WIDTH : SCAN_WIDTH;
+        yield { doubleSheet: isDoubleSheet(size.width, size.height), render: () => renderToCanvas(doc, i, width) };
+      }
     } else {
-      yield async () => {
+      yield { doubleSheet: false, render: async () => {
         const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
         const c = document.createElement("canvas");
-        c.width = SCAN_WIDTH;
-        c.height = Math.round((bmp.height / bmp.width) * SCAN_WIDTH);
+        // A landscape photo keeps its own detail up to two pages' worth, so each half of a spread is a full page.
+        c.width = bmp.width / bmp.height >= LANDSCAPE_ASPECT ? Math.min(2 * SCAN_WIDTH, Math.max(SCAN_WIDTH, bmp.width)) : SCAN_WIDTH;
+        c.height = Math.round((bmp.height / bmp.width) * c.width);
         const ctx = c.getContext("2d")!;
         ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
         ctx.drawImage(bmp, 0, 0, c.width, c.height);
         bmp.close();
         return c;
-      };
+      } };
     }
   }
 }
@@ -75,6 +84,8 @@ export interface QrInfo {
   box: { x: number; y: number; w: number; h: number } | null;
   corners: { tl: Pt; tr: Pt; br: Pt; bl: Pt } | null;
   blank: boolean;
+  /** Set on a page cut from a two-page side: the side's place in the upload and which half this is. */
+  spread?: { source: number; side: 0 | 1 } | null;
 }
 
 async function stampCornerFor(batch: Batch): Promise<StampCorner> {
@@ -101,14 +112,28 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
     const written: string[] = [];
     const have = new Set(opts.reprocess ? [] : (existing ?? []).map((r) => r.page_index));
     let sourceIndex = 0, pageIndex = 0;
-    for await (const render of pageSources(batch.file_paths)) {
-      onProgress(sourceIndex++, null);
+    for await (const { render, doubleSheet } of pageSources(batch.file_paths)) {
+      const source = sourceIndex++;
+      onProgress(source, null);
       const original = await render();
       const originalCtx = original.getContext("2d", { willReadFrequently: true })!;
       const originalData = originalCtx.getImageData(0, 0, original.width, original.height);
       const spread = spreadDetection(originalData.data, original.width, original.height);
-      const parts = spread.landscape && spread.clearGutter ? splitPageCanvases(original) : [original];
-      for (const part of parts) {
+      let layout = sheetLayout(originalData.data, original.width, original.height, doubleSheet);
+      const half = Math.round(original.width / 2);
+      let centredLeft = layout === "centred" ? centredPageLeft(originalData.data, original.width, original.height) : 0;
+      if (layout === "spread" && doubleSheet && !spread.clearGutter) {
+        // Something is printed across the middle. If it is a QR code this is one page, not two: never cut a code in half.
+        const whole = await analyse(new Uint8ClampedArray(originalData.data), original.width, original.height);
+        const xs = whole.corners ? Object.values(whole.corners).map((p) => p.x) : [];
+        if (xs.length && Math.min(...xs) < half && Math.max(...xs) > half) {
+          layout = "centred";
+          // A cover sheet's code is in the middle of its page, so the page is the half-width window around it.
+          centredLeft = Math.max(0, Math.min(original.width - half, Math.round((Math.min(...xs) + Math.max(...xs)) / 2 - half / 2)));
+        }
+      }
+      const parts = layout === "spread" ? splitPageCanvases(original) : layout === "centred" ? [cropCanvas(original, centredLeft, half)] : [original];
+      for (const [side, part] of parts.entries()) {
         const i = pageIndex++;
         if (have.has(i)) continue;
         const ctx = part.getContext("2d", { willReadFrequently: true })!;
@@ -126,7 +151,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
           };
         }
         const flags: string[] = [];
-        if (spread.landscape && !spread.clearGutter) flags.push("possible_spread");
+        if (layout === "unsure" && !res.blank) flags.push("possible_spread");
         const quality = pageQualityIssues(upright.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
         if (quality.needsCleanup && !flags.includes("possible_spread")) {
           try {
@@ -156,7 +181,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         const thumbPath = `${batch.teacher_id}/${batch.assessment_id}/${batch.id}/thumbs/${i}.jpg`;
         const thumbOk = !(await supabase.storage.from("scans").upload(thumbPath, await canvasBlob(thumbnail(upright, 400), 0.8), { upsert: true, contentType: "image/jpeg" })).error;
         written.push(path, ...(thumbOk ? [thumbPath] : []));
-        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank };
+        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank, spread: layout === "spread" ? { source, side: side as 0 | 1 } : null };
         const row = {
           teacher_id: batch.teacher_id, batch_id: batch.id, page_index: i, image_path: path, thumb_path: thumbOk ? thumbPath : null,
           kind: res.blank ? "blank" : "unassigned", rotation, qr_payload: info as never, flags,
@@ -196,7 +221,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
 async function assignBatch(batch: Batch, studentIds: Set<string>) {
   const { data: rows } = await supabase.from("batch_pages").select("*").eq("batch_id", batch.id).order("page_index");
   if (!rows) return;
-  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank }; }), batch.assessment_id, studentIds);
+  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank, spread: q?.spread ?? null }; }), batch.assessment_id, studentIds);
   await Promise.all(rows.map((r, i) => supabase.from("batch_pages").update({
     // Flags from an earlier assignment are dropped, so re-processing can clear them.
     ...out[i]!, flags: [...new Set([...r.flags.filter((f) => !ASSIGNMENT_FLAGS.includes(f)), ...out[i]!.flags])], template_page_number: out[i]!.template_page_number,

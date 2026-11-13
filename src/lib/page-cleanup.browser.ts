@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { BatchPage } from "./data";
 import { detectQr } from "./qr-detect";
 import { parseQr } from "./qr-payload";
-import { boxOf, type Pt } from "./scan-analysis";
+import { boxOf, isBlank, type Pt } from "./scan-analysis";
 import { stampRect, type StampCorner } from "./stamp";
 
 type Cv = any;
@@ -113,9 +113,10 @@ async function bitmapCanvas(blob: Blob) {
 
 function qrInfo(c: HTMLCanvasElement) {
   const ctx = c.getContext("2d", { willReadFrequently: true })!;
-  const hit = detectQr(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+  const data = ctx.getImageData(0, 0, c.width, c.height).data;
+  const hit = detectQr(data, c.width, c.height);
   const payload = parseQr(hit?.text);
-  return { payload, box: hit ? boxOf([hit.corners.tl, hit.corners.tr, hit.corners.br, hit.corners.bl], c.width, c.height) : null, corners: hit?.corners ?? null, blank: false };
+  return { payload, box: hit ? boxOf([hit.corners.tl, hit.corners.tr, hit.corners.br, hit.corners.bl], c.width, c.height) : null, corners: hit?.corners ?? null, blank: hit ? false : isBlank(data, c.width, c.height) };
 }
 
 async function uploadPage(path: string, c: HTMLCanvasElement) {
@@ -131,21 +132,27 @@ export async function splitBatchPage(page: BatchPage) {
   if (error || !blob) throw new Error("Couldn't read the scanned page.");
   const halves = splitPageCanvases(await bitmapCanvas(blob));
   const left = halves[0]!, right = halves[1]!;
+  const leftInfo = qrInfo(left), rightInfo = qrInfo(right);
+  // A half with nothing on it is filed as blank and takes no page number, so the teacher does not have to mark it.
+  const numbered = page.template_page_number != null && !leftInfo.blank && !rightInfo.blank;
   for (const row of rows ?? []) {
     if (row.page_index <= page.page_index) continue;
-    const renumber = row.student_id === page.student_id && row.template_page_number != null && page.template_page_number != null && row.template_page_number > page.template_page_number;
+    const renumber = numbered && row.student_id === page.student_id && row.template_page_number != null && row.template_page_number > page.template_page_number!;
     await supabase.from("batch_pages").update({ page_index: row.page_index + 1, ...(renumber ? { template_page_number: row.template_page_number! + 1 } : {}) }).eq("id", row.id);
   }
   await uploadPage(page.image_path, left);
   const rightPath = page.image_path.replace(/\.jpg$/i, "-right.jpg");
   await uploadPage(rightPath, right);
   const cleanFlags = page.flags.filter((f) => !["possible_spread", "cleanup_failed"].includes(f));
-  await supabase.from("batch_pages").update({ flags: cleanFlags, qr_payload: qrInfo(left) as never }).eq("id", page.id);
-  const rightNumber = page.template_page_number == null ? null : page.template_page_number + 1;
+  await supabase.from("batch_pages").update({
+    flags: cleanFlags, qr_payload: leftInfo as never,
+    ...(leftInfo.blank ? { kind: "blank", template_page_number: null } : {}),
+  }).eq("id", page.id);
+  const rightNumber = rightInfo.blank || page.template_page_number == null ? null : page.template_page_number + (numbered ? 1 : 0);
   const { error: insertError } = await supabase.from("batch_pages").insert({
     teacher_id: page.teacher_id, batch_id: page.batch_id, page_index: page.page_index + 1, image_path: rightPath,
-    kind: page.kind === "personalised" ? "answer" : page.kind, student_id: page.student_id, template_page_number: rightNumber,
-    rotation: 0, flags: cleanFlags, qr_payload: qrInfo(right) as never,
+    kind: rightInfo.blank ? "blank" : page.kind === "personalised" ? "answer" : page.kind, student_id: page.student_id, template_page_number: rightNumber,
+    rotation: 0, flags: cleanFlags, qr_payload: rightInfo as never,
   });
   if (insertError) throw new Error("Couldn't save the second page.");
 }
