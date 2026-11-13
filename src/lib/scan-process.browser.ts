@@ -3,7 +3,7 @@ import { REPROCESS_IN_USE_MESSAGE, stalePagePaths } from "./batch-reprocess";
 import { supabase } from "@/integrations/supabase/client";
 import type { Batch } from "./data";
 import { parseQr } from "./qr-payload";
-import { LANDSCAPE_ASPECT, assignPages, boxOf, centredPageLeft, isDoubleSheet, pageQualityIssues, rotatePoint, rotationFromCorners, sheetLayout, spreadDetection, type Pt } from "./scan-analysis";
+import { ASSIGNMENT_FLAGS, LANDSCAPE_ASPECT, assignPages, boxOf, centredPageLeft, isDoubleSheet, pageQualityIssues, rotatePoint, rotationFromCorners, sheetLayout, spreadDetection, type Pt } from "./scan-analysis";
 import type { ScanResult } from "./scan.worker";
 import { canvasBlob, cleanUpPage, cropCanvas, splitPageCanvases } from "./page-cleanup.browser";
 import type { StampCorner } from "./stamp";
@@ -223,6 +223,7 @@ async function assignBatch(batch: Batch, studentIds: Set<string>) {
   if (!rows) return;
   const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank, spread: q?.spread ?? null }; }), batch.assessment_id, studentIds);
   await Promise.all(rows.map((r, i) => supabase.from("batch_pages").update({
-    ...out[i]!, flags: [...new Set([...r.flags, ...out[i]!.flags])], template_page_number: out[i]!.template_page_number,
+    // Flags from an earlier assignment are dropped, so re-processing can clear them.
+    ...out[i]!, flags: [...new Set([...r.flags.filter((f) => !ASSIGNMENT_FLAGS.includes(f)), ...out[i]!.flags])], template_page_number: out[i]!.template_page_number,
   }).eq("id", r.id)));
 }

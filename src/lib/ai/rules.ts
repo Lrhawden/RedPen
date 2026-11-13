@@ -16,7 +16,18 @@ export const COMMON_RULES = [
 ];
 
 export const BOARD_RULES: Record<string, string[]> = {
-  AQA: ['An answer using "it" only scores if it is clear what "it" refers to.'],
+  AQA: [
+    'An answer using "it" only scores if it is clear what "it" refers to.',
+    // Conventions AQA examiners apply every year (examiner-notes.ts has the source).
+    "Calculations worth 3 marks: the substitution, the rearrangement and the answer each earn one mark. A substitution into a wrongly rearranged equation scores 0; substituting first and then rearranging wrongly keeps the substitution mark. A unit mark is independent of the numerical answer.",
+    "A wrong or missing unit conversion (a power of ten, minutes or hours not changed to seconds) loses only the marks that depend on it; the rest of a correct method still scores.",
+    "An equation may be recalled in any correct arrangement, in words, standard symbols or a mix, in either case. An equation triangle does not score.",
+    "List principle: where a student gives two conflicting answers, equations or sets of working and has not crossed one out, the part scores 0.",
+    "Comparisons need comparative words (lower, steeper, more frequent); an absolute statement (low, steep) or 'better' does not score.",
+    "Restating the question or the information given earns nothing; the answer must add something.",
+    "A physics error (a wrong particle, charge or quantity) stops any marking point that depends on it from scoring.",
+    "Where the question says how many boxes to tick, ticking more than that number follows the list principle.",
+  ],
   Edexcel: [
     "Mark the first script exactly as you mark the last.",
     "The mark scheme rewards concepts rather than exact model answers: credit any response that clearly shows the concept unless a note excludes it.",
@@ -51,7 +62,7 @@ export const ROLES = {
 } as const;
 export type MarkerRole = keyof typeof ROLES;
 
-export const PRECEDENCE = "When guidance conflicts: (1) the mark scheme's 'do not accept' and 'ignore' notes, (2) the board rules, (3) the marking points, 'allow' notes and also-accept list, (4) your own judgement that a wording is equivalent.";
+export const PRECEDENCE = "When guidance conflicts: (1) the mark scheme's 'do not accept' and 'ignore' notes, (2) the board rules, (3) the marking points, 'allow' notes and also-accept list, (4) examiner_notes, which record what exam board examiners have credited and refused on this topic in past series, (5) your own judgement that a wording is equivalent.";
 
 export const TRANSCRIPT_NOTE = "These transcriptions were made by separate readers who did NOT see the mark scheme. Mark exactly what is written: do not assume the student meant something different. [a/b] means the readers could not tell which; [?] means unreadable; other [square brackets] describe drawings. If a mark depends on an unclear part, use verdict 'unsure'. reading 'teacher' means the teacher has checked that transcription.";
 

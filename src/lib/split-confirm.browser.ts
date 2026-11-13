@@ -4,7 +4,7 @@ import type { Assessment, Batch, BatchPage, Paper, PaperPage, Question, Region }
 import { CONTEXT_WIDTH, bandRows, hasIdentityBand, wholePageBands } from "./answer-images";
 import { NO_READING_JOBS_MESSAGE, partitionScriptsByReadingJobs } from "./split-status";
 import { mergeQuestionRegions } from "./regions";
-import { alignedRegion, autoBlankCrop, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
+import { alignedRegion, autoBlankCrop, fittedRegion, pageInk, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
 
@@ -30,7 +30,8 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
   for (const p of pages) if (p.student_id && p.kind && ANSWER_KINDS.has(p.kind)) byStudent.set(p.student_id, [...(byStudent.get(p.student_id) ?? []), p]);
   const regionsByQ = new Map<string, Region[]>();
   // Regions of one question that overlap or nearly touch are cropped as one image.
-  for (const r of mergeQuestionRegions(regions)) regionsByQ.set(r.question_id, [...(regionsByQ.get(r.question_id) ?? []), r]);
+  const mergedRegions = mergeQuestionRegions(regions);
+  for (const r of mergedRegions) regionsByQ.set(r.question_id, [...(regionsByQ.get(r.question_id) ?? []), r]);
   const pageAspect = new Map(paperPages.map((p) => [p.page_number, p.width && p.height ? p.height / p.width : 297 / 210]));
   const jobs: { scriptId: string; payload: Record<string, unknown> }[] = [];
   const scriptIds: string[] = [];
@@ -60,29 +61,40 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
       for (const p of list) if (p.template_page_number != null && !pageFor.has(p.template_page_number)) pageFor.set(p.template_page_number, p);
       const images = new Map<string, ImageBitmap>();
       const blanks = new Map<number, ImageBitmap>();
+      const inks = new Map<string, ReturnType<typeof pageInk>>();
       const crops = [];
       for (const q of questions) {
         const rs = regionsByQ.get(q.id) ?? [];
         for (let ri = 0; ri < rs.length; ri++) {
-          const r = rs[ri]!;
-          const page = pageFor.get(r.page_number);
+          const region = rs[ri]!;
+          const page = pageFor.get(region.page_number);
           if (!page?.image_path) continue;
           let img = images.get(page.id);
           if (!img) { img = await loadImage(page.image_path); images.set(page.id, img); }
-          const rect = alignedRegion(page, r, paper, pageAspect.get(r.page_number) ?? 297 / 210);
+          const aspect = pageAspect.get(region.page_number) ?? 297 / 210;
+          const paperPage = paperPages.find((p) => p.page_number === region.page_number);
+          let blank = blanks.get(region.page_number);
+          if (!blank && paperPage?.url) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(region.page_number, blank); }
+          // The answer box follows the student's writing: grown past the printed box, shrunk to the lines used.
+          let r = region;
+          let ink: ReturnType<typeof pageInk> | undefined;
+          if (blank && !wrongPrintedPage(page)) {
+            ink = inks.get(page.id);
+            if (!ink) { ink = pageInk(img, blank, page, paper, aspect, assessment.marked_by_teacher); inks.set(page.id, ink); }
+            r = fittedRegion(region, mergedRegions, ink.blobs, q.type);
+          }
+          // A page without a QR stamp is lined up by its print, so its crop lands where the answer is.
+          const rect = alignedRegion(page, r, paper, aspect, ink?.alignment);
           const c = renderAnswerCrop(img, img.width, img.height, rect);
           let flags = qualityFlags(c, wrongPrintedPage(page));
-          const paperPage = paperPages.find((p) => p.page_number === r.page_number);
-          if (paperPage?.url && !flags.includes("wrong_page") && !reopenBlankKeys.has(`${studentId}:${q.id}`)) {
-            let blank = blanks.get(r.page_number);
-            if (!blank) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(r.page_number, blank); }
+          if (blank && !flags.includes("wrong_page") && !reopenBlankKeys.has(`${studentId}:${q.id}`)) {
             const blankCrop = renderAnswerCrop(blank, blank.width, blank.height, { x: r.x, y: r.y, w: r.w, h: r.h });
             if (autoBlankCrop(c, blankCrop)) flags = [...flags, "auto_blank"];
           }
           const path = `${assessment.teacher_id}/${script.id}/${q.id}_${ri}.jpg`;
           const { error: upErr } = await supabase.storage.from("crops").upload(path, await toBlob(c, 0.85), { upsert: true, contentType: "image/jpeg" });
           if (upErr) throw new Error("Couldn't save a crop.");
-          crops.push({ teacher_id: assessment.teacher_id, script_id: script.id, question_id: q.id, page_number: r.page_number, region_index: ri, image_path: path, flags });
+          crops.push({ teacher_id: assessment.teacher_id, script_id: script.id, question_id: q.id, page_number: region.page_number, region_index: ri, image_path: path, flags });
         }
       }
       images.forEach((i) => i.close());

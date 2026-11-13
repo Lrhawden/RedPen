@@ -40,6 +40,10 @@ describe("what the model sees", () => {
     const input = reportInput([q], [ans(1)], "standard");
     expect(Object.keys(input[0]!).sort()).toEqual(["mark_scheme", "marker_reasons", "max_marks", "number", "question", "sample_answers", "stats", "type"]);
   });
+  it("adds what examiners report nationally when the topic matches", () => {
+    const input = reportInput([{ ...q, question_text: "Explain what is meant by a renewable energy resource.", mark_scheme: "replenished (1)" }], [ans(1)], "standard");
+    expect(input[0]!.national_notes?.join(" ")).toMatch(/replenished/);
+  });
 });
 
 describe("the stored report", () => {

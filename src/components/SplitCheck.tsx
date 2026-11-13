@@ -13,7 +13,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { batchPagesQuery, type Assessment, type Batch, type Paper, type PaperPage, type Question, type Region, type Student } from "@/lib/data";
+import { NameSort } from "@/components/NameSort";
+import { batchPagesQuery, profileQuery, type Assessment, type Batch, type Paper, type PaperPage, type Question, type Region, type Student } from "@/lib/data";
 import { pageCountMessage, splitIssues } from "@/lib/scan-analysis";
 import { enqueueReadJobs, kickWorker, budgetStatus } from "@/lib/jobs.functions";
 import { sortPagesByQuestion } from "@/lib/page-order.functions";
@@ -37,6 +38,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const [busy, setBusy] = useState<string | null>(null);
   const [assignAll, setAssignAll] = useState("");
   const [reopenBlankKeys, setReopenBlankKeys] = useState<Set<string>>(new Set());
+  const { data: profile } = useSuspenseQuery(profileQuery);
+  const [byName, setByName] = useState(true);
   const enqueue = useServerFn(enqueueReadJobs);
   const kick = useServerFn(kickWorker);
   const getBudget = useServerFn(budgetStatus);
@@ -202,7 +205,22 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
               }}>Assign</Button>
             </div>
           </div>
-          <div className="flex flex-wrap gap-3">{unassigned.map((p) => thumb(p, null))}</div>
+          {unassigned.length > 1 && (
+            <div className="mb-3 flex gap-2 text-sm">
+              <Button size="sm" variant={byName ? "default" : "outline"} onClick={() => setByName(true)}>Sort by name</Button>
+              <Button size="sm" variant={byName ? "outline" : "default"} onClick={() => setByName(false)}>Page by page</Button>
+            </div>
+          )}
+          {byName && unassigned.length > 1
+            ? <NameSort pages={unassigned} students={students} assignedIds={new Set(groups.keys())} paperPageCount={expected} classId={assessment.class_id} assessmentId={assessment.id}
+                aiNames={profile.read_names_with_ai === true} onZoom={setZoom}
+                onAssign={async (run, sid) => {
+                  const start = nextNumber(sid);
+                  await patch(run.map((p) => p.id), run.map((_, i) => ({ student_id: sid, kind: "answer", template_page_number: start + i, flags: [] as string[] })));
+                  const added = run.map((p, i) => ({ ...p, student_id: sid, kind: "answer", template_page_number: start + i }));
+                  void sortByQuestion(sid, [...(groups.get(sid) ?? []), ...added], true);
+                }} />
+            : <div className="flex flex-wrap gap-3">{unassigned.map((p) => thumb(p, null))}</div>}
         </div>
       )}
 
@@ -223,12 +241,13 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
                 <div className="flex flex-wrap gap-3">{list.map((p) => thumb(p, sid))}</div>
               </SortableContext>
             </DndContext>
-            {paper.layout_mode === "template" && <CropPreview studentId={sid} pages={list} questions={questions} regions={regions} paper={paper} paperPages={paperPages} reopened={reopenBlankKeys} onReopen={(key) => setReopenBlankKeys((old) => new Set(old).add(key))} />}
+            {paper.layout_mode === "template" && <CropPreview studentId={sid} pages={list} questions={questions} regions={regions} paper={paper} paperPages={paperPages} markedByTeacher={assessment.marked_by_teacher} reopened={reopenBlankKeys} onReopen={(key) => setReopenBlankKeys((old) => new Set(old).add(key))} />}
           </div>
         );
       })}
 
-      {pages.some((p) => p.flags.includes("other_assessment")) && <p className="text-sm text-destructive">Some pages belong to a different assessment. They are in Unassigned.</p>}
+      {pages.some((p) => p.flags.includes("printed_for_other_assessment")) && <p className="text-sm text-muted-foreground">Some sheets were printed for another assessment of this class, so they have been given to the student named on them. Check they are this test.</p>}
+      {pages.some((p) => p.flags.includes("other_assessment")) && <p className="text-sm text-destructive">Some sheets are for students who are not in this class. They are in Unassigned.</p>}
 
       {missing.length > 0 && (
         <div className="rounded-lg border bg-card p-4 text-sm">
@@ -269,7 +288,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   );
 }
 
-function CropPreview({ studentId, pages, questions, regions, paper, paperPages, reopened, onReopen }: { studentId: string; pages: Page[]; questions: Question[]; regions: Region[]; paper: Paper; paperPages: PaperPage[]; reopened: Set<string>; onReopen: (key: string) => void }) {
+function CropPreview({ studentId, pages, questions, regions, paper, paperPages, reopened, onReopen, markedByTeacher }: { studentId: string; pages: Page[]; questions: Question[]; regions: Region[]; paper: Paper; paperPages: PaperPage[]; reopened: Set<string>; onReopen: (key: string) => void; markedByTeacher: boolean }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<import("@/lib/answer-crops.browser").CropPreview[]>([]);
   const [loading, setLoading] = useState(false);
@@ -278,11 +297,11 @@ function CropPreview({ studentId, pages, questions, regions, paper, paperPages, 
     if (!open) return;
     let live = true;
     setLoading(true); setError("");
-    import("@/lib/answer-crops.browser").then((m) => m.previewAnswerCrops({ pages, questions, regions, paper, paperPages })).then((crops) => {
+    import("@/lib/answer-crops.browser").then((m) => m.previewAnswerCrops({ pages, questions, regions, paper, paperPages, markedByTeacher })).then((crops) => {
       if (live) setItems(crops); else crops.forEach((c) => URL.revokeObjectURL(c.url));
     }).catch((e) => { if (live) setError(e instanceof Error ? e.message : "Couldn't preview crops"); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; setItems((old) => { old.forEach((c) => URL.revokeObjectURL(c.url)); return []; }); };
-  }, [open, pages, questions, regions, paper, paperPages]);
+  }, [open, pages, questions, regions, paper, paperPages, markedByTeacher]);
   return <details className="mt-4 border-t pt-3" onToggle={(e) => setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer text-sm font-medium">Answer crops labelled by question</summary>
     {open && <div className="mt-3">
@@ -306,13 +325,14 @@ function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, on
   const [num, setNum] = useState(String(p.template_page_number ?? ""));
   useEffect(() => setNum(String(p.template_page_number ?? "")), [p.template_page_number]);
   const label = p.kind === "cover" ? "Cover" : p.kind === "blank" ? "Blank" : p.kind === "extra" ? "Extra" : null;
-  const flag = p.flags.includes("other_assessment") ? "Other assessment" : p.flags.includes("unknown_student") ? "Unknown student" : p.flags.includes("possible_spread") ? "Two-page spread" : p.flags.includes("cleanup_failed") ? "Clean-up needed" : null;
+  const flag = p.flags.includes("other_assessment") ? "Not this class" : p.flags.includes("unknown_student") ? "Unknown student" : p.flags.includes("possible_spread") ? "Two-page spread" : p.flags.includes("cleanup_failed") ? "Clean-up needed" : null;
   return (
     <div ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }} className="w-28">
       <div className="relative overflow-hidden rounded border bg-muted touch-none" {...sortable.attributes} {...sortable.listeners}>
         {p.thumbUrl ? <img src={p.thumbUrl} alt={`Scan page ${p.page_index + 1}`} className="block aspect-[1/1.414] w-full object-cover object-top" loading="lazy" draggable={false} /> : <div className="aspect-[1/1.414]" />}
         <button className="absolute right-1 top-1 rounded bg-background/90 p-1" aria-label="Zoom" onPointerDown={(e) => e.stopPropagation()} onClick={onZoom}><ZoomIn className="h-3.5 w-3.5" /></button>
         {flag && <span className="absolute bottom-1 left-1 rounded bg-destructive px-1 text-[10px] text-destructive-foreground">{flag}</span>}
+        {!flag && p.flags.includes("printed_for_other_assessment") && <span className="absolute bottom-1 left-1 rounded bg-background/90 px-1 text-[10px]" title="Printed for another assessment of this class">Earlier print</span>}
       </div>
       <div className="mt-1 flex items-center gap-1">
         {label ? <span className="flex-1 text-xs text-muted-foreground">{label}</span> : (

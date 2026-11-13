@@ -2,6 +2,7 @@ import { callModel } from "../ai/call-model.server";
 import { PAPER_MODELS } from "../ai/profiles";
 import { expandSchemeSchema, type ExpandScheme } from "../ai/schemas";
 import { mergeGuidance } from "../scheme-merge";
+import { examinerNotesFor } from "../examiner-notes";
 import type { JobContext } from "./types";
 import { JobCancelledError, watchCancellation } from "./cancellation";
 
@@ -12,6 +13,7 @@ For each question return:
 - reject: up to 6 plausible near-miss answers that should NOT earn marks (vague, everyday, ambiguous or wrong physics), each followed by a short reason in brackets
 - keywords: the precise scientific terms an examiner expects, essential ones first
 Never contradict the mark scheme's own allow / ignore / do not accept notes. Do not invent new marking points.
+Where a question has examiner_notes (what exam board examiners credited and refused on this topic in past series), use them to choose accept and reject wordings, as long as they fit this mark scheme.
 ${focus}
 Return only JSON: {"questions":[{"number":"","concept":"","accept":[],"reject":[],"keywords":[]}]}
 
@@ -30,12 +32,12 @@ export async function expandScheme({ admin, job }: JobContext) {
   const { data: paper } = await admin.from("papers").select("board").eq("id", job.paper_id).single();
   const { data: qs } = await admin
     .from("questions")
-    .select("id, number, max_marks, type, question_text, mark_scheme")
+    .select("id, number, max_marks, type, question_text, mark_scheme, topic")
     .eq("paper_id", job.paper_id)
     .order("order_index");
   if (!qs?.length) throw new Error("This paper has no questions yet");
   const board = paper?.board ?? "GCSE";
-  const qJson = JSON.stringify(qs.map(({ id: _id, ...q }) => q));
+  const qJson = JSON.stringify(qs.map(({ id: _id, ...q }) => { const notes = examinerNotesFor(q); return notes.length ? { ...q, examiner_notes: notes } : q; }));
 
   const run = (role: "expandA" | "expandB", focus: string) =>
     callModel({

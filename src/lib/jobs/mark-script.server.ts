@@ -15,12 +15,13 @@ import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
 import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict, marksDiffer } from "../resolveMarks";
 import { image } from "./read-page.server";
+import { examinerNotesFor } from "../examiner-notes";
 import { DIFFERS_REASON, marksDifferALot, NOT_READ_REASON } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
 
 const norm = (s: string) => s.replace(/[\s()]/g, "").toLowerCase();
 
-interface Q { id: string; number: string; max_marks: number; type: string | null; question_text: string; mark_scheme: string }
+interface Q { id: string; number: string; max_marks: number; type: string | null; question_text: string; mark_scheme: string; topic: string | null }
 interface Ans { id: string; question_id: string; transcription: string; reading_status: string; reading_flags: string[]; teacher_marks: number | null; teacher_marks_status: string | null; marks: number | null; exam_marks: number | null; reason: string | null; needs_review: boolean; calc_check: string }
 interface Ctx { scriptId: string; teacherId: string; board: string; rigour: Rigour; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
 
@@ -29,7 +30,7 @@ async function load(admin: Admin, scriptId: string): Promise<Ctx> {
   const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board), classes(rigour))").eq("id", scriptId).single();
   const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null }; classes: { rigour: string } } | null;
   if (!s || !a) throw new Error("Script not found");
-  const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme").eq("paper_id", a.paper_id).order("order_index");
+  const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme, topic").eq("paper_id", a.paper_id).order("order_index");
   if (!qs?.length) throw new Error("The paper has no questions");
   const [{ data: ans }, { data: g }] = await Promise.all([
     admin.from("answers").select("id, question_id, transcription, reading_status, reading_flags, teacher_marks, teacher_marks_status, marks, exam_marks, reason, needs_review, calc_check").eq("script_id", scriptId),
@@ -109,7 +110,9 @@ function autoDecisions(questions: Q[], answers: Map<string, Ans>) {
 function guidance(c: Ctx, questions: Q[]) {
   return questions.map((q) => {
     const g = c.guide.get(q.id);
-    return { number: q.number, max_marks: q.max_marks, type: q.type, question_text: q.question_text, mark_scheme: q.mark_scheme, idea_rewarded: g?.concept ?? "", also_accept: g?.accept ?? [], do_not_accept: g?.reject ?? [], key_words: g?.keywords ?? [], guidance_approved: !!g?.approved };
+    // What exam board examiners say about this topic. It depends on the question only, so the cached opening is unchanged per script.
+    const notes = examinerNotesFor(q);
+    return { number: q.number, max_marks: q.max_marks, type: q.type, question_text: q.question_text, mark_scheme: q.mark_scheme, idea_rewarded: g?.concept ?? "", also_accept: g?.accept ?? [], do_not_accept: g?.reject ?? [], key_words: g?.keywords ?? [], guidance_approved: !!g?.approved, ...(notes.length ? { examiner_notes: notes } : {}) };
   });
 }
 

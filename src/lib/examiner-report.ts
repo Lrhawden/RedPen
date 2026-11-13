@@ -8,8 +8,9 @@
  */
 import { z } from "zod";
 import { examMark } from "./analysis";
+import { examinerNotesFor } from "./examiner-notes";
 
-export interface ReportQuestion { id: string; number: string; max_marks: number; type?: string | null; question_text: string; mark_scheme: string }
+export interface ReportQuestion { id: string; number: string; max_marks: number; type?: string | null; question_text: string; mark_scheme: string; topic?: string | null }
 export interface ReportAnswer {
   question_id: string;
   marks: number | null;
@@ -41,6 +42,8 @@ export interface ReportInputQuestion {
   stats: QuestionStats;
   marker_reasons: string[];
   sample_answers: { marks: number; answer: string }[];
+  /** What exam board examiners report students nationally getting wrong on this topic (examiner-notes.ts). */
+  national_notes?: string[];
 }
 
 const clip = (t: string, n: number) => { const s = t.replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
@@ -98,6 +101,7 @@ export function reportInput(questions: ReportQuestion[], answers: ReportAnswer[]
       stats: questionStats(q, mine, rigour),
       marker_reasons: commonReasons(q, mine, rigour),
       sample_answers: sampleAnswers(q, mine, rigour),
+      ...((n) => (n.length ? { national_notes: n } : {}))(examinerNotesFor(q)),
     };
   });
 }

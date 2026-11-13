@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PageHeader } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
@@ -32,6 +33,7 @@ function Settings() {
     retention_days: String(p.retention_days),
     marking_style: p.marking_style ?? "",
   });
+  const [readNames, setReadNames] = useState(p.read_names_with_ai === true);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -49,6 +51,7 @@ function Settings() {
       monthly_credit_limit: creditLimit,
       retention_days: days,
       marking_style: form.marking_style.trim(),
+      read_names_with_ai: readNames,
     }).eq("id", p.id);
     setBusy(false);
     if (error) { toast.error("Couldn't save settings."); return; }
@@ -95,6 +98,14 @@ function Settings() {
           <p className="text-sm text-muted-foreground">For tests you mark yourself before scanning. Describe how you mark, so your marks can be read off the page. Each time you correct a mark that was read wrongly, it is remembered for next time.</p>
           <Textarea id="ms" rows={4} value={form.marking_style} onChange={(e) => set("marking_style")(e.target.value)} placeholder="For example: I mark in red. Each tick is one mark. I write the total for each question part in the right margin and circle it. A cross on its own means no marks." />
           <MarkingExamples />
+        </section>
+        <section className="paper grid gap-3 p-6">
+          <h2 className="text-lg font-medium">Sorting scans by name</h2>
+          <p className="text-sm text-muted-foreground">Papers not printed by Test-Marking are sorted by name on the split check: you name each paper from a close-up of the top of its front page. That close-up never leaves your browser.</p>
+          <label className="flex items-start gap-3 text-sm">
+            <Switch checked={readNames} onCheckedChange={setReadNames} className="mt-0.5" />
+            <span><span className="font-medium">Suggest names with AI</span> (off by default). The top strip of each front page is sent to the AI to read the handwritten name, and the app suggests the matching student for you to confirm. Your class list is never sent, the image is not kept, and nothing is assigned until you choose. Check with your school's data protection officer before turning this on: it means students' names are sent to Anthropic.</span>
+          </label>
         </section>
         <div><Button disabled={busy}>Save settings</Button></div>
       </form>

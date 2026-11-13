@@ -56,6 +56,8 @@ export const MARKING_MODELS = {
   teacherMarkedExtended: CLAUDE.sonnet,
   /** When a teacher settles a mark, finds other answers to that question that make the same point. */
   similarAnswers: CLAUDE.haiku,
+  /** Reads the handwritten name on a front page, only when the teacher has turned on AI name reading. */
+  nameReader: CLAUDE.haiku,
 } as const satisfies Record<string, ClaudeModel>;
 export type MarkingJob = keyof typeof MARKING_MODELS;
 

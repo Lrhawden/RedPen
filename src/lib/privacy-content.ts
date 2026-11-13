@@ -8,6 +8,7 @@ export const PRIVACY_SECTIONS: Section[] = [
     "Class lists (student names, optional candidate numbers and optional reading ages) so scripts can be matched to students and returned. A reading age, if set, is sent with the student's feedback request, without their name, so feedback is written in language they can read.",
     "Scans of students' written answers, cut into per-question images for template papers or overlapping page sections for answer booklets, so the handwriting can be read and marked.",
     "Transcriptions, marks, feedback and teacher corrections, so teachers can review marking and return feedback.",
+    "Only if a teacher turns on 'Suggest names with AI' in Settings (off by default): the top strip of a scanned front page is sent to the AI to read the handwritten name, so the app can suggest which student a paper not printed by Test-Marking belongs to. The class list is never sent, the strip is not stored, and the teacher confirms every match.",
     "When a teacher settles a mark, other students' answers to the same question (never their names) may be compared with it by an AI check, so the same mark can be offered for the same answer.",
     "Class examiner reports, if a teacher asks for one: the class's marks per question, the markers' reasons and a few anonymous sample answers are sent, without any names, so the report can describe how the class did.",
     "For tests a teacher has already marked by hand: the teacher's own marks as read from the scans, the teacher's description of how they mark, and short descriptions of marks they corrected (never the student's words), so their marks can be read reliably on later tests.",
@@ -21,7 +22,7 @@ export const PRIVACY_SECTIONS: Section[] = [
     "Hosting region: to be confirmed with the operator before use with real student data.",
   ] },
   { title: "Student names and AI", items: [
-    "Class lists and student identity fields are not included in AI requests. Test-Marking-generated identity bands are removed from the page sections sent for reading. Pages not printed by Test-Marking are sent whole, so a page that shows a student's name must be left out or have the name covered before it is uploaded. Template regions must exclude identity boxes.",
+    "Class lists and student identity fields are not included in AI requests. The one exception is opt-in: a teacher who turns on 'Suggest names with AI' sends the top strip of front pages so the handwritten name can be read; the class list itself is still never sent. Test-Marking-generated identity bands are removed from the page sections sent for reading. Pages not printed by Test-Marking are sent whole, so a page that shows a student's name must be left out or have the name covered before it is uploaded. Template regions must exclude identity boxes.",
     "A name written inside an answer area, or anywhere on a page not printed by Test-Marking, could still be visible to the AI. Teachers must check pages for personal details before processing. Readers are instructed not to copy personal details, and matching student names are removed from returned transcriptions before saving.",
     "No images, transcriptions or prompts are written to logs. Only usage figures (tokens, time, cost) are recorded.",
   ] },
