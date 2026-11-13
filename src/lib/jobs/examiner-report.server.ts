@@ -15,6 +15,7 @@ For each question return:
 Also return:
 - overview: two or three sentences on the class's overall performance and the main pattern across the paper.
 - next_steps: three to five short points, most important first, on what to teach or practise next with this class.
+Where a question has national_notes (what exam board examiners have reported about students nationally on this topic), say briefly in errors whether this class shares that pattern, but only when the markers' reasons or sample answers show it.
 Write in plain British English for a teacher. Be brief and specific: no padding, no praise words such as "excellent", no markdown. Never invent figures or answers that are not given. Never mention or guess any student's identity.
 Return only JSON: {"overview":"","questions":[{"number":"","summary":"","did_well":"","errors":"","teaching":""}],"next_steps":[""]}
 
@@ -30,7 +31,7 @@ export async function examinerReport({ admin, job }: JobContext) {
   const meta = a as unknown as { papers: { board: string | null } | null; classes: { rigour: string } | null };
   const rigour = rigourOf(meta.classes?.rigour);
   const [{ data: questions }, { data: scripts }] = await Promise.all([
-    admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme").eq("paper_id", a.paper_id).order("order_index"),
+    admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme, topic").eq("paper_id", a.paper_id).order("order_index"),
     admin.from("scripts").select("id").eq("assessment_id", a.id).in("status", ["marked", "reviewed"]),
   ]);
   if (!questions?.length) throw new Error("The paper has no questions");
