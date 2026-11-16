@@ -67,7 +67,7 @@ function measureLines(bmp: ImageBitmap): number | null {
 type Style = "normal" | "bold";
 type CodeMap = Record<number, number>;
 /** Measures, wraps and draws text in the paper font, with the fallback font for symbols it lacks (pdf-text.ts). */
-function pen(doc: JsPDF) {
+export function pen(doc: JsPDF) {
   const maps: Partial<Record<Style, CodeMap>> = {};
   const runs = (text: string, style: Style) => {
     const map = (maps[style] ??= (doc.setFont(PAPER_FONT, style).getFont() as unknown as { metadata?: { cmap?: { unicode?: { codeMap?: CodeMap } } } }).metadata?.cmap?.unicode?.codeMap ?? {});
@@ -75,6 +75,7 @@ function pen(doc: JsPDF) {
   };
   const width = (text: string, style: Style = "normal") => runs(text, style).reduce((n, r) => { doc.setFont(r.main ? PAPER_FONT : PDF_FONT, style); return n + doc.getTextWidth(r.text); }, 0);
   return {
+    width,
     size: (pt: number) => { doc.setFontSize(pt); },
     wrap: (text: string, maxW: number, style: Style = "normal") => wrapText(text, maxW, (x) => width(x, style)),
     text: (text: string, x: number, y: number, style: Style = "normal", align: "left" | "right" = "left") => {
@@ -188,7 +189,7 @@ export async function loadAuthor(): Promise<string> {
 }
 
 /** Sets the details shown under File, Info and returns the finished file. */
-function finish(doc: JsPDF, title: string, author: string | undefined): Uint8Array {
+export function finish(doc: JsPDF, title: string, author: string | undefined): Uint8Array {
   doc.setProperties({ title, creator: APP_NAME, ...(author ? { author } : {}) });
   return setPdfProducer(new Uint8Array(doc.output("arraybuffer")), PRODUCER_NAME);
 }

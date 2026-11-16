@@ -113,6 +113,9 @@ export function Analysis({ assessmentId, feedbackParts, title, className, rigour
 }
 
 function MarkedPapers({ assessmentId, feedbackParts, title, className, students, questions, maxMarks, fname }: { assessmentId: string; feedbackParts: string[]; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; fname: string }) {
+  // "Concise" is one page per student (concise.ts); "full" is every question with the student's answer.
+  const [version, setVersion] = useState("concise");
+  const [classAverage, setClassAverage] = useState(true);
   const [perStudent, setPerStudent] = useState("combined");
   const [feedbackOnly, setFeedbackOnly] = useState(false);
   const [attach, setAttach] = useState(false);
@@ -125,24 +128,58 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       const scripts = await m.loadScripts(assessmentId, students);
       if (!scripts.length) { toast.error("No marked scripts yet."); return; }
       const author = await m.loadAuthor().catch(() => "");
+      if (version === "concise") {
+        const { conciseSheets } = await import("@/lib/concise.browser");
+        const sheets = await conciseSheets({ title, className, questions, author }, scripts, { showClassAverage: classAverage }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
+        if (sheets.combined) download(`${fname} student sheets.pdf`, sheets.combined);
+        else await downloadZip(`${fname} student sheets.zip`, sheets.perStudent);
+        return;
+      }
       const out = await m.markedPapers({ title, className, questions, maxMarks, author, feedbackParts }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
       if (out.combined) download(`${fname} marked papers.pdf`, out.combined);
       else await downloadZip(`${fname} marked papers.zip`, out.perStudent);
     } catch { toast.error("Couldn't make the marked papers."); }
     finally { setBusy(null); }
   }
+  // The class report takes its "what went wrong" and "teach" wording from the examiner report, when one has been written.
+  async function classReport() {
+    setBusy("Making the class report…");
+    try {
+      const m = await import("@/lib/marked-papers.browser");
+      const [{ conciseReport }, { download }, { readReport }] = await Promise.all([import("@/lib/concise.browser"), import("@/lib/printables.browser"), import("@/lib/examiner-report")]);
+      const scripts = await m.loadScripts(assessmentId, students);
+      if (!scripts.length) { toast.error("No marked scripts yet."); return; }
+      const { data: row } = await supabase.from("examiner_reports").select("content").eq("assessment_id", assessmentId).maybeSingle();
+      const report = readReport(row?.content);
+      const words = new Map((report?.questions ?? []).map((q) => [q.number, { errors: q.errors, teaching: q.teaching }]));
+      const author = await m.loadAuthor().catch(() => "");
+      download(`${fname} class report.pdf`, await conciseReport({ title, className, questions, author }, scripts, words, report?.next_steps ?? []));
+    } catch { toast.error("Couldn't make the class report."); }
+    finally { setBusy(null); }
+  }
   return (
     <section className="grid gap-3 rounded-lg border bg-card p-4">
       <h2 className="text-lg font-medium">Marked papers</h2>
+      <RadioGroup value={version} onValueChange={setVersion} className="flex flex-wrap gap-4">
+        <div className="flex items-center gap-2"><RadioGroupItem value="concise" id="mp-v-c" /><Label htmlFor="mp-v-c">Concise: one page per student, with marks by topic and three questions to fix</Label></div>
+        <div className="flex items-center gap-2"><RadioGroupItem value="full" id="mp-v-f" /><Label htmlFor="mp-v-f">Full: every question with the student's answer</Label></div>
+      </RadioGroup>
       <RadioGroup value={perStudent} onValueChange={setPerStudent} className="flex flex-wrap gap-4">
         <div className="flex items-center gap-2"><RadioGroupItem value="combined" id="mp-c" /><Label htmlFor="mp-c">One PDF for the class</Label></div>
         <div className="flex items-center gap-2"><RadioGroupItem value="zip" id="mp-z" /><Label htmlFor="mp-z">ZIP, one PDF per student</Label></div>
       </RadioGroup>
-      <div className="flex flex-wrap gap-4">
-        <div className="flex items-center gap-2"><Checkbox id="mp-f" checked={feedbackOnly} onCheckedChange={(v) => setFeedbackOnly(!!v)} /><Label htmlFor="mp-f">Feedback only (hide marks)</Label></div>
-        <div className="flex items-center gap-2"><Checkbox id="mp-a" checked={attach} onCheckedChange={(v) => setAttach(!!v)} /><Label htmlFor="mp-a">Attach original pages at the end</Label></div>
+      {version === "concise" ? (
+        <div className="flex items-center gap-2"><Checkbox id="mp-avg" checked={classAverage} onCheckedChange={(v) => setClassAverage(!!v)} /><Label htmlFor="mp-avg">Show the class average beside each student's marks</Label></div>
+      ) : (
+        <div className="flex flex-wrap gap-4">
+          <div className="flex items-center gap-2"><Checkbox id="mp-f" checked={feedbackOnly} onCheckedChange={(v) => setFeedbackOnly(!!v)} /><Label htmlFor="mp-f">Feedback only (hide marks)</Label></div>
+          <div className="flex items-center gap-2"><Checkbox id="mp-a" checked={attach} onCheckedChange={(v) => setAttach(!!v)} /><Label htmlFor="mp-a">Attach original pages at the end</Label></div>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={make} disabled={!!busy}><FileText className="h-4 w-4" />{busy ?? (version === "concise" ? "Download student sheets" : "Download marked papers")}</Button>
+        <Button variant="outline" onClick={classReport} disabled={!!busy} title="The whole class on one grid, then the questions to go over and who lost marks on them. Names are worked out in your browser and are not sent anywhere.">Download class report</Button>
       </div>
-      <div><Button onClick={make} disabled={!!busy}><FileText className="h-4 w-4" />{busy ?? "Download marked papers"}</Button></div>
     </section>
   );
 }
