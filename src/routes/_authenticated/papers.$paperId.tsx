@@ -221,7 +221,7 @@ function PaperDetail() {
             <TabsTrigger value="regions">Answer regions{paper.layout_mode === "template" && questions.some((q) => !regionCounts.get(q.id)) ? " •" : ""}</TabsTrigger>
           </TabsList>
           <TabsContent value="key">
-            <AnswerKey questions={questions} guidance={gByQ} onScheme={(q, mark_scheme) => saveQ(q, { mark_scheme })} onGuidance={saveKeyG} />
+            <AnswerKey questions={questions} guidance={gByQ} onSave={saveQ} onGuidance={saveKeyG} />
           </TabsContent>
           <TabsContent value="regions">
             <RadioGroup value={paper.layout_mode} onValueChange={setLayout} className="mb-4 flex flex-wrap gap-4">
