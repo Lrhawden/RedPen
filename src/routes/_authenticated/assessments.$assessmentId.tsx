@@ -25,6 +25,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useKeepWorking } from "@/hooks/use-keep-working";
+import { openUpload } from "@/lib/upload-group";
 import { assessmentQuery, batchesQuery, pagesQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Batch } from "@/lib/data";
 
 export const Route = createFileRoute("/_authenticated/assessments/$assessmentId")({
@@ -67,6 +69,8 @@ function AssessmentPage() {
   const [progress, setProgress] = useState<Record<string, { done: number; total: number | null }>>({});
   const [open, setOpen] = useState<string | null>(null);
   useBatchesRealtime([["batches", assessmentId]]);
+  // Sorting runs in this tab: warn before it is closed, and keep the screen awake.
+  useKeepWorking(Object.keys(progress).length > 0, "Pages are still being sorted in this tab. If you leave now, sorting stops and has to be started again.");
   const started = useRef(false);
   useEffect(() => {
     if (started.current || !search.process) return;
@@ -77,12 +81,12 @@ function AssessmentPage() {
   const emailed = batches.filter((b) => b.source === "email" && b.status === "received" && !progress[b.id]);
   const paper = a.papers;
 
-  async function process(b: Batch, reprocess = resumeMustReprocess(b)) {
+  async function process(b: Batch, reprocess = resumeMustReprocess(b), append?: string[]) {
     setProgress((p) => ({ ...p, [b.id]: { done: 0, total: null } }));
     if (reprocess && open === b.id) setOpen(null);
     try {
       const { processBatch } = await import("@/lib/scan-process.browser");
-      await processBatch(b, new Set(students.map((s) => s.id)), (done, total) => setProgress((p) => ({ ...p, [b.id]: { done, total } })), { reprocess });
+      await processBatch(b, new Set(students.map((s) => s.id)), (done, total) => setProgress((p) => ({ ...p, [b.id]: { done, total } })), { reprocess, ...(append ? { append } : {}) });
       setOpen(b.id);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't sort the pages."); }
     finally {
@@ -151,7 +155,11 @@ function AssessmentPage() {
           <section className="grid gap-3">
             <h2 className="text-lg font-medium">Upload scans</h2>
             {emailed.map((b) => <NewScanBanner key={b.id} onProcess={() => process(b)} />)}
-            <ScanUpload assessment={a} onUploaded={async (id) => {
+            <ScanUpload assessment={a} openBatch={openUpload(batches, (b) => !!progress[b.id])} onAppended={async (id, paths) => {
+              const { data } = await qc.fetchQuery({ ...batchesQuery(assessmentId), staleTime: 0 }).then((d) => ({ data: d }));
+              const b = data.find((x) => x.id === id);
+              if (b) void process(b, false, paths);
+            }} onUploaded={async (id) => {
               const { data } = await qc.fetchQuery({ ...batchesQuery(assessmentId), staleTime: 0 }).then((d) => ({ data: d }));
               const b = data.find((x) => x.id === id);
               if (b) void process(b);

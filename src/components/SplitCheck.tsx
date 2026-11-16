@@ -23,6 +23,9 @@ import { estimateClassSet } from "@/lib/cost-estimate";
 import { isExtendedAnswer } from "@/lib/question-depth";
 import { budgetLevel } from "@/lib/budget";
 import type { StampCorner } from "@/lib/stamp";
+import type { BatchPage } from "@/lib/data";
+import { combinePages } from "@/lib/upload-group";
+import { useKeepWorking } from "@/hooks/use-keep-working";
 
  type Page = Awaited<ReturnType<ReturnType<typeof batchPagesQuery>["queryFn"] & {}>>[number];
 const ANSWER = new Set(["personalised", "answer"]);
@@ -45,6 +48,9 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const getBudget = useServerFn(budgetStatus);
   const sortPages = useServerFn(sortPagesByQuestion);
   const [sorting, setSorting] = useState<string | null>(null);
+  // Students who already have pages from an earlier upload: the teacher adds these pages to theirs, or replaces them.
+  const [earlier, setEarlier] = useState<Map<string, BatchPage[]> | null>(null);
+  useKeepWorking(!!busy, "The split is still being confirmed in this tab. If you leave now, it stops and you will need to confirm again.");
   const [costCheck, setCostCheck] = useState<{ estimate: ReturnType<typeof estimateClassSet>; monthly: { spent: number; limit: number | null } } | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }));
   const expected = paper.layout_mode === "template" ? paperPages.length || null : null;
@@ -160,13 +166,44 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     finally { setBusy(null); }
   }
 
-  async function startMarking() {
+  /** Pages from other uploads already in these students' scripts, by student. */
+  async function pagesFromEarlierUploads(): Promise<Map<string, BatchPage[]>> {
+    const ids = [...groups.keys()];
+    const out = new Map<string, BatchPage[]>();
+    if (!ids.length) return out;
+    const { data, error } = await supabase.from("script_pages").select("scripts!inner(student_id, assessment_id), batch_pages!inner(*)")
+      .eq("scripts.assessment_id", assessment.id).in("scripts.student_id", ids).neq("batch_pages.batch_id", batch.id);
+    if (error) throw new Error("Couldn't check for earlier uploads.");
+    for (const row of data ?? []) {
+      const sid = (row.scripts as unknown as { student_id: string }).student_id;
+      const page = row.batch_pages as unknown as BatchPage;
+      out.set(sid, [...(out.get(sid) ?? []), page]);
+    }
+    return out;
+  }
+
+  /**
+   * Confirms the split. A student who already has pages from an earlier upload is asked about first:
+   * "add" keeps their earlier pages and adds these (a page scanned again replaces its earlier copy), and
+   * "replace" makes these pages their whole paper (a rescan). Either way that student's paper is read and
+   * marked again.
+   */
+  async function startMarking(choice?: "add" | "replace") {
     setBusy("Starting…");
     try {
+      let list: BatchPage[] = pages;
+      if (!choice) {
+        const found = await pagesFromEarlierUploads();
+        if (found.size) { setEarlier(found); return; }
+      } else if (choice === "add" && earlier) {
+        list = [...pages.filter((p) => !p.student_id || !earlier.has(p.student_id))];
+        for (const [sid, before] of earlier) list.push(...combinePages(before, pages.filter((p) => p.student_id === sid)));
+      }
+      setEarlier(null);
       const { confirmSplit } = await import("@/lib/split-confirm.browser");
-      const r = await confirmSplit({ assessment, paper, batch, pages, questions, regions, paperPages, reopenBlankKeys, enqueue: (jobs) => enqueue({ data: { assessmentId: assessment.id, jobs } }), onProgress: setBusy });
+      const r = await confirmSplit({ assessment, paper, batch, pages: list, questions, regions, paperPages, reopenBlankKeys, enqueue: (jobs) => enqueue({ data: { assessmentId: assessment.id, jobs } }), onProgress: setBusy });
       void kick().catch(() => console.warn("Worker will start on the next scheduled check"));
-      toast.success(`${r.scripts} script${r.scripts === 1 ? "" : "s"} ready for reading`);
+      toast.success(`${r.scripts} script${r.scripts === 1 ? " is" : "s are"} being read and marked. That runs on the server, so you can close this tab.`, { duration: 10000 });
       qc.invalidateQueries({ queryKey: ["batches", assessment.id] });
       qc.invalidateQueries({ queryKey: ["scripts", assessment.id] });
     } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't start marking."); }
@@ -276,6 +313,26 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
         </details>
       )}
 
+      <Dialog open={!!earlier} onOpenChange={(o) => !o && setEarlier(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-2xl font-medium">Pages from an earlier upload</DialogTitle>
+            <DialogDescription>
+              {earlier && `${[...earlier.keys()].map(name).join(", ")} already ${earlier.size === 1 ? "has" : "have"} pages from an earlier upload.`}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2 text-sm">
+            <p><strong className="font-medium">Add these pages</strong> when the paper was split across scans: the earlier pages are kept, and a page scanned again replaces its earlier copy.</p>
+            <p><strong className="font-medium">Replace</strong> when the whole paper was scanned again: only these pages are used.</p>
+            <p className="text-muted-foreground">Either way, {earlier?.size === 1 ? "this paper is" : "these papers are"} read and marked again, and marks you set by hand on {earlier?.size === 1 ? "it" : "them"} are cleared.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEarlier(null)}>Back</Button>
+            <Button variant="outline" disabled={!!busy} onClick={() => void startMarking("replace")}>Replace</Button>
+            <Button disabled={!!busy} onClick={() => void startMarking("add")}>Add these pages</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={!!costCheck} onOpenChange={(o) => !o && setCostCheck(null)}>
         <DialogContent>
           <DialogHeader><DialogTitle>Confirm estimated marking cost</DialogTitle><DialogDescription>{groups.size} script{groups.size === 1 ? "" : "s"}</DialogDescription></DialogHeader>

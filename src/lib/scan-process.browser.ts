@@ -131,9 +131,12 @@ async function paperFor(batch: Batch): Promise<{ stampCorner: StampCorner; pages
 /**
  * Resumable: pages that already have batch_pages rows are skipped. With `reprocess`, every page is
  * done again in place instead (see batch-reprocess.ts for why rows are overwritten, not deleted).
+ * With `append`, only those files (already added to the upload's file_paths) are read, their pages
+ * numbered on after the upload's last page, and then every page of the upload is sorted again together,
+ * so a student whose paper runs across two files is put back together (upload-group.ts).
  */
-export async function processBatch(batch: Batch, studentIds: Set<string>, onProgress: (done: number, total: number | null) => void, opts: { reprocess?: boolean } = {}) {
-  if (opts.reprocess) {
+export async function processBatch(batch: Batch, studentIds: Set<string>, onProgress: (done: number, total: number | null) => void, opts: { reprocess?: boolean; append?: string[] } = {}) {
+  if (opts.reprocess || opts.append) {
     // A confirmation that stopped part-way leaves the upload unconfirmed with scripts already using its page images.
     const { data: used, error } = await supabase.from("script_pages").select("id, batch_pages!inner(batch_id)").eq("batch_pages.batch_id", batch.id).limit(1);
     if (error || used.length) throw new Error(REPROCESS_IN_USE_MESSAGE);
@@ -144,10 +147,12 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
     const { data: existing } = await supabase.from("batch_pages").select("page_index, image_path, thumb_path").eq("batch_id", batch.id);
     const written: string[] = [];
     const have = new Set(opts.reprocess ? [] : (existing ?? []).map((r) => r.page_index));
-    let sourceIndex = 0, pageIndex = 0;
-    for await (const { render, doubleSheet } of pageSources(batch.file_paths)) {
+    // Appended files carry on from the upload's last page; their sides get source numbers of their own too.
+    const start = opts.append ? Math.max(-1, ...(existing ?? []).map((r) => r.page_index)) + 1 : 0;
+    let sourceIndex = start, pageIndex = start;
+    for await (const { render, doubleSheet } of pageSources(opts.append ?? batch.file_paths)) {
       const source = sourceIndex++;
-      onProgress(source, null);
+      onProgress(source - start, null);
       const original = await render();
       const originalCtx = original.getContext("2d", { willReadFrequently: true })!;
       const originalData = originalCtx.getImageData(0, 0, original.width, original.height);
@@ -236,7 +241,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         if (error && error.code !== "23505") throw new Error("Couldn't save a page.");
       }
     }
-    onProgress(sourceIndex, sourceIndex);
+    onProgress(sourceIndex - start, sourceIndex - start);
     if (opts.reprocess) {
       // The files may now yield fewer pages than last time: drop the rows past the end. Their image paths are
       // cleared first, so deleting them queues nothing for removal (a page split by hand sits at a later
