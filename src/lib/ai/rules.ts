@@ -83,7 +83,7 @@ export const TEACHER_RULING_NOTE = "An also_accept or do_not_accept entry ending
 export function classNote(yearGroup: string | null | undefined): string {
   const year = Number((yearGroup ?? "").match(/\b(\d{1,2})\b/)?.[1]);
   if (!Number.isInteger(year) || year < 7 || year > 9) return "";
-  return `THIS CLASS: Year ${year} (key stage 3). This is a school test, not a GCSE paper, and its mark scheme is the school's own short list: each line gives the idea wanted, not the words required. Credit an answer that gives that idea in a Year ${year} student's own words. Do not ask for GCSE vocabulary or detail the mark scheme does not ask for. An answer that gives a different idea in similar words still does not score.`;
+  return `THIS CLASS: Year ${year} (key stage 3). This is a school test, not a GCSE paper, and its mark scheme is the school's own short list: each line gives the idea wanted, not the words required. Credit an answer that gives that idea in a Year ${year} student's own words. Do not ask for GCSE vocabulary or detail the mark scheme does not ask for. An answer that gives a different idea in similar words still does not score. None of this loosens formulae, symbols, equations, numbers or units: they must be exactly right, as the board rules say (MgO is not O₂).`;
 }
 
 export const boardRulesText = (board: string) => [...COMMON_RULES, ...(BOARD_RULES[board] ?? [])].map((r) => `- ${r}`).join("\n");

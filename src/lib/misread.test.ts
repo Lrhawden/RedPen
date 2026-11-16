@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { oneLetterApart, possibleMisread } from "./misread";
+import { lookAgain, oneLetterApart, possibleMisread } from "./misread";
 
 describe("oneLetterApart", () => {
   it("finds one changed, added, dropped or swapped letter", () => {
@@ -46,5 +46,33 @@ describe("possibleMisread", () => {
   });
   it("has nothing to say when the mark scheme has no words", () => {
     expect(possibleMisread("harm", ["21 (1)"])).toBeNull();
+  });
+});
+
+describe("lookAgain", () => {
+  const a = (transcription: string, reading_status = "single") => ({ transcription, reading_status });
+  it("asks for the image when writing was found but nothing was read", () => {
+    expect(lookAgain(a(""), ["rainbow"])).toBe("not_read");
+    expect(lookAgain(a("~~rainbw~~"), ["rainbow"])).toBe("not_read");
+  });
+  it("takes an empty reading as blank on a paper read as whole pages, where no ink check is made", () => {
+    expect(lookAgain(a(""), ["rainbow"], false)).toBeNull();
+  });
+  it("asks for the image of an answer that is one number or a letter or two", () => {
+    expect(lookAgain(a("4"), ["region 1/2"])).toBe("short");
+    expect(lookAgain(a("O"), ["O₂"])).toBe("short");
+    expect(lookAgain(a("C."), ["C"])).toBe("short");
+  });
+  it("asks for the image of a possible misread", () => {
+    expect(lookAgain(a("Harm-up"), ["warm up"])).toBe("misread");
+  });
+  it("leaves an ordinary reading alone", () => {
+    expect(lookAgain(a("magnesium oxide"), ["Magnesium Oxide"])).toBeNull();
+    expect(lookAgain(a("21 Nm"), ["21 Nm"])).toBeNull();
+  });
+  it("leaves alone a teacher's reading, an answer filed as blank and one not found", () => {
+    expect(lookAgain(a("", "teacher"), ["x"])).toBeNull();
+    expect(lookAgain(a("", "blank_auto"), ["x"])).toBeNull();
+    expect(lookAgain(a("", "not_found"), ["x"])).toBeNull();
   });
 });

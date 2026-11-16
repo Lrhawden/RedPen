@@ -18,6 +18,7 @@ describe("class note", () => {
     const { classNote } = await import("./rules");
     expect(classNote("8")).toMatch(/Year 8 \(key stage 3\)/);
     expect(classNote("Year 7")).toMatch(/Year 7/);
+    expect(classNote("8")).toMatch(/loosens formulae, symbols, equations, numbers or units/);
   });
   it("says nothing for GCSE classes or when the year is not known", async () => {
     const { classNote } = await import("./rules");

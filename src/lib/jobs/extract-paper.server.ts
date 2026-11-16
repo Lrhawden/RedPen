@@ -3,6 +3,8 @@ import { PAPER_MODELS } from "../ai/profiles";
 import { extractPaperSchema } from "../ai/schemas";
 import { cleanOptions, withCorrectOption, withOptions } from "../mcq-options";
 import type { JobContext } from "./types";
+import { questionKey } from "../question-number";
+import { carriedGuidance } from "../scheme-merge";
 
 const PROMPT = (board: string) => `You are setting up AI marking for a UK GCSE science exam paper (${board}). From the mark scheme and question paper provided, list every markable question part in paper order.
 For each part return:
@@ -87,6 +89,9 @@ export async function extractPaper({ admin, job }: JobContext) {
   const seen = new Set<string>();
   const qs = out.questions.filter((q) => (seen.has(q.number) ? false : (seen.add(q.number), true)));
 
+  // Setting a paper up again replaces its questions, and deleting them deletes their guidance. The
+  // wordings the teacher accepted or refused are carried to the question with the same number.
+  const { data: before } = await admin.from("questions").select("number, scheme_guidance(concept, accept, reject, keywords)").eq("paper_id", paper.id);
   await admin.from("questions").delete().eq("paper_id", paper.id);
   const { error: insErr } = await admin.from("questions").insert(
     qs.map((q, i) => {
@@ -108,6 +113,12 @@ export async function extractPaper({ admin, job }: JobContext) {
     }),
   );
   if (insErr) throw new Error("Couldn't save the questions");
+  const { data: after } = await admin.from("questions").select("id, number").eq("paper_id", paper.id);
+  const kept = carriedGuidance(
+    (before ?? []).map((q) => ({ key: questionKey(q.number), guidance: Array.isArray(q.scheme_guidance) ? q.scheme_guidance[0] ?? null : q.scheme_guidance })),
+    (after ?? []).map((q) => ({ id: q.id, key: questionKey(q.number) })),
+  );
+  if (kept.length) await admin.from("scheme_guidance").insert(kept.map((g) => ({ ...g, teacher_id: job.teacher_id, approved: false })));
   const total = qs.reduce((n, q) => n + q.max_marks, 0);
   await admin.from("papers").update({ total_marks: total, stated_total: out.stated_total }).eq("id", paper.id);
   if (paper.layout_mode === "template") {

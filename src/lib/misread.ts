@@ -56,3 +56,26 @@ export function possibleMisread(transcription: string, wanted: string[]): Misrea
   }
   return null;
 }
+
+/** The review flag on an answer area where writing was found but the reader returned nothing. */
+export const NOT_READ_REASON = "writing found but not read";
+
+/**
+ * Why a marker should read this answer from its image rather than trust the reading, or null.
+ * - "not_read": the ink check found writing in the answer area (it was not filed as blank), but the
+ *   reader returned nothing. A faint "rainbow" in light pencil was marked unattempted this way.
+ * - "short": the whole answer is one number or a letter or two. A 1 written with a flag on top was
+ *   read as 4; such an answer has no other words to show a misread.
+ * - "misread": a word one letter away from a word the mark scheme wants (possibleMisread).
+ * Not asked of a reading the teacher has checked, an answer filed as blank, or one not found.
+ * `inkChecked` is false on a paper read as whole pages, where no ink check is made, so an empty reading
+ * there is just a blank answer.
+ */
+export type LookReason = "not_read" | "short" | "misread";
+export function lookAgain(a: { transcription: string; reading_status: string }, wanted: string[], inkChecked = true): LookReason | null {
+  if (["teacher", "blank_auto", "not_found"].includes(a.reading_status)) return null;
+  const text = a.transcription.replace(/~~[^~]*~~/g, " ").trim();
+  if (!text) return inkChecked ? "not_read" : null;
+  if (/^[A-Za-z0-9]{1,2}[.)]?$/.test(text)) return "short";
+  return possibleMisread(text, wanted) ? "misread" : null;
+}

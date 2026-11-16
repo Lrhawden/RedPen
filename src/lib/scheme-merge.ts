@@ -34,3 +34,21 @@ export function mergeGuidance(existing: GuidanceParts | null, passes: GuidancePa
     keywords: unionCI(ex.keywords, ...passes.map((p) => p.keywords)),
   };
 }
+
+/**
+ * When a paper is set up again its questions are replaced, and their guidance with them. This pairs
+ * each new question with the old one of the same number (compared with questionKey) and returns the
+ * guidance to keep: the wordings accepted and refused, the key words and the idea rewarded. Questions
+ * whose old guidance was empty get none. Pure.
+ */
+export function carriedGuidance(
+  before: { key: string; guidance: GuidanceParts | null }[],
+  after: { id: string; key: string }[],
+): (GuidanceParts & { question_id: string })[] {
+  const old = new Map(before.filter((b) => b.guidance).map((b) => [b.key, b.guidance!]));
+  return after.flatMap((q) => {
+    const g = old.get(q.key);
+    if (!g || (!g.concept.trim() && !g.accept.length && !g.reject.length && !g.keywords.length)) return [];
+    return [{ question_id: q.id, concept: g.concept, accept: g.accept, reject: g.reject, keywords: g.keywords }];
+  });
+}

@@ -20,18 +20,18 @@ import { examinerNotesFor } from "../examiner-notes";
 import { DIFFERS_REASON, marksDifferALot, NOT_READ_REASON } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
 import { questionKey } from "../question-number";
-import { MISREAD_REASON, possibleMisread } from "../misread";
+import { lookAgain, MISREAD_REASON, NOT_READ_REASON as UNREAD_REASON, type LookReason } from "../misread";
 
 const norm = questionKey;
 
 interface Q { id: string; number: string; max_marks: number; type: string | null; question_text: string; mark_scheme: string; topic: string | null }
 interface Ans { id: string; question_id: string; transcription: string; reading_status: string; reading_flags: string[]; teacher_marks: number | null; teacher_marks_status: string | null; marks: number | null; exam_marks: number | null; reason: string | null; needs_review: boolean; calc_check: string }
-interface Ctx { scriptId: string; teacherId: string; board: string; paperTitle: string | null; rigour: Rigour; yearGroup: string | null; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
+interface Ctx { scriptId: string; teacherId: string; board: string; paperTitle: string | null; inkChecked: boolean; rigour: Rigour; yearGroup: string | null; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
 
 /** Loads everything marking needs. Student names are never loaded. */
 async function load(admin: Admin, scriptId: string): Promise<Ctx> {
-  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board, title), classes(rigour, year_group))").eq("id", scriptId).single();
-  const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null; title: string | null }; classes: { rigour: string; year_group?: string | null } } | null;
+  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board, title, layout_mode), classes(rigour, year_group))").eq("id", scriptId).single();
+  const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null; title: string | null; layout_mode: string | null }; classes: { rigour: string; year_group?: string | null } } | null;
   if (!s || !a) throw new Error("Script not found");
   const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme, topic").eq("paper_id", a.paper_id).order("order_index");
   if (!qs?.length) throw new Error("The paper has no questions");
@@ -40,7 +40,7 @@ async function load(admin: Admin, scriptId: string): Promise<Ctx> {
     admin.from("scheme_guidance").select("question_id, concept, accept, reject, keywords, approved").in("question_id", qs.map((q) => q.id)),
   ]);
   return {
-    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", paperTitle: a.papers.title, rigour: rigourOf(a.classes.rigour), yearGroup: a.classes.year_group ?? null, markedByTeacher: a.marked_by_teacher === true,
+    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", paperTitle: a.papers.title, inkChecked: a.papers.layout_mode !== "whole_page", rigour: rigourOf(a.classes.rigour), yearGroup: a.classes.year_group ?? null, markedByTeacher: a.marked_by_teacher === true,
     qs,
     ans: new Map((ans ?? []).map((x) => [x.question_id, x as Ans])),
     guide: new Map((g ?? []).map((x) => [x.question_id, x])),
@@ -53,17 +53,27 @@ const header = (c: Ctx) => { const cls = classNote(c.yearGroup); return `BOARD R
 const markedFromImage = (q: Q) => q.type === "graph_diagram" || q.type === "multiple_choice";
 
 /**
- * A written answer with a word one letter away from a word the mark scheme wants (misread.ts): the
- * reader may have misread the handwriting. Not asked of a reading the teacher has checked, nor of
- * answers that are marked from the image anyway.
+ * Why a marker should read this answer from its image (misread.ts): writing was found but nothing was
+ * read, the answer is a lone number or letter, or a word is one letter from a word the mark scheme
+ * wants. Tick-box and drawn answers are marked from the image anyway.
  */
-function maybeMisread(c: Ctx, q: Q): boolean {
+function looksAgain(c: Ctx, q: Q): LookReason | null {
   const a = c.ans.get(q.id);
-  if (!a || markedFromImage(q) || a.reading_status === "teacher") return false;
+  if (!a || markedFromImage(q)) return null;
   const g = c.guide.get(q.id);
-  return possibleMisread(a.transcription, [q.mark_scheme, ...guidanceWordings(g?.accept), ...(g?.keywords ?? [])]) != null;
+  return lookAgain(a, [q.mark_scheme, ...guidanceWordings(g?.accept), ...(g?.keywords ?? [])], c.inkChecked);
 }
-const MISREAD_IMAGE_NOTE = "For the questions that follow, a word in the reading is one letter away from a word in the mark scheme, so the reader may have misread the handwriting. Read the answer in the image yourself and mark what the student wrote. Do not read a word as the mark scheme's word unless the handwriting shows it.";
+const LOOK_NOTE: Record<LookReason, string> = {
+  not_read: "For the questions that follow, the scan shows writing in the answer space but the reader returned nothing, perhaps because it is faint. Read the answer in the image yourself and mark what the student wrote. Only if the image really shows no answer is it unattempted.",
+  short: "For the questions that follow, the answer is a single number or letter, which is easy to misread (a 1 with a flag can look like a 4, an O like a 0). Read it in the image yourself and mark what the student wrote.",
+  misread: "For the questions that follow, a word in the reading is one letter away from a word in the mark scheme, so the reader may have misread the handwriting. Read the answer in the image yourself and mark what the student wrote. Do not read a word as the mark scheme's word unless the handwriting shows it.",
+};
+/** The images for answers to read again, each group with its own note. */
+async function lookAgainCrops(admin: Admin, c: Ctx, scope: Q[]): Promise<Part[]> {
+  const parts: Part[] = [];
+  for (const reason of ["not_read", "short", "misread"] as const) parts.push(...await cropsFor(admin, c, scope.filter((q) => looksAgain(c, q) === reason).map((q) => q.id), LOOK_NOTE[reason]));
+  return parts;
+}
 
 async function cropsFor(admin: Admin, c: Ctx, questionIds: string[], note: string): Promise<Part[]> {
   if (!questionIds.length) return [];
@@ -94,7 +104,7 @@ function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; 
     // On a teacher-marked script, an answer whose teacher mark could not be read is the teacher's to settle.
     ...(c.markedByTeacher && a.teacher_marks == null && (a.teacher_marks_status === "unsure" || a.transcription.trim()) ? [NOT_READ_REASON] : []),
     // An answer that lost marks and may have been misread is the teacher's to look at.
-    ...(r.marks < q.max_marks && maybeMisread(c, q) ? [MISREAD_REASON] : [])];
+    ...(r.marks < q.max_marks && looksAgain(c, q) ? [looksAgain(c, q) === "not_read" ? UNREAD_REASON : MISREAD_REASON] : [])];
   return {
     marks: r.marks, exam_marks: r.exam_marks, reason: maxWords(r.reason, 25), agreement: r.agreement,
     verdict: verdictFor(r.marks, q.max_marks, a.transcription),
@@ -164,7 +174,7 @@ export async function markScript({ admin, job }: JobContext) {
     const transcripts = m.scope.map((q) => { const a = c.ans.get(q.id)!; return { number: q.number, student_wrote: a.transcription, reading: a.reading_status }; });
     const images = [
       ...await cropsFor(admin, c, m.scope.filter(markedFromImage).map((q) => q.id), "Images are attached for graph, diagram and tick-box questions. For those, the image is the answer."),
-      ...await cropsFor(admin, c, m.scope.filter((q) => maybeMisread(c, q)).map((q) => q.id), MISREAD_IMAGE_NOTE),
+      ...await lookAgainCrops(admin, c, m.scope),
     ];
     const suffix = scopedMarkingSuffix(ROLES[m.role], m.scope.map((q) => q.number), transcripts);
     const meta = await callModelMeta({
@@ -281,7 +291,7 @@ export async function referee({ admin, job }: JobContext) {
       return { number: q.number, max_marks: q.max_marks, student_wrote: a.transcription, reading: a.reading_status,
         markers: (passes ?? []).filter((p) => p.answer_id === a.id).map(({ answer_id: _a, ...p }) => p) };
     });
-    const images = await cropsFor(admin, c, disputed.filter((q) => markedFromImage(q) || maybeMisread(c, q) || ["unclear", "differ", "illegible"].includes(c.ans.get(q.id)!.reading_status)).map((q) => q.id), "Use the images to settle what was written or drawn, not what the student meant.");
+    const images = await cropsFor(admin, c, disputed.filter((q) => markedFromImage(q) || looksAgain(c, q) != null || ["unclear", "differ", "illegible"].includes(c.ans.get(q.id)!.reading_status)).map((q) => q.id), "Use the images to settle what was written or drawn, not what the student meant.");
     const shared = `${header(c)}
 ${PRECEDENCE}
 ${TRANSCRIPT_NOTE}

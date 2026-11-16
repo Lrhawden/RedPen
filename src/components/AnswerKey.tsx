@@ -106,6 +106,7 @@ function KeyRow({ q, g, checked, queries, onScheme, onGuidance }: {
               <span>{query.message}</span>
               {query.readings.map((r) => <Button key={r.label} size="sm" variant="outline" onClick={() => onScheme(r.scheme)}>{r.label}</Button>)}
               {query.kind === "alternatives" && <Button size="sm" variant="ghost" onClick={() => onGuidance({ approved: true })}>Leave it as written</Button>}
+              {query.kind === "alternatives" && <span className="basis-full pl-6 text-xs text-muted-foreground">Neither reading takes in other forms of a word ("retina" for "retinal"). Add any other wording you would give the mark for under Also accept.</span>}
             </div>
           ))}
         </td>
