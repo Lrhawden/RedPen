@@ -13,26 +13,26 @@ import { finish, pen } from "./marked-papers.browser";
 import { clipped, classSummary, oneDp, pct, rag, share, studentSummary, type CQuestion, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type StudentSummary } from "./concise";
 
 type RGB = [number, number, number];
-const INK: RGB = [0, 0, 0], GRID: RGB = [128, 128, 128], HEAD: RGB = [217, 217, 217];
+export const INK: RGB = [0, 0, 0], GRID: RGB = [128, 128, 128], HEAD: RGB = [217, 217, 217];
 /** The fills and text colours a spreadsheet's own conditional formatting uses. */
-const RAG: Record<Rag, { fill: RGB; color: RGB }> = {
+export const RAG: Record<Rag, { fill: RGB; color: RGB }> = {
   red: { fill: [255, 199, 206], color: [156, 0, 6] },
   amber: { fill: [255, 235, 156], color: [156, 87, 0] },
   green: { fill: [198, 239, 206], color: [0, 97, 0] },
 };
 
 type Align = "left" | "right" | "center";
-interface Cell { t: string | number; bold?: boolean; fill?: RGB; color?: RGB; align?: Align; span?: number; wrap?: boolean; minH?: number }
-type CellIn = Cell | string | number;
-interface Col { w: number; align?: Align }
-interface TableStyle { pt?: number; rowH?: number; pad?: number }
+export interface Cell { t: string | number; bold?: boolean; fill?: RGB; color?: RGB; align?: Align; span?: number; wrap?: boolean; minH?: number }
+export type CellIn = Cell | string | number;
+export interface Col { w: number; align?: Align }
+export interface TableStyle { pt?: number; rowH?: number; pad?: number }
 
-const H = (t: string | number, extra: Partial<Cell> = {}): Cell => ({ t, bold: true, fill: HEAD, ...extra });
-const R = (t: string | number, extra: Partial<Cell> = {}): Cell => ({ t, align: "right", ...extra });
-const ragCell = (t: string | number, percent: number, extra: Partial<Cell> = {}): Cell => ({ t, ...RAG[rag(percent)], ...extra });
+export const H = (t: string | number, extra: Partial<Cell> = {}): Cell => ({ t, bold: true, fill: HEAD, ...extra });
+export const R = (t: string | number, extra: Partial<Cell> = {}): Cell => ({ t, align: "right", ...extra });
+export const ragCell = (t: string | number, percent: number, extra: Partial<Cell> = {}): Cell => ({ t, ...RAG[rag(percent)], ...extra });
 
 /** A ruled table, like a range pasted from a spreadsheet. Returns where it ends; with `draw` false it only measures. */
-function table(doc: JsPDF, x: number, y: number, cols: Col[], rows: CellIn[][], { pt = 9, rowH = 4.8, pad = 1.2 }: TableStyle = {}, draw = true): number {
+export function table(doc: JsPDF, x: number, y: number, cols: Col[], rows: CellIn[][], { pt = 9, rowH = 4.8, pad = 1.2 }: TableStyle = {}, draw = true): number {
   const t = pen(doc);
   t.size(pt); doc.setLineWidth(0.12); doc.setDrawColor(...GRID);
   const lineH = pt * 0.3528 * 1.18;
@@ -69,7 +69,7 @@ function table(doc: JsPDF, x: number, y: number, cols: Col[], rows: CellIn[][], 
   return y;
 }
 
-const M = 15, W = 180, PAGE_BOTTOM = 297 - 12;
+export const M = 15, W = 180, PAGE_BOTTOM = 297 - 12;
 /** More topics than this go in two columns on a student's sheet. */
 const MANY_TOPICS = 9;
 
@@ -80,7 +80,7 @@ function clip(text: string, width: number, pt = 8.5): string {
 let measure: (text: string, pt: number) => number = (x) => x.length;
 
 
-function heading(doc: JsPDF, x: number, y: number, w: number, title: string, right: string, sub: string, subRight: string) {
+export function heading(doc: JsPDF, x: number, y: number, w: number, title: string, right: string, sub: string, subRight: string) {
   const t = pen(doc);
   doc.setTextColor(...INK);
   t.size(16); t.text(title, x, y + 5, "bold"); if (right) t.text(right, x + w, y + 5, "bold", "right");
@@ -157,7 +157,7 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
   table(doc, M, y + 2, fixCols, fixRows, style);
 }
 
-async function newDoc(orientation: "portrait" | "landscape"): Promise<JsPDF> {
+export async function newDoc(orientation: "portrait" | "landscape"): Promise<JsPDF> {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation, compress: true });
   await addPaperFonts(doc);

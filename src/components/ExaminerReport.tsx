@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { readReport, statsLine } from "@/lib/examiner-report";
+import { PriorityReport } from "@/components/ExaminerReportView";
 import { requestExaminerReport } from "@/lib/jobs.functions";
 
 /**
@@ -66,7 +67,7 @@ export function ExaminerReport({ assessmentId, title, className, markedCount }: 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-medium">Examiner report</h2>
-          <p className="text-sm text-muted-foreground">How the class did on each question, the common errors, and what to teach next. Student names are never used.</p>
+          <p className="text-sm text-muted-foreground">Where the class lost most marks, the misconceptions behind them, and a short lesson action for each. Student names are never sent.</p>
         </div>
         <div className="flex gap-2">
           {report && <Button variant="outline" size="sm" onClick={download}><FileDown className="h-4 w-4" />PDF</Button>}
@@ -78,7 +79,7 @@ export function ExaminerReport({ assessmentId, title, className, markedCount }: 
       </div>
       {job?.status === "failed" && <p className="text-sm text-destructive">The report couldn't be written{job.error ? `: ${job.error}` : ""}. Press Rewrite to try again.</p>}
       {report && !writing && report.scripts < markedCount && <p className="text-sm text-mark">Written from {report.scripts} script{report.scripts === 1 ? "" : "s"}; {markedCount} are marked now. Rewrite to include them all.</p>}
-      {report && (
+      {report && (report.priorities ? <PriorityReport report={report} /> : (
         <article className="grid gap-4 text-sm leading-relaxed">
           <p className="text-xs text-muted-foreground">{report.scripts} marked script{report.scripts === 1 ? "" : "s"} · written {new Date(report.written_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</p>
           {report.overview && <p>{report.overview}</p>}
@@ -99,7 +100,8 @@ export function ExaminerReport({ assessmentId, title, className, markedCount }: 
             </div>
           )}
         </article>
-      )}
+      ))}
     </section>
   );
 }
+

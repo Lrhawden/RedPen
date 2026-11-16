@@ -1,23 +1,29 @@
 import { callModel } from "../ai/call-model.server";
 import { REPORT_MODELS } from "../ai/profiles";
 import { rigourOf } from "../ai/rules";
-import { assembleReport, examinerReportSchema, reportInput, type ReportAnswer } from "../examiner-report";
+import { assembleReport, examinerReportSchema, lossByScript, reportInput, type ReportAnswer } from "../examiner-report";
+import { questionKey } from "../question-number";
 import { tidyFeedback } from "../feedback-style";
 import type { JobContext } from "./types";
 
-const PROMPT = (board: string, classSize: number, questions: string) => `You are a senior ${board} GCSE science examiner writing a short examiner report for one teacher about one class's results on this paper, in the style of an exam board's examiner report. It helps the teacher see what the class understood, where marks were lost, and what to teach next.
-${classSize} students' marked scripts are summarised below, question by question: the question, the mark scheme, the class's figures (worked out for you, do not recalculate or contradict them), the markers' reasons for marks lost, and a few anonymous sample answers across the range of marks.
-For each question return:
-- summary: one sentence on how the class did, e.g. "Most students scored both marks." Use the figures.
-- did_well: one sentence on what good answers did, or "" if nobody scored.
-- errors: one or two sentences on the commonest mistakes or misconceptions, quoting typical wording in quotation marks where it helps. "" if there were none worth noting.
-- teaching: one short, practical teaching point for this class, e.g. a misconception to address or exam technique to practise. "" if none is needed.
-Also return:
-- overview: two or three sentences on the class's overall performance and the main pattern across the paper.
-- next_steps: three to five short points, most important first, on what to teach or practise next with this class.
-Where a question has national_notes (what exam board examiners have reported about students nationally on this topic), say briefly in errors whether this class shares that pattern, but only when the markers' reasons or sample answers show it.
-Write in plain British English for a teacher. Be brief and specific: no padding, no praise words such as "excellent", no markdown. Never invent figures or answers that are not given. Never mention or guess any student's identity.
-Return only JSON: {"overview":"","questions":[{"number":"","summary":"","did_well":"","errors":"","teaching":""}],"next_steps":[""]}
+const PROMPT = (board: string, classSize: number, questions: string) => `You are a senior ${board} GCSE science examiner and an experienced head of science. Write a short, practical report for one teacher on one class's results on this paper. Its purpose: show the teacher where the most progress can be made in the least lesson time, and what the class misunderstands.
+${classSize} students' marked scripts are summarised below, question by question: the question, its topic, the mark scheme, the class's figures (worked out for you: do not recalculate, restate or contradict them), the marks the class lost on it and how many students lost any, the markers' reasons for marks lost, and a few anonymous sample answers across the range of marks.
+Return:
+- headline: two sentences. The first says how the class did overall; the second names the one change that would gain most marks. No figures beyond those given.
+- priorities: up to three, the biggest gains first. Each groups the questions that share one cause of lost marks (a misconception, a missing piece of knowledge or a skill), however far apart they are on the paper. Choose them by the marks lost and how quickly the cause can be fixed: a gap that loses many marks across several questions and can be fixed in one short activity comes first. For each:
+  - title: the area in four to eight words, e.g. "Coloured objects under coloured light".
+  - questions: the question numbers it covers, exactly as given.
+  - misconception: one or two sentences on what students think or do wrong, quoting typical wording from the sample answers in quotation marks.
+  - action: one short activity for the next lesson that fixes it, specific enough to use as written: what the teacher shows or asks, and what students do. Not "revise X".
+  - minutes: how long that activity takes, a whole number, usually 5 to 15.
+  - check_question: one quick question to ask afterwards that shows whether the misconception has gone (a hinge question: a wrong answer reveals the misconception).
+  - check_answer: its answer, briefly.
+- misconceptions: up to six, most widespread first. Each: belief, what students wrongly think, starting "Students think" or "Students believe"; correct, the right idea in one sentence; questions, the numbers where it showed; example, one short typical student answer quoted exactly from the sample answers, or "".
+- exam_technique: up to three points on how marks were thrown away rather than not known (units missed, reading the wrong axis, ticking two boxes, not answering the question asked), only where the reasons or answers show it. [] if none.
+- questions: for every question, errors: the main reason marks were lost, in at most 15 words, or "" if few were lost; teaching: what to do about it, in at most 15 words, or "".
+Where a question has national_notes (what exam board examiners have reported about students nationally on this topic), mention it only if this class shows the same pattern.
+Write in plain British English for a teacher: short, specific and practical, no padding, no praise words such as "excellent", no markdown. Never invent figures or student answers. Never mention or guess any student's identity.
+Return only JSON: {"headline":"","priorities":[{"title":"","questions":[""],"misconception":"","action":"","minutes":10,"check_question":"","check_answer":""}],"misconceptions":[{"belief":"","correct":"","questions":[""],"example":""}],"exam_technique":[""],"questions":[{"number":"","errors":"","teaching":""}]}
 
 CLASS RESULTS BY QUESTION
 ${questions}`;
@@ -37,27 +43,33 @@ export async function examinerReport({ admin, job }: JobContext) {
   if (!questions?.length) throw new Error("The paper has no questions");
   const ids = (scripts ?? []).map((s) => s.id);
   if (!ids.length) throw new Error("No marked scripts to report on yet");
-  // Only marks, readings and markers' reasons are loaded: never a student's name.
+  // Only marks, readings and markers' reasons are loaded, with the script id to count students: never a name.
   const answers: ReportAnswer[] = [];
   for (let i = 0; i < ids.length; i += 50) {
-    const { data, error } = await admin.from("answers").select("question_id, marks, exam_marks, teacher_marks, teacher_marks_status, reading_status, transcription, reason").in("script_id", ids.slice(i, i + 50));
+    const { data, error } = await admin.from("answers").select("script_id, question_id, marks, exam_marks, teacher_marks, teacher_marks_status, reading_status, transcription, reason").in("script_id", ids.slice(i, i + 50));
     if (error) throw new Error("Couldn't load the class's answers");
     answers.push(...(data ?? []));
   }
   const input = reportInput(questions, answers, rigour, meta.papers);
+  // The topic helps the model group questions; the script ids stay here, for counting.
+  const topics = new Map(questions.map((q) => [questionKey(q.number), q.topic ?? null]));
+  const forModel = input.map((q) => ({ ...q, topic: topics.get(questionKey(q.number)) ?? null }));
   const out = await callModel({
     teacherId: job.teacher_id, jobId: job.id, kind: "examiner_report", role: "Examiner report", model: REPORT_MODELS.examinerReport,
     system: "You are a senior GCSE science examiner. Reply with JSON only.",
-    parts: [{ type: "text", text: PROMPT(meta.papers?.board ?? "GCSE", ids.length, JSON.stringify(input)) }],
+    parts: [{ type: "text", text: PROMPT(meta.papers?.board ?? "GCSE", ids.length, JSON.stringify(forModel)) }],
     schema: examinerReportSchema,
-    maxTokens: Math.min(16000, 1200 + questions.length * 260),
+    maxTokens: Math.min(16000, 3000 + questions.length * 120),
   });
   const tidy = (t: string) => tidyFeedback(t);
   const report = assembleReport(input, {
-    overview: tidy(out.overview),
-    questions: out.questions.map((q) => ({ ...q, summary: tidy(q.summary), did_well: tidy(q.did_well), errors: tidy(q.errors), teaching: tidy(q.teaching) })),
-    next_steps: out.next_steps.map(tidy),
-  }, ids.length, new Date().toISOString());
+    ...out,
+    headline: tidy(out.headline || out.overview),
+    priorities: out.priorities.map((p) => ({ ...p, title: tidy(p.title), misconception: tidy(p.misconception), action: tidy(p.action), check_question: tidy(p.check_question), check_answer: tidy(p.check_answer) })),
+    misconceptions: out.misconceptions.map((m) => ({ ...m, belief: tidy(m.belief), correct: tidy(m.correct) })),
+    exam_technique: out.exam_technique.map(tidy),
+    questions: out.questions.map((q) => ({ ...q, errors: tidy(q.errors), teaching: tidy(q.teaching) })),
+  }, ids.length, new Date().toISOString(), lossByScript(questions, answers, rigour), topics);
   const { error } = await admin.from("examiner_reports").upsert({ assessment_id: a.id, teacher_id: a.teacher_id, job_id: job.id, content: report as never, scripts_count: ids.length, updated_at: new Date().toISOString() });
   if (error) throw new Error("Couldn't save the examiner report");
   return { questions: questions.length, scripts: ids.length };
