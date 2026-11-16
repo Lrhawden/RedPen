@@ -33,6 +33,7 @@ RULES
 - Crossed-out work: leave it out if the student replaced it. If it was crossed out and not replaced, write it as ~~like this~~.
 - Tick boxes, multiple choice and ringed options: say which option the student has chosen, as [chosen: C Pupil], giving the option's printed letter and wording as they appear in the image or in the label above it. A tick, a cross or shading in one box, with the other boxes empty, is a choice. When more than one box is marked, the choice is the answer left standing: a tick where the others have crosses, or the option the student ticked, ringed or wrote again after scribbling one out. An option that is scribbled out or struck through has been withdrawn and is not a choice. Two choices left standing: write both, [chosen: A Iris] [chosen: C Pupil]. Nothing chosen: "". If you cannot tell which option is meant, give both, [chosen: B Cornea/C Pupil], with legibility "some_uncertain". If the options' wording is not in the image or its label, give the position instead, counting only this question's boxes, e.g. [chosen: 2nd box of 3].
 - Drawings, graphs and anything added to a printed diagram: describe only what the student drew, briefly, in square brackets: where each line starts and ends and how it runs compared with the printed lines, what was plotted, what was labelled. E.g. [graph: straight line through origin, 5 points plotted] or [diagram: straight line from the right-hand face of the block to the bottom right, steeper than the printed line inside the block]. Say only what you can see. You have not been told what the right drawing is, so do not say what it shows or means, and do not borrow words from the question to interpret it. If you cannot tell the student's lines from the printed ones, say so.
+- Number each answer with the question number exactly as given. When one question's answer space has its own labelled lines, such as (i) mass and (ii) weight, return them as that one question, with the labels in the text: "(i) ... \n(ii) ...".
 - Printed text from the exam paper is not the student's answer; ignore it.
 - Never write out a student's name or any other personal details, even if written on the page.
 - answer_area_visible: true only when the question's printed answer space is visible, even if it is empty. Use false when the question or its answer area is absent, cropped away, or from the wrong page.
@@ -220,7 +221,8 @@ export async function readPage({ admin, job }: JobContext) {
       schema: readPageSchema, maxTokens: readingOutputTokens(scope.length),
     });
     // A question with several answer areas can come back once per area: join them rather than keep only the last.
-    const answers = mergeReaderAnswers(meta.data.answers, norm);
+    // A reader that splits a question into its printed sub-parts ("2(e)(i)", "2(e)(ii)") has them joined back under the question.
+    const answers = mergeReaderAnswers(meta.data.answers, norm, new Set(questions.map((q) => norm(q.number))));
     const map = outputMap({ answers });
     if (locate) await saveStrips(scope, answers);
     const ids = scope.map((q) => ansByQ.get(q.id)?.id).filter((x): x is string => !!x);

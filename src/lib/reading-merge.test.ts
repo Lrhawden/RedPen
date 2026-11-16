@@ -47,3 +47,30 @@ describe("a question returned more than once by a reader", () => {
     expect(mergeReaderAnswers(input, key)).toEqual(input);
   });
 });
+
+describe("a question returned split into its printed sub-parts", () => {
+  const k = (n: string) => n.replace(/[\s()]/g, "").toLowerCase();
+  const paper = new Set(["2e", "2d", "3a"]);
+  const r = (number: string, text: string) => ({ number, text, legibility: "clear" as const, answer_area_visible: true });
+  it("joins (i) and (ii) back under the question, each with its label", () => {
+    const out = mergeReaderAnswers([r("2(e)(i)", "push off - cat will float"), r("2(e)(ii)", "it will pull down")], k, paper);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject(r("2(e)", "(i) push off - cat will float\n(ii) it will pull down"));
+  });
+  it("joins sub-parts to an entry for the question itself", () => {
+    expect(mergeReaderAnswers([r("2(e)", "mass stays the same"), r("2(e)(ii)", "less")], k, paper)[0]!.text).toBe("mass stays the same\n(ii) less");
+  });
+  it("leaves alone a number that is a question on the paper", () => {
+    expect(mergeReaderAnswers([r("3(a)", "x")], k, new Set(["3", "3a"]))[0]!.number).toBe("3(a)");
+  });
+  it("finds the question when the reader writes the sub-label without brackets", () => {
+    expect(mergeReaderAnswers([r("2(e) i", "x")], k, paper)[0]!.number).toBe("2(e)");
+  });
+  it("leaves alone a number that is not a sub-part of any question", () => {
+    expect(mergeReaderAnswers([r("5(c)", "x")], k, paper)[0]!.number).toBe("5(c)");
+    expect(mergeReaderAnswers([r("2(e)(xyz)", "x")], k, paper)[0]!.number).toBe("2(e)(xyz)");
+  });
+  it("does nothing without the paper's questions", () => {
+    expect(mergeReaderAnswers([r("2(e)(i)", "x")], k).map((a) => a.number)).toEqual(["2(e)(i)"]);
+  });
+});
