@@ -2,7 +2,7 @@
 export const COMMON_RULES = [
   "Mark positively: credit what the student has shown they know. Do not deduct for things beyond the marking points.",
   "Apply exactly the same standard to every script.",
-  "Words in round brackets are not required for the mark. A slash (/) separates acceptable alternatives. Words wrapped in _underscores_ were underlined in the mark scheme and are essential.",
+  "Words in round brackets are not required for the mark. A slash (/) separates acceptable alternatives; with a space each side ('rainbow / colour spectrum') it separates whole answers, each complete as written. Words wrapped in _underscores_ were underlined in the mark scheme and are essential.",
   '"Allow" or "accept" = give credit. "Ignore" = neither credit nor penalise. "Do not accept" or "insufficient" = no credit for that point.',
   "List rule: if the student gives more answers than asked for, each wrong answer cancels a correct one; neutral extra answers are ignored.",
   "Contradiction: a correct point that is contradicted elsewhere in the same answer does not score.",

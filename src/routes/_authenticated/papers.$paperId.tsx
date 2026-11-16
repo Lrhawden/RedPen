@@ -19,6 +19,8 @@ import { Label } from "@/components/ui/label";
 import { readinessIssues } from "@/lib/regions";
 import { supabase } from "@/integrations/supabase/client";
 import { useJobs } from "@/hooks/use-jobs";
+import { AnswerKey } from "@/components/AnswerKey";
+import { keyIssue, openQueries } from "@/lib/answer-key";
 import { guidanceQuery, pagesQuery, paperQuery, questionsQuery, regionsQuery, type Guidance, type Question } from "@/lib/data";
 import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
 import { readBreakdown, type Breakdown } from "@/lib/feedback-tailoring";
@@ -67,7 +69,9 @@ function PaperDetail() {
   }, [writing, qc, paperId]);
   const regionCounts = new Map<string, number>();
   for (const r of regions) regionCounts.set(r.question_id, (regionCounts.get(r.question_id) ?? 0) + 1);
-  const issues = paper ? readinessIssues(paper.layout_mode, questions, regionCounts) : [];
+  // Mark scheme lines that can be read two ways wait for the teacher's decision (answer-key.ts).
+  const keyOpen = openQueries(questions, (id) => gByQ.get(id)?.approved === true).length;
+  const issues = paper ? [...readinessIssues(paper.layout_mode, questions, regionCounts), ...[keyIssue(keyOpen)].filter((x): x is string => !!x)] : [];
   const ready = issues.length === 0;
   const prevProposing = useRef(proposing);
   useEffect(() => {
@@ -107,6 +111,14 @@ function PaperDetail() {
   async function saveG(questionId: string, patch: Partial<Guidance>) {
     const full = { ...patch, ...(patch.approved !== undefined ? { approved_at: patch.approved ? new Date().toISOString() : null } : {}) };
     const { error } = await supabase.from("scheme_guidance").update(full).eq("question_id", questionId);
+    if (error) { toast.error("Couldn't save."); return; }
+    qc.invalidateQueries({ queryKey: ["guidance", paperId] });
+  }
+
+  // The answer key can be checked before the mark scheme is expanded, so a question may have no guidance row yet.
+  async function saveKeyG(q: Question, patch: Partial<Guidance>) {
+    if (gByQ.has(q.id)) return saveG(q.id, patch);
+    const { error } = await supabase.from("scheme_guidance").insert({ question_id: q.id, teacher_id: paper!.teacher_id, ...patch, ...(patch.approved ? { approved_at: new Date().toISOString() } : {}) });
     if (error) { toast.error("Couldn't save."); return; }
     qc.invalidateQueries({ queryKey: ["guidance", paperId] });
   }
@@ -162,8 +174,12 @@ function PaperDetail() {
   }
 
   async function approveAll() {
-    const { error } = await supabase.from("scheme_guidance").update({ approved: true, approved_at: new Date().toISOString() }).in("question_id", questions.map((q) => q.id));
+    // Approving a question settles its answer-key query, so one click must not settle them all unread.
+    const waiting = new Set(openQueries(questions, (id) => gByQ.get(id)?.approved === true).map((x) => x.question.id));
+    const settled = questions.filter((q) => !waiting.has(q.id));
+    const { error } = await supabase.from("scheme_guidance").update({ approved: true, approved_at: new Date().toISOString() }).in("question_id", settled.map((q) => q.id));
     if (error) { toast.error("Couldn't approve."); return; }
+    if (settled.length < questions.length) toast.message("Questions that need your decision on the Answer key tab were left unapproved.");
     qc.invalidateQueries({ queryKey: ["guidance", paperId] });
   }
 
@@ -198,11 +214,15 @@ function PaperDetail() {
       {questions.length === 0 ? (
         extracting ? null : <PaperUpload paper={paper} />
       ) : (
-        <Tabs defaultValue="questions">
+        <Tabs defaultValue="key">
           <TabsList className="mb-4">
+            <TabsTrigger value="key">Answer key{keyOpen ? " •" : ""}</TabsTrigger>
             <TabsTrigger value="questions">Questions</TabsTrigger>
             <TabsTrigger value="regions">Answer regions{paper.layout_mode === "template" && questions.some((q) => !regionCounts.get(q.id)) ? " •" : ""}</TabsTrigger>
           </TabsList>
+          <TabsContent value="key">
+            <AnswerKey questions={questions} guidance={gByQ} onScheme={(q, mark_scheme) => saveQ(q, { mark_scheme })} onGuidance={saveKeyG} />
+          </TabsContent>
           <TabsContent value="regions">
             <RadioGroup value={paper.layout_mode} onValueChange={setLayout} className="mb-4 flex flex-wrap gap-4">
               <div className="flex items-center gap-2"><RadioGroupItem value="template" id="lm-t" disabled={!pages.length} /><Label htmlFor="lm-t">Use answer regions (recommended)</Label></div>
