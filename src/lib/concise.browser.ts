@@ -10,7 +10,7 @@
 import type { jsPDF as JsPDF } from "jspdf";
 import { addPaperFonts } from "./pdf-fonts.browser";
 import { finish, pen } from "./marked-papers.browser";
-import { classSummary, oneDp, pct, rag, share, studentSummary, type CQuestion, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type StudentSummary } from "./concise";
+import { clipped, classSummary, oneDp, pct, rag, share, studentSummary, type CQuestion, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type StudentSummary } from "./concise";
 
 type RGB = [number, number, number];
 const INK: RGB = [0, 0, 0], GRID: RGB = [128, 128, 128], HEAD: RGB = [217, 217, 217];
@@ -70,6 +70,15 @@ function table(doc: JsPDF, x: number, y: number, cols: Col[], rows: CellIn[][], 
 }
 
 const M = 15, W = 180, PAGE_BOTTOM = 297 - 12;
+/** More topics than this go in two columns on a student's sheet. */
+const MANY_TOPICS = 9;
+
+/** Text cut at a word to fit a narrow cell, with an ellipsis, as a spreadsheet cell shows a long entry. */
+function clip(text: string, width: number, pt = 8.5): string {
+  return clipped(text, width, (x) => measure(x, pt));
+}
+let measure: (text: string, pt: number) => number = (x) => x.length;
+
 
 function heading(doc: JsPDF, x: number, y: number, w: number, title: string, right: string, sub: string, subRight: string) {
   const t = pen(doc);
@@ -84,20 +93,31 @@ interface Ctx { title: string; className: string; questions: CQuestion[]; author
 
 function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptions) {
   const t = pen(doc);
+  measure = (x, pt) => { t.size(pt); return t.width(x); };
   const cls = opt.showClassAverage;
   let y = heading(doc, M, M, W, s.name, `${s.total} / ${s.max}`, [ctx.className, ctx.title].filter(Boolean).join(", "), `${s.pct}%${cls ? `   Class average ${s.classPct}%` : ""}`);
 
-  // Marks by topic and by skill, side by side.
-  const summary = (title: string, rows: GroupRow[], x: number, nameW: number) => table(doc, x, y,
+  // Marks by topic and by skill, side by side. A paper set up with many small topics (one Year 8 paper had
+  // 21) gets its topics in two columns across the page and the skills beneath, so the sheet still fits one side.
+  const summary = (title: string, rows: GroupRow[], x: number, nameW: number, top = y) => table(doc, x, top,
     [{ w: nameW }, { w: 12, align: "right" }, { w: 10, align: "right" }, { w: 13, align: "right" }, ...(cls ? [{ w: 14, align: "right" as const }] : [])],
     [[H(title), H("Marks", { align: "right" }), H("You", { align: "right" }), H("You %", { align: "right" }), ...(cls ? [H("Class %", { align: "right" })] : [])],
       ...rows.map((r) => [{ t: r.name, wrap: true }, r.max, r.you, ragCell(`${pct(r.you, r.max)}%`, pct(r.you, r.max)), ...(cls ? [`${pct(r.classAvg, r.max)}%`] : [])])]);
-  y = Math.max(summary("Topic", s.topics, M, cls ? 43 : 57), summary("Skill", s.skills, M + 96, cls ? 35 : 49)) + 2;
-  if (s.reviseFirst) {
+  const revise = (x: number, top: number) => {
+    if (!s.reviseFirst) return;
     t.size(10); const label = "Revise first: ";
-    t.text(label, M, y + 3.5, "bold"); t.text(`${s.reviseFirst.name} (${s.reviseFirst.you} of ${s.reviseFirst.max} marks)`, M + t.width(label, "bold"), y + 3.5);
+    t.text(label, x, top + 3.5, "bold"); t.text(`${s.reviseFirst.name} (${s.reviseFirst.you} of ${s.reviseFirst.max} marks)`, x + t.width(label, "bold"), top + 3.5);
+  };
+  if (s.topics.length <= MANY_TOPICS) {
+    y = Math.max(summary("Topic", s.topics, M, cls ? 43 : 57), summary("Skill", s.skills, M + 96, cls ? 35 : 49)) + 2;
+    revise(M, y);
+    y += 8;
+  } else {
+    const half = Math.ceil(s.topics.length / 2);
+    y = Math.max(summary("Topic", s.topics.slice(0, half), M, cls ? 39 : 53), summary("Topic", s.topics.slice(half), M + 92, cls ? 39 : 53)) + 3;
+    revise(M, y);
+    y = summary("Skill", s.skills, M + 92, cls ? 39 : 53) + 5;
   }
-  y += 8;
 
   // Every question, in two blocks side by side (three, without the topic, on a long paper).
   const blocks = s.questions.length > 46 ? 3 : 2;
@@ -111,7 +131,7 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
       ...s.questions.slice(b * per, (b + 1) * per).map((q) => {
         const mark = q.mark;
         const you: Cell = mark == null ? { t: "" } : { t: mark, ...RAG[mark >= q.max ? "green" : mark === 0 ? "red" : "amber"] };
-        return [q.number, ...(blocks === 2 ? [q.topic] : []), q.max, you, mark == null || mark >= q.max ? "" : q.max - mark, ...(cls ? [oneDp(q.classAvg)] : [])];
+        return [q.number, ...(blocks === 2 ? [clip(q.topic, blockW - fixed - 2.4)] : []), q.max, you, mark == null || mark >= q.max ? "" : q.max - mark, ...(cls ? [oneDp(q.classAvg)] : [])];
       })];
     end = Math.max(end, table(doc, M + b * (blockW + gap), y, cols, rows, { pt: 8.5, rowH: 4.5 }));
   }
@@ -119,14 +139,20 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
 
   if (!s.fixes.length) return;
   const fixCols: Col[] = [{ w: 14 }, { w: 16 }, { w: 118 }, { w: 32 }];
-  const fixRows: CellIn[][] = [[H("Q"), H("Your mark", { align: "right" }), H("What to do"), H("Key words")],
-    ...s.fixes.flatMap((f): CellIn[][] => [
+  const rowsFor = (fixes: StudentSummary["fixes"], box: number): CellIn[][] => [[H("Q"), H("Your mark", { align: "right" }), H("What to do"), H("Key words")],
+    ...fixes.flatMap((f): CellIn[][] => [
       [{ t: f.number, bold: true }, R(`${f.mark} / ${f.max}`), { t: f.todo, wrap: true }, { t: f.keywords, wrap: true }],
-      ...(f.practice ? [[{ t: "Now try", span: 2, bold: true }, { t: f.practice, wrap: true, span: 2 }], [{ t: "Your answer", span: 2 }, { t: "", span: 2, minH: 15 }]] : [[{ t: "Write it again", span: 2, bold: true }, { t: "", span: 2, minH: 15 }]]),
+      ...(f.practice ? [[{ t: "Now try", span: 2, bold: true }, { t: f.practice, wrap: true, span: 2 }], [{ t: "Your answer", span: 2 }, { t: "", span: 2, minH: box }]] : [[{ t: "Write it again", span: 2, bold: true }, { t: "", span: 2, minH: box }]]),
     ])];
   const style = { pt: 9.5, rowH: 5 };
-  if (table(doc, M, y + 2, fixCols, fixRows, style, false) > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
-  const title = s.fixes.length === 1 ? "One to fix" : s.fixes.length === 2 ? "Two to fix" : "Three to fix";
+  // The sheet is meant to be one side: smaller answer boxes first, then fewer questions to fix (the
+  // first ones are the most important), and a second page only if even one will not fit.
+  const fits = (rows: CellIn[][]) => table(doc, M, y + 2, fixCols, rows, style, false) <= PAGE_BOTTOM;
+  let fixes = s.fixes, fixRows = rowsFor(fixes, 15);
+  if (!fits(fixRows)) fixRows = rowsFor(fixes, 9);
+  while (!fits(fixRows) && fixes.length > 1) { fixes = fixes.slice(0, -1); fixRows = rowsFor(fixes, 9); }
+  if (!fits(fixRows)) { doc.addPage("a4", "portrait"); y = M + 4; fixRows = rowsFor(fixes, 15); }
+  const title = fixes.length === 1 ? "One to fix" : fixes.length === 2 ? "Two to fix" : "Three to fix";
   t.size(11); t.text(title, M, y, "bold");
   table(doc, M, y + 2, fixCols, fixRows, style);
 }

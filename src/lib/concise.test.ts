@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classSummary, rag, share, skillOf, studentSummary, type CAnswer, type CQuestion, type CScript } from "./concise";
+import { classSummary, clipped, rag, share, skillOf, studentSummary, type CAnswer, type CQuestion, type CScript } from "./concise";
 
 const q = (number: string, max_marks: number, topic: string, question_text = "State the answer.", type = "short", breakdown?: unknown): CQuestion => ({ id: number, number, max_marks, topic, type, question_text, breakdown });
 const a = (question_id: string, marks: number, extra: Partial<CAnswer> = {}): CAnswer => ({ question_id, marks, teacher_marks: null, feedback: "", keyword: "", ...extra });
@@ -99,5 +99,18 @@ describe("rag and share", () => {
   it("uses counts for a small class and percentages for a larger one", () => {
     expect(share(1, 5)).toBe("1 of 5");
     expect(share(6, 30)).toBe("20%");
+  });
+});
+
+describe("clipped", () => {
+  const w = (x: string) => x.length;
+  it("keeps text that fits", () => {
+    expect(clipped("Joints", 10, w)).toBe("Joints");
+  });
+  it("cuts at a word with an ellipsis", () => {
+    expect(clipped("Elements, mixtures and compounds", 20, w)).toBe("Elements, mixtures…");
+  });
+  it("cuts a single long word", () => {
+    expect(clipped("Photosynthesis", 6, w)).toBe("Photo…");
   });
 });

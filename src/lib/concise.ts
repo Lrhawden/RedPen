@@ -167,3 +167,17 @@ export const share = (n: number, of: number) => (of < SMALL_CLASS ? `${n} of ${o
 
 /** The question's wording without its tick-box options line, for a narrow column. */
 export const shortQuestion = (q: CQuestion) => (parseOptions(q.question_text).length ? q.question_text.replace(/\n?[ \t]*Options:.*$/im, "") : q.question_text).trim();
+
+/** Text cut at a word so it fits `width`, with an ellipsis; whole when it already fits. */
+export function clipped(text: string, width: number, measure: (s: string) => number): string {
+  if (measure(text) <= width) return text;
+  const words = text.split(" ");
+  while (words.length > 1) {
+    words.pop();
+    const cut = `${words.join(" ").replace(/[,;:]$/, "")}…`;
+    if (measure(cut) <= width) return cut;
+  }
+  let one = words[0] ?? "";
+  while (one.length > 1 && measure(`${one}…`) > width) one = one.slice(0, -1);
+  return `${one}…`;
+}
