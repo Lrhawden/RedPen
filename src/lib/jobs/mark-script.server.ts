@@ -20,6 +20,7 @@ import { examinerNotesFor } from "../examiner-notes";
 import { DIFFERS_REASON, marksDifferALot, NOT_READ_REASON } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
 import { questionKey } from "../question-number";
+import { MISREAD_REASON, possibleMisread } from "../misread";
 
 const norm = questionKey;
 
@@ -51,6 +52,19 @@ const header = (c: Ctx) => { const cls = classNote(c.yearGroup); return `BOARD R
 /** Questions whose answer is on the page rather than in words: a marker is shown the image, not just a reader's caption. */
 const markedFromImage = (q: Q) => q.type === "graph_diagram" || q.type === "multiple_choice";
 
+/**
+ * A written answer with a word one letter away from a word the mark scheme wants (misread.ts): the
+ * reader may have misread the handwriting. Not asked of a reading the teacher has checked, nor of
+ * answers that are marked from the image anyway.
+ */
+function maybeMisread(c: Ctx, q: Q): boolean {
+  const a = c.ans.get(q.id);
+  if (!a || markedFromImage(q) || a.reading_status === "teacher") return false;
+  const g = c.guide.get(q.id);
+  return possibleMisread(a.transcription, [q.mark_scheme, ...guidanceWordings(g?.accept), ...(g?.keywords ?? [])]) != null;
+}
+const MISREAD_IMAGE_NOTE = "For the questions that follow, a word in the reading is one letter away from a word in the mark scheme, so the reader may have misread the handwriting. Read the answer in the image yourself and mark what the student wrote. Do not read a word as the mark scheme's word unless the handwriting shows it.";
+
 async function cropsFor(admin: Admin, c: Ctx, questionIds: string[], note: string): Promise<Part[]> {
   if (!questionIds.length) return [];
   const { data } = await admin.from("answer_crops").select("question_id, region_index, image_path").eq("script_id", c.scriptId).in("question_id", questionIds).order("region_index");
@@ -78,7 +92,9 @@ function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; 
   const calcFail = r.calc === "fail" && r.marks >= q.max_marks;
   const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), unsure: r.unsure, type: isExtendedAnswer(q) ? "extended" : q.type, reading: a.reading_status, calcFail }), ...a.reading_flags,
     // On a teacher-marked script, an answer whose teacher mark could not be read is the teacher's to settle.
-    ...(c.markedByTeacher && a.teacher_marks == null && (a.teacher_marks_status === "unsure" || a.transcription.trim()) ? [NOT_READ_REASON] : [])];
+    ...(c.markedByTeacher && a.teacher_marks == null && (a.teacher_marks_status === "unsure" || a.transcription.trim()) ? [NOT_READ_REASON] : []),
+    // An answer that lost marks and may have been misread is the teacher's to look at.
+    ...(r.marks < q.max_marks && maybeMisread(c, q) ? [MISREAD_REASON] : [])];
   return {
     marks: r.marks, exam_marks: r.exam_marks, reason: maxWords(r.reason, 25), agreement: r.agreement,
     verdict: verdictFor(r.marks, q.max_marks, a.transcription),
@@ -146,7 +162,10 @@ export async function markScript({ admin, job }: JobContext) {
     const saved = new Set((before ?? []).filter((p) => p.role === m.role).map((p) => p.answer_id));
     if (scopeIds.every((id) => saved.has(id))) return;
     const transcripts = m.scope.map((q) => { const a = c.ans.get(q.id)!; return { number: q.number, student_wrote: a.transcription, reading: a.reading_status }; });
-    const images = await cropsFor(admin, c, m.scope.filter(markedFromImage).map((q) => q.id), "Images are attached only for graph, diagram and tick-box questions. For those, the image is the answer.");
+    const images = [
+      ...await cropsFor(admin, c, m.scope.filter(markedFromImage).map((q) => q.id), "Images are attached for graph, diagram and tick-box questions. For those, the image is the answer."),
+      ...await cropsFor(admin, c, m.scope.filter((q) => maybeMisread(c, q)).map((q) => q.id), MISREAD_IMAGE_NOTE),
+    ];
     const suffix = scopedMarkingSuffix(ROLES[m.role], m.scope.map((q) => q.number), transcripts);
     const meta = await callModelMeta({
       teacherId: c.teacherId, jobId: job.id, kind: "mark_script", role: m.callRole, model: m.model, effort: m.effort,
@@ -262,7 +281,7 @@ export async function referee({ admin, job }: JobContext) {
       return { number: q.number, max_marks: q.max_marks, student_wrote: a.transcription, reading: a.reading_status,
         markers: (passes ?? []).filter((p) => p.answer_id === a.id).map(({ answer_id: _a, ...p }) => p) };
     });
-    const images = await cropsFor(admin, c, disputed.filter((q) => markedFromImage(q) || ["unclear", "differ", "illegible"].includes(c.ans.get(q.id)!.reading_status)).map((q) => q.id), "Use the images to settle what was written or drawn, not what the student meant.");
+    const images = await cropsFor(admin, c, disputed.filter((q) => markedFromImage(q) || maybeMisread(c, q) || ["unclear", "differ", "illegible"].includes(c.ans.get(q.id)!.reading_status)).map((q) => q.id), "Use the images to settle what was written or drawn, not what the student meant.");
     const shared = `${header(c)}
 ${PRECEDENCE}
 ${TRANSCRIPT_NOTE}

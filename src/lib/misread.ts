@@ -1,0 +1,58 @@
+/**
+ * Spotting a reading that may be a misread of the handwriting. Pure; no I/O and no model.
+ *
+ * A reader does not see the mark scheme, so a word it gets one letter wrong ("tendan" for "tendon",
+ * "Harm up" for "warm up") reaches the markers as a wrong answer. A word in the reading that is not
+ * a word the paper uses, but is one letter away from a word the mark scheme wants, is the sign: the
+ * markers are then shown the image of the answer, and an answer that still loses marks is flagged for
+ * the teacher. The reading itself is never changed. Science has many pairs of near words that mean
+ * different things, and turning a student's wrong word into the right one would give a mark that was
+ * not earned.
+ */
+export interface Misread { written: string; expected: string }
+
+/** The review flag an answer carries when it lost marks and may have been misread. */
+export const MISREAD_REASON = "possible misread";
+
+/** Shorter words are too alike by chance ("can" and "cat") to say anything. */
+export const MIN_WORD = 4;
+
+/** Everyday words that sit one letter from a science word ("might" and "light") far more often than a misread does. */
+const EVERYDAY = new Set("about after again also back because been being both came come could does down each even every from gets give goes gone have here into just like made make many might more most much must only other over right same shall should some such take than that their them then there these they thing this those through time under very want well went were what when where which while will with would your".split(" "));
+
+const wordsOf = (text: string) => text.toLowerCase().replace(/\[[^\]]*\]/g, " ").split(/[^a-z]+/).filter((w) => w.length >= MIN_WORD);
+
+/** The same word in another form (muscle and muscles, absorb and absorbed) is not a misread. */
+function sameWord(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return long.startsWith(short) && ["", "s", "es", "d", "ed", "ing", "ly"].includes(long.slice(short.length));
+}
+
+/** True when one letter changed, added, dropped, or two neighbouring letters swapped. */
+export function oneLetterApart(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  if (a.length === b.length) {
+    if (a.slice(i + 1) === b.slice(i + 1)) return true;
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+  }
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return short.slice(i) === long.slice(i + 1);
+}
+
+/**
+ * The first word of a reading that may be a misread of a word the mark scheme wants, or null.
+ * `wanted` is the mark scheme with its accepted wordings and key words. The question's own wording
+ * gives no exemption: "Harm up" was read for "warm up" under a question that asked how a dancer
+ * avoids harm, and that is the reading this has to catch.
+ */
+export function possibleMisread(transcription: string, wanted: string[]): Misread | null {
+  const targets = [...new Set(wanted.flatMap(wordsOf))];
+  for (const written of wordsOf(transcription)) {
+    if (EVERYDAY.has(written) || targets.some((t) => sameWord(written, t))) continue;
+    const expected = targets.find((t) => oneLetterApart(written, t));
+    if (expected) return { written, expected };
+  }
+  return null;
+}
