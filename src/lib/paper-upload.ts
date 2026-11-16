@@ -16,12 +16,19 @@ async function put(path: string, body: Blob | string, contentType: string) {
   if (error) throw new Error("Upload failed. Please try again.");
 }
 
-/** Browser-side processing: store originals, render pages, extract text. Returns the extract job payload. */
-export async function processPaperUpload(paper: Paper, qp: File | null, ms: File, onProgress: (msg: string) => void) {
+/**
+ * Browser-side processing: store originals, render pages, extract text. Returns the extract job
+ * payload, or null when only the question paper was replaced (the questions are kept). Either file
+ * may be left out when replacing the other: a new mark scheme is read with the question paper
+ * already stored.
+ */
+export async function processPaperUpload(paper: Paper, qp: File | null, ms: File | null, onProgress: (msg: string) => void) {
   const { openPdf, extractText, renderPage } = await import("./pdf.browser");
   const base = `${paper.teacher_id}/${paper.id}`;
   const payload = { ms_text_path: null as string | null, ms_image_paths: [] as string[], qp_text_path: null as string | null, qp_image_paths: [] as string[] };
+  const updates: Partial<Paper> = {};
 
+  if (ms) {
   onProgress("Uploading mark scheme…");
   await put(`${base}/mark-scheme.pdf`, ms, "application/pdf");
   const msDoc = await openPdf(ms);
@@ -40,7 +47,8 @@ export async function processPaperUpload(paper: Paper, qp: File | null, ms: File
     await put(payload.ms_text_path, msText.text, "text/plain");
   }
 
-  const updates: Partial<Paper> = { mark_scheme_pdf_path: `${base}/mark-scheme.pdf` };
+  updates.mark_scheme_pdf_path = `${base}/mark-scheme.pdf`;
+  }
   if (qp) {
     onProgress("Uploading question paper…");
     await put(`${base}/question-paper.pdf`, qp, "application/pdf");
@@ -65,10 +73,18 @@ export async function processPaperUpload(paper: Paper, qp: File | null, ms: File
     }
     updates.question_pdf_path = `${base}/question-paper.pdf`;
     updates.layout_mode = "template";
-  } else {
+  } else if (!paper.question_pdf_path) {
     updates.layout_mode = "whole_page";
+  } else if (ms) {
+    // A new mark scheme for a paper whose question paper is already stored: read it with that paper.
+    const { data: text } = await supabase.storage.from("papers").download(`${base}/qp-text.txt`);
+    if (text) payload.qp_text_path = `${base}/qp-text.txt`;
+    else {
+      const { data: pages } = await supabase.from("paper_pages").select("image_path").eq("paper_id", paper.id).order("page_number");
+      payload.qp_image_paths = (pages ?? []).map((p) => p.image_path).filter((x): x is string => !!x);
+    }
   }
   const { error } = await supabase.from("papers").update(updates).eq("id", paper.id);
   if (error) throw new Error("Couldn't save the paper.");
-  return payload;
+  return ms ? payload : null;
 }

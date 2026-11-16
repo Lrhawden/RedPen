@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader } from "@/components/AppShell";
 import { JobsPanel } from "@/components/JobsPanel";
 import { PaperUpload } from "@/components/PaperUpload";
+import { PaperFiles } from "@/components/PaperFiles";
 import { QuestionCard } from "@/components/QuestionCard";
 import { RegionEditor } from "@/components/RegionEditor";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -212,16 +213,20 @@ function PaperDetail() {
         </div>
       )}
       {questions.length === 0 ? (
-        extracting ? null : <PaperUpload paper={paper} />
+        extracting ? null : <div className="grid gap-4"><PaperUpload paper={paper} /><PaperFiles paper={paper} showReplace={false} /></div>
       ) : (
         <Tabs defaultValue="key">
           <TabsList className="mb-4">
             <TabsTrigger value="key">Answer key{keyOpen ? " •" : ""}</TabsTrigger>
             <TabsTrigger value="questions">Questions</TabsTrigger>
             <TabsTrigger value="regions">Answer regions{paper.layout_mode === "template" && questions.some((q) => !regionCounts.get(q.id)) ? " •" : ""}</TabsTrigger>
+            <TabsTrigger value="files">Files</TabsTrigger>
           </TabsList>
           <TabsContent value="key">
             <AnswerKey questions={questions} guidance={gByQ} onSave={saveQ} onGuidance={saveKeyG} />
+          </TabsContent>
+          <TabsContent value="files">
+            <PaperFiles paper={paper} showReplace />
           </TabsContent>
           <TabsContent value="regions">
             <RadioGroup value={paper.layout_mode} onValueChange={setLayout} className="mb-4 flex flex-wrap gap-4">

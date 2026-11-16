@@ -40,6 +40,10 @@ export async function extractPaper({ admin, job }: JobContext) {
   const p = job.payload as unknown as ExtractPayload;
   const { data: paper, error } = await admin.from("papers").select("*").eq("id", job.paper_id).single();
   if (error || !paper) throw new Error("Paper not found");
+  // Deleting the questions would delete every student answer to them, so a paper with scans is never set up again.
+  const { data: uses } = await admin.from("assessments").select("id, scripts(count)").eq("paper_id", paper.id);
+  const scanned = (uses ?? []).reduce((n, u) => n + ((u.scripts as unknown as { count: number }[])?.[0]?.count ?? 0), 0);
+  if (scanned) throw new Error("Scans have been uploaded for this paper, so it can't be set up again. Correct it on the Answer key tab instead.");
 
   const readText = async (path: string | null) => {
     if (!path) return null;
