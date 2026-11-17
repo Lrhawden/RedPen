@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -6,12 +6,14 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SimilarAnswers } from "@/components/SimilarAnswers";
 import { supabase } from "@/integrations/supabase/client";
 import { groupByWording } from "@/lib/answer-similarity";
 import { fetchAllPages } from "@/lib/query-pagination";
 import { applyMarkToAnswers } from "@/lib/similar-answers.functions";
 import type { Question, Student } from "@/lib/data";
+import { ALL_FILTER, LEVEL_LABEL, TYPE_LABEL, compareTriage, passes, triage, triageGroup, type Level, type ReviewFilter, type ReviewSort, type ReviewType, type Triage } from "@/lib/review-triage";
 
 interface Flagged { id: string; question_id: string; script_id: string; transcription: string; marks: number | null; review_reasons: string[]; student_id: string | null }
 
@@ -40,10 +42,36 @@ export function FlaggedByQuestion({ assessmentId, questions, students }: { asses
       return rows.map((r) => ({ ...r, student_id: (r.scripts as unknown as { student_id: string | null }).student_id })) as Flagged[];
     },
   });
-  const byQuestion = useMemo(() => questions.map((q) => ({ q, groups: groupByWording(flagged.filter((a) => a.question_id === q.id)) })).filter((x) => x.groups.length), [questions, flagged]);
+  // The marks each AI marker gave, so an answer the markers were far apart on is ranked as serious.
+  const ids = flagged.map((a) => a.id);
+  const { data: markerMarks = new Map<string, number[]>() } = useQuery({
+    queryKey: ["flagged_marker_marks", assessmentId, ids.join(",")],
+    enabled: ids.length > 0,
+    queryFn: async () => {
+      const out = new Map<string, number[]>();
+      for (let i = 0; i < ids.length; i += 150) {
+        const { data, error } = await supabase.from("passes").select("answer_id, marks").eq("pass_type", "mark").neq("role", "Rule").in("answer_id", ids.slice(i, i + 150));
+        if (error) throw error;
+        for (const p of data ?? []) if (p.marks != null) out.set(p.answer_id, [...(out.get(p.answer_id) ?? []), p.marks]);
+      }
+      return out;
+    },
+  });
+  const [filter, setFilter] = useStoredFilter();
+  const [sort, setSort] = useState<ReviewSort>("severity");
+  const groups = useMemo(() => {
+    const out: { q: Question; group: Flagged[]; t: Triage; order: number }[] = [];
+    questions.forEach((q, qi) => groupByWording(flagged.filter((a) => a.question_id === q.id)).forEach((group, gi) => {
+      out.push({ q, group, t: triageGroup(group.map((a) => triage(a.review_reasons, markerMarks.get(a.id)))), order: qi * 1000 + gi });
+    }));
+    return out;
+  }, [questions, flagged, markerMarks]);
+  const shown = useMemo(() => groups.filter((g) => passes(g.t, filter)).sort((a, b) => compareTriage(sort, { t: a.t, order: a.order, size: a.group.length }, { t: b.t, order: b.order, size: b.group.length })), [groups, filter, sort]);
+  const byQuestion = useMemo(() => questions.map((q) => ({ q, items: shown.filter((g) => g.q.id === q.id) })).filter((x) => x.items.length), [questions, shown]);
   const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown student"; };
   if (!flagged.length) return null;
-  const decisions = byQuestion.reduce((n, x) => n + x.groups.length, 0);
+  const decisions = groups.length;
+  const count = (pick: (t: Triage) => boolean) => groups.filter((g) => pick(g.t)).length;
 
   async function settle(q: Question, group: Flagged[], marks: number) {
     const ref = group[0]!;
@@ -60,37 +88,103 @@ export function FlaggedByQuestion({ assessmentId, questions, students }: { asses
     finally { setBusy(null); }
   }
 
+  const card = (q: Question, g: Flagged[], t: Triage, withQuestion: boolean) => (
+    <div key={g[0]!.id} className="grid gap-2 rounded-md bg-muted/50 p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {withQuestion && <span className="mr-1 font-medium">{/^\d/.test(q.number) ? `Question ${q.number}` : q.number} <span className="font-normal text-muted-foreground">({q.max_marks} mark{q.max_marks === 1 ? "" : "s"})</span></span>}
+        <LevelBadge label="Severity" level={t.severity} />
+        <LevelBadge label="Uncertainty" level={t.uncertainty} />
+        {t.types.map((x) => <span key={x} className="rounded border px-1.5 text-xs text-muted-foreground">{TYPE_LABEL[x]}</span>)}
+        {t.spread > 0 && <span className="text-xs text-muted-foreground">markers {t.spread} mark{t.spread === 1 ? "" : "s"} apart</span>}
+      </div>
+      <p className="whitespace-pre-wrap font-mono text-xs">{g[0]!.transcription || "(blank)"}</p>
+      <p className="text-xs text-muted-foreground">
+        {g.length} student{g.length === 1 ? "" : "s"}: {g.map((a, i) => (
+          <span key={a.id}>{i > 0 && ", "}<Link to="/assessments/$assessmentId/scripts/$scriptId" params={{ assessmentId, scriptId: a.script_id }} search={{ q: q.number }} className="underline-offset-2 hover:underline">{name(a.student_id)}</Link></span>
+        ))} · {g.every((a) => a.marks == null) ? "no mark yet" : `AI gave ${[...new Set(g.map((a) => (a.marks == null ? "no mark" : String(a.marks))))].sort().join(" or ")}`} · {[...new Set(g.flatMap((a) => a.review_reasons))].join(", ")}
+      </p>
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="mr-1 text-xs">Mark for {g.length === 1 ? "this answer" : "all of these"}:</span>
+        {Array.from({ length: q.max_marks + 1 }, (_, m) => (
+          <Button key={m} size="sm" variant="outline" className="h-7 w-9 px-0 tabular-nums" disabled={!!busy} onClick={() => void settle(q, g, m)}>
+            {busy === g[0]!.id ? <Loader2 className="h-3 w-3 animate-spin" /> : m}
+          </Button>
+        ))}
+      </div>
+      {settled?.answerId === g[0]!.id && <SimilarAnswers answerId={settled.answerId} marks={settled.marks} maxMarks={q.max_marks} />}
+    </div>
+  );
+
   return (
     <details className="mb-4 rounded-lg border bg-card p-4" open>
       <summary className="cursor-pointer font-medium">Check flagged answers by question <span className="font-normal text-muted-foreground">· {flagged.length} flagged, {decisions} decision{decisions === 1 ? "" : "s"}</span></summary>
-      <p className="mt-2 text-sm text-muted-foreground">Answers that say the same thing are grouped: one mark settles the whole group. Open a student to see their handwriting.</p>
+      <p className="mt-2 text-sm text-muted-foreground">Answers that say the same thing are grouped: one mark settles the whole group. Open a student to see their handwriting. Severity is how many marks could change; uncertainty is how sure the app is of the mark. Routine checks (extended answers, diagrams) are usually fine.</p>
       <label className="mt-2 flex items-center gap-2 text-sm"><Checkbox checked={saveGuidance} onCheckedChange={(v) => setSaveGuidance(v === true)} />Save each decision to the mark scheme guidance, so future marking agrees</label>
+      <div className="mt-3 grid gap-2 rounded-md border p-3 text-sm">
+        <ChipRow label="Type" options={(["reading", "marking", "routine"] as ReviewType[]).map((x) => [x, `${TYPE_LABEL[x]} (${count((t) => t.types.includes(x))})`])} value={filter.types} onChange={(types) => setFilter({ ...filter, types })} />
+        <ChipRow label="Severity" options={(["high", "medium", "low"] as Level[]).map((x) => [x, `${LEVEL_LABEL[x]} (${count((t) => t.severity === x)})`])} value={filter.severities} onChange={(severities) => setFilter({ ...filter, severities })} />
+        <ChipRow label="Uncertainty" options={(["high", "medium", "low"] as Level[]).map((x) => [x, `${LEVEL_LABEL[x]} (${count((t) => t.uncertainty === x)})`])} value={filter.uncertainties} onChange={(uncertainties) => setFilter({ ...filter, uncertainties })} />
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-24 text-xs font-medium text-muted-foreground">Sort by</span>
+          <Select value={sort} onValueChange={(v) => setSort(v as ReviewSort)}>
+            <SelectTrigger className="h-8 w-56"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="severity">Most marks at stake first</SelectItem>
+              <SelectItem value="uncertainty">Least certain first</SelectItem>
+              <SelectItem value="students">Most students first</SelectItem>
+              <SelectItem value="paper">Paper order</SelectItem>
+            </SelectContent>
+          </Select>
+          <span className="text-xs text-muted-foreground">Showing {shown.length} of {groups.length}</span>
+          {shown.length < groups.length && <Button size="sm" variant="ghost" className="h-7" onClick={() => setFilter(ALL_FILTER)}>Show all</Button>}
+        </div>
+      </div>
       <div className="mt-3 grid gap-4">
-        {byQuestion.map(({ q, groups }) => (
-          <div key={q.id} className="grid gap-2 border-t pt-3">
-            <h3 className="font-medium">{/^\d/.test(q.number) ? `Question ${q.number}` : q.number} <span className="font-normal text-muted-foreground">({q.max_marks} mark{q.max_marks === 1 ? "" : "s"})</span></h3>
-            {groups.map((g) => (
-              <div key={g[0]!.id} className="grid gap-2 rounded-md bg-muted/50 p-3 text-sm">
-                <p className="whitespace-pre-wrap font-mono text-xs">{g[0]!.transcription || "(blank)"}</p>
-                <p className="text-xs text-muted-foreground">
-                  {g.length} student{g.length === 1 ? "" : "s"}: {g.map((a, i) => (
-                    <span key={a.id}>{i > 0 && ", "}<Link to="/assessments/$assessmentId/scripts/$scriptId" params={{ assessmentId, scriptId: a.script_id }} search={{ q: q.number }} className="underline-offset-2 hover:underline">{name(a.student_id)}</Link></span>
-                  ))} · AI gave {[...new Set(g.map((a) => a.marks ?? 0))].sort().join(" or ")} · {[...new Set(g.flatMap((a) => a.review_reasons))].join(", ")}
-                </p>
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="mr-1 text-xs">Mark for {g.length === 1 ? "this answer" : "all of these"}:</span>
-                  {Array.from({ length: q.max_marks + 1 }, (_, m) => (
-                    <Button key={m} size="sm" variant="outline" className="h-7 w-9 px-0 tabular-nums" disabled={!!busy} onClick={() => void settle(q, g, m)}>
-                      {busy === g[0]!.id ? <Loader2 className="h-3 w-3 animate-spin" /> : m}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            ))}
-            {settled?.questionId === q.id && <SimilarAnswers answerId={settled.answerId} marks={settled.marks} maxMarks={q.max_marks} />}
-          </div>
-        ))}
+        {sort === "paper"
+          ? byQuestion.map(({ q, items }) => (
+            <div key={q.id} className="grid gap-2 border-t pt-3">
+              <h3 className="font-medium">{/^\d/.test(q.number) ? `Question ${q.number}` : q.number} <span className="font-normal text-muted-foreground">({q.max_marks} mark{q.max_marks === 1 ? "" : "s"})</span></h3>
+              {items.map((x) => card(x.q, x.group, x.t, false))}
+            </div>
+          ))
+          : <div className="grid gap-2">{shown.map((x) => card(x.q, x.group, x.t, true))}</div>}
+        {!shown.length && <p className="text-sm text-muted-foreground">Nothing matches these filters.</p>}
       </div>
     </details>
   );
+}
+
+const LEVEL_STYLE: Record<Level, string> = { high: "bg-[#ffc7ce] text-[#9c0006]", medium: "bg-[#ffeb9c] text-[#9c5700]", low: "bg-[#c6efce] text-[#006100]" };
+
+function LevelBadge({ label, level }: { label: string; level: Level }) {
+  return <span className={`rounded px-1.5 text-xs ${LEVEL_STYLE[level]}`}>{label}: {LEVEL_LABEL[level]}</span>;
+}
+
+/** A row of on/off chips; at least one stays on. */
+function ChipRow<T extends string>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T[]; onChange: (v: T[]) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="w-24 text-xs font-medium text-muted-foreground">{label}</span>
+      {options.map(([key, text]) => {
+        const on = value.includes(key);
+        return (
+          <button key={key} type="button" aria-pressed={on} onClick={() => { const next = on ? value.filter((v) => v !== key) : [...value, key]; if (next.length) onChange(next); }}
+            className={`rounded-full border px-2.5 py-0.5 text-xs ${on ? "border-primary bg-primary text-primary-foreground" : "bg-card text-muted-foreground"}`}>{text}</button>
+        );
+      })}
+    </div>
+  );
+}
+
+const FILTER_KEY = "test-marking:flag-filter";
+/** The filter is remembered in this browser, so it is as the teacher left it next time. */
+function useStoredFilter(): [ReviewFilter, (f: ReviewFilter) => void] {
+  const [filter, setFilter] = useState<ReviewFilter>(ALL_FILTER);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "null") as Partial<ReviewFilter> | null;
+      if (saved?.types?.length && saved.severities?.length && saved.uncertainties?.length) setFilter({ types: saved.types, severities: saved.severities, uncertainties: saved.uncertainties });
+    } catch { /* Storage blocked: start with everything shown. */ }
+  }, []);
+  return [filter, (f) => { setFilter(f); try { localStorage.setItem(FILTER_KEY, JSON.stringify(f)); } catch { /* not saved */ } }];
 }
