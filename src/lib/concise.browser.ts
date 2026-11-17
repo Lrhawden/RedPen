@@ -100,9 +100,9 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
   // Marks by topic and by skill, side by side. A paper set up with many small topics (one Year 8 paper had
   // 21) gets its topics in two columns across the page and the skills beneath, so the sheet still fits one side.
   const summary = (title: string, rows: GroupRow[], x: number, nameW: number, top = y) => table(doc, x, top,
-    [{ w: nameW }, { w: 12, align: "right" }, { w: 10, align: "right" }, { w: 13, align: "right" }, ...(cls ? [{ w: 14, align: "right" as const }] : [])],
-    [[H(title), H("Marks", { align: "right" }), H("You", { align: "right" }), H("You %", { align: "right" }), ...(cls ? [H("Class %", { align: "right" })] : [])],
-      ...rows.map((r) => [{ t: r.name, wrap: true }, r.max, r.you, ragCell(`${pct(r.you, r.max)}%`, pct(r.you, r.max)), ...(cls ? [`${pct(r.classAvg, r.max)}%`] : [])])]);
+    [{ w: nameW + 10 }, { w: 12, align: "right" }, { w: 13, align: "right" }, ...(cls ? [{ w: 14, align: "right" as const }] : [])],
+    [[H(title), H("Score", { align: "right" }), H("You %", { align: "right" }), ...(cls ? [H("Class %", { align: "right" })] : [])],
+      ...rows.map((r) => [{ t: r.name, wrap: true }, score(r.you, r.max), ragCell(`${pct(r.you, r.max)}%`, pct(r.you, r.max)), ...(cls ? [`${pct(r.classAvg, r.max)}%`] : [])])]);
   const revise = (x: number, top: number) => {
     if (!s.reviseFirst) return;
     t.size(10); const label = "Revise first: ";
@@ -123,15 +123,16 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
   const blocks = s.questions.length > 46 ? 3 : 2;
   const per = Math.ceil(s.questions.length / blocks);
   const gap = 4, blockW = (W - gap * (blocks - 1)) / blocks;
-  const fixed = 14 + 9 + 9 + 10 + (cls ? 10 : 0);
-  const cols: Col[] = [{ w: 14 }, ...(blocks === 2 ? [{ w: blockW - fixed }] : []), { w: blocks === 2 ? 9 : (blockW - 14 - 9 - 10 - (cls ? 10 : 0)), align: "right" }, { w: 9, align: "right" }, { w: 10, align: "right" }, ...(cls ? [{ w: 10, align: "right" as const }] : [])];
+  // Each question's mark as a score ("1/3"), coloured by how much of it was gained.
+  const fixed = 14 + 13 + 9 + (cls ? 12 : 0);
+  const cols: Col[] = [{ w: 14 }, ...(blocks === 2 ? [{ w: blockW - fixed }] : []), { w: blocks === 2 ? 13 : blockW - 14 - 9 - (cls ? 12 : 0), align: "right" }, { w: 9, align: "right" }, ...(cls ? [{ w: 12, align: "right" as const }] : [])];
   let end = y;
   for (let b = 0; b < blocks; b++) {
-    const rows: CellIn[][] = [[H("Q"), ...(blocks === 2 ? [H("Topic")] : []), H("Max", { align: "right" }), H("You", { align: "right" }), H("Lost", { align: "right" }), ...(cls ? [H("Class", { align: "right" })] : [])],
+    const rows: CellIn[][] = [[H("Q"), ...(blocks === 2 ? [H("Topic")] : []), H("Score", { align: "right" }), H("Lost", { align: "right" }), ...(cls ? [H("Class", { align: "right" })] : [])],
       ...s.questions.slice(b * per, (b + 1) * per).map((q) => {
         const mark = q.mark;
-        const you: Cell = mark == null ? { t: "" } : { t: mark, ...RAG[mark >= q.max ? "green" : mark === 0 ? "red" : "amber"] };
-        return [q.number, ...(blocks === 2 ? [clip(q.topic, blockW - fixed - 2.4)] : []), q.max, you, mark == null || mark >= q.max ? "" : q.max - mark, ...(cls ? [oneDp(q.classAvg)] : [])];
+        const you: Cell = mark == null ? { t: `–/${q.max}` } : { t: score(mark, q.max), ...RAG[mark >= q.max ? "green" : mark === 0 ? "red" : "amber"] };
+        return [q.number, ...(blocks === 2 ? [clip(q.topic, blockW - fixed - 2.4)] : []), you, mark == null || mark >= q.max ? "" : q.max - mark, ...(cls ? [`${oneDp(q.classAvg)}/${q.max}`] : [])];
       })];
     end = Math.max(end, table(doc, M + b * (blockW + gap), y, cols, rows, { pt: 8.5, rowH: 4.5 }));
   }
@@ -185,6 +186,9 @@ export async function conciseSheets(ctx: Ctx, scripts: CScript[], opt: ConciseOp
   return { combined: doc ? finish(doc, `${paper} student sheets`.trim(), ctx.author) : null, perStudent: files };
 }
 
+/** A mark as a score out of the maximum: "1/3". */
+const score = (mark: number, max: number) => `${mark}/${max}`;
+
 /** "1(b)(iii)" on three short lines, to head a narrow column. */
 const stacked = (n: string) => n.replace(/\)\(/g, ")\n(").replace(/^([^(]+)\(/, "$1\n(");
 
@@ -212,11 +216,14 @@ function gridPage(doc: JsPDF, ctx: Ctx, c: ClassSummary, from: number, to: numbe
     return { ...cell, t: t.width(full, "bold") <= room ? full : t.width(firstWord, "bold") <= room ? firstWord : "" };
   });
   const last = to >= c.figures.length;
+  // A student's mark shows as a score ("1/3") where the column is wide enough for it, else as the mark alone.
+  t.size(7.5);
+  const cellScore = (m: number, max: number) => (t.width(score(m, max)) <= qW - 1.2 ? score(m, max) : m);
   const rows: CellIn[][] = [
     [H("Topic"), ...topicCells, H("", { span: 2 })],
     [H("Question"), ...figs.map((f) => H(stacked(f.question.number), { align: "center", wrap: true })), H(last ? "Total" : "", { align: "right" }), H(last ? "%" : "", { align: "right" })],
     [H("Marks"), ...figs.map((f) => H(f.question.max_marks, { align: "center" })), H(last ? c.max : "", { align: "right" }), H("")],
-    ...c.grid.slice(rowsFrom, rowsTo).map((g): CellIn[] => [g.name, ...g.marks.slice(from, to).map((m, i): Cell => (m == null ? { t: "" } : { t: m, ...(m >= figs[i]!.question.max_marks ? {} : RAG[m === 0 ? "red" : "amber"]) })), { t: last ? g.total : "", bold: true }, last ? `${g.pct}%` : ""]),
+    ...c.grid.slice(rowsFrom, rowsTo).map((g): CellIn[] => [g.name, ...g.marks.slice(from, to).map((m, i): Cell => (m == null ? { t: "" } : { t: cellScore(m, figs[i]!.question.max_marks), ...(m >= figs[i]!.question.max_marks ? {} : RAG[m === 0 ? "red" : "amber"]) })), { t: last ? score(g.total, c.max) : "", bold: true }, last ? `${g.pct}%` : ""]),
     ...(rowsTo >= c.grid.length ? [
       [{ t: "Class average", bold: true }, ...figs.map((f) => oneDp(f.avg)), { t: last ? oneDp(c.mean) : "", bold: true }, last ? `${c.meanPct}%` : ""],
       [{ t: "Scored full marks", bold: true }, ...figs.map((f) => ragCell(f.full, pct(f.full, f.answered))), { t: last ? `of ${c.scripts}` : "", span: 2 }],
