@@ -8,9 +8,12 @@ import { bookletSides, paddedPages, type PrintRoomOptions } from "./print-room";
 
 const MM = 72 / 25.4;
 export interface PrintStudent { id: string; first_name: string; last_name: string }
-export interface PrintCtx { assessmentId: string; title: string; className: string; students: PrintStudent[] }
+/** `codes`: each student's short code (anonymity.ts), worked out over the whole class so it matches the class list. */
+export interface PrintCtx { assessmentId: string; title: string; className: string; students: PrintStudent[]; codes: Map<string, string> }
 
 const fullName = (s: PrintStudent) => `${s.first_name} ${s.last_name}`.trim();
+/** The student's code, printed on every page of their paper in place of their name: only the cover sheet carries the name. */
+const codeOf = (ctx: PrintCtx, s: PrintStudent) => ctx.codes.get(s.id) ?? "";
 /** Standard PDF fonts only cover Latin-1; replace anything else so generation never fails. */
 const safe = (t: string) => t.normalize("NFC").replace(/[^\x20-\x7e\xa0-\xff]/g, "?");
 const fileSafe = (t: string) => t.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "student";
@@ -32,8 +35,8 @@ function drawQr(page: PDFPage, text: string, x: number, y: number, size: number)
   }
 }
 
-/** Stamp one page with the 18 mm QR and the student's name, in the chosen corner. */
-function stampPage(page: PDFPage, font: PDFFont, corner: StampCorner, text: string, name: string) {
+/** Stamp one page with the 18 mm QR and the student's code (never their name), in the chosen corner. */
+function stampPage(page: PDFPage, font: PDFFont, corner: StampCorner, text: string, code: string) {
   const { width: W, height: H } = page.getSize();
   // Use the A4 physical size rule: stamp size is a fraction of page width so it maps to 18 mm on A4.
   const r = stampRect(corner, H / W);
@@ -41,7 +44,7 @@ function stampPage(page: PDFPage, font: PDFFont, corner: StampCorner, text: stri
   const x = r.x * W, yTop = r.y * H;
   const y = H - yTop - size;
   drawQr(page, text, x, y, size);
-  const label = safe(name);
+  const label = safe(code);
   const tw = font.widthOfTextAtSize(label, STAMP.nameFontPt);
   const gap = (STAMP.nameGapMm + 2.5) * MM; // clear of the quiet zone
   const tx = corner === "top_left" ? x + size + gap : x - gap - tw;
@@ -62,10 +65,16 @@ export async function coverSheets(ctx: PrintCtx, combinedFile = true): Promise<{
       doc.setFont("helvetica", "normal"); doc.setFontSize(14);
       doc.text(safe(ctx.className), 105, 52, { align: "center" });
       doc.text(safe(ctx.title), 105, 61, { align: "center" });
+      doc.setFont("helvetica", "bold"); doc.setFontSize(16);
+      doc.text(safe(`Your code: ${codeOf(ctx, s)}`), 105, 73, { align: "center" });
+      doc.setFont("helvetica", "normal");
       const url = await QRCode.toDataURL(coverPayload(ctx.assessmentId, s.id), { errorCorrectionLevel: "M", margin: 4, width: 600 });
       doc.addImage(url, "PNG", 65, 85, 80, 80); // 80 mm incl. quiet zone ≈ 72 mm of modules
       doc.setFontSize(13);
       doc.text(doc.splitTextToSize("Put this sheet on top of your paper and staple them together. Don't write on the QR code.", 150), 105, 190, { align: "center" });
+      doc.setFont("helvetica", "bold");
+      doc.text(doc.splitTextToSize("Do not write your name anywhere on your paper. Your code is printed on every page.", 150), 105, 205, { align: "center" });
+      doc.setFont("helvetica", "normal");
     }
     return new Uint8Array(doc.output("arraybuffer"));
   };
@@ -83,7 +92,7 @@ export async function personalisedPapers(ctx: PrintCtx, questionPdf: ArrayBuffer
     const font = await out.embedFont(StandardFonts.Helvetica);
     for (const s of list) {
       const pages = await out.copyPages(src, indices);
-      pages.forEach((p, i) => { out.addPage(p); stampPage(p, font, corner, pagePayload(ctx.assessmentId, s.id, i + 1), fullName(s)); });
+      pages.forEach((p, i) => { out.addPage(p); stampPage(p, font, corner, pagePayload(ctx.assessmentId, s.id, i + 1), codeOf(ctx, s)); });
     }
     return out.save();
   };
@@ -102,7 +111,7 @@ export async function answerBooklets(ctx: PrintCtx, questions: BookletQuestion[]
       let pageNo = 0, page!: PDFPage, y = 0;
       const newPage = () => {
         page = out.addPage([W, H]); pageNo++;
-        stampPage(page, font, corner, pagePayload(ctx.assessmentId, s.id, pageNo), fullName(s));
+        stampPage(page, font, corner, pagePayload(ctx.assessmentId, s.id, pageNo), codeOf(ctx, s));
         y = H - BOOKLET_ANSWER_START_MM * MM;
         if (pageNo === 1) page.drawText(safe(ctx.title), { x: margin, y: H - 22 * MM, size: 14, font: bold });
       };

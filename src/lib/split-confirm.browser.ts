@@ -5,6 +5,7 @@ import { CONTEXT_WIDTH, bandRows, hasIdentityBand, wholePageBands } from "./answ
 import { NO_READING_JOBS_MESSAGE, partitionScriptsByReadingJobs } from "./split-status";
 import { mergeQuestionRegions, tickBoxRect } from "./regions";
 import { orderPages } from "./upload-group";
+import { frontPages, strayInk } from "./anonymity";
 import { alignedRegion, autoBlankCrop, fittedRegion, pageInk, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
@@ -18,6 +19,25 @@ interface Input {
 }
 
 const toBlob = (c: HTMLCanvasElement, q: number) => new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't encode crop"))), "image/jpeg", q));
+
+/**
+ * A copy of a front page with every mark the student made outside the answer boxes whited out, so a
+ * name written anywhere on it never reaches the AI. Null if nothing could be found to clean against.
+ */
+export function cleanFrontPage(img: ImageBitmap, page: BatchPage, ink: ReturnType<typeof pageInk>, boxes: Region[], paper: Paper, aspect: number): HTMLCanvasElement | null {
+  const c = document.createElement("canvas");
+  c.width = img.width; c.height = img.height;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0);
+  ctx.fillStyle = "#fff";
+  const pad = 0.006;
+  for (const b of strayInk(ink.blobs, boxes)) {
+    const r = alignedRegion(page, { ...boxes[0]!, x: b.x0 - pad, y: b.y0 - pad, w: b.x1 - b.x0 + 2 * pad, h: b.y1 - b.y0 + 2 * pad }, paper, aspect, ink.alignment);
+    ctx.fillRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
+  }
+  return c;
+}
 
 async function loadImage(path: string) {
   const { data, error } = await supabase.storage.from("scans").download(path);
@@ -58,6 +78,11 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
     if (spErr || !sp) throw new Error("Couldn't save the script pages.");
 
     const autoBlank = new Set<string>();
+    // Front pages, where students write their names, are only ever used with every mark outside the answer
+    // boxes whited out (anonymity.ts). A front page that could not be cleaned gets tight crops and no whole-page images.
+    const fronts = frontPages(regions.map((r) => r.page_number));
+    const cleaned = new Map<string, HTMLCanvasElement>();
+    const uncleaned = new Set<string>();
     if (template) {
       const pageFor = new Map<number, BatchPage>();
       for (const p of list) if (p.template_page_number != null && !pageFor.has(p.template_page_number)) pageFor.set(p.template_page_number, p);
@@ -71,20 +96,27 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
           const region = rs[ri]!;
           const page = pageFor.get(region.page_number);
           if (!page?.image_path) continue;
-          let img = images.get(page.id);
-          if (!img) { img = await loadImage(page.image_path); images.set(page.id, img); }
+          let raw = images.get(page.id);
+          if (!raw) { raw = await loadImage(page.image_path); images.set(page.id, raw); }
           const aspect = pageAspect.get(region.page_number) ?? 297 / 210;
           const paperPage = paperPages.find((p) => p.page_number === region.page_number);
           let blank = blanks.get(region.page_number);
           if (!blank && paperPage?.url) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(region.page_number, blank); }
-          // The answer box grows to take in writing that ran past the printed box. It never shrinks.
+          const front = fronts.has(region.page_number);
           let r = region;
           let ink: ReturnType<typeof pageInk> | undefined;
           if (blank && !wrongPrintedPage(page)) {
             ink = inks.get(page.id);
-            if (!ink) { ink = pageInk(img, blank, page, paper, aspect, assessment.marked_by_teacher); inks.set(page.id, ink); }
-            r = fittedRegion(region, mergedRegions, ink.blobs);
+            if (!ink) { ink = pageInk(raw, blank, page, paper, aspect, assessment.marked_by_teacher); inks.set(page.id, ink); }
+            // The answer box grows to take in writing that ran past the printed box, except on a front page,
+            // where writing near a box may be the student's name. It never shrinks.
+            if (!front) r = fittedRegion(region, mergedRegions, ink.blobs);
           }
+          if (front && !cleaned.has(page.id) && !uncleaned.has(page.id)) {
+            const c = ink ? cleanFrontPage(raw, page, ink, mergedRegions.filter((x) => x.page_number === region.page_number), paper, aspect) : null;
+            if (c) cleaned.set(page.id, c); else uncleaned.add(page.id);
+          }
+          const img: ImageBitmap | HTMLCanvasElement = cleaned.get(page.id) ?? raw;
           // A page without a QR stamp is lined up by its print, so its crop lands where the answer is.
           const rect = alignedRegion(page, r, paper, aspect, ink?.alignment);
           const c = renderAnswerCrop(img, img.width, img.height, rect);
@@ -118,11 +150,17 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
     const identityBand = hasIdentityBand(list.map((p) => p.kind));
     const regionPages = new Set(regions.map((r) => r.page_number));
     let prevContext: string | null = null;
+    const firstPage = [...sp].sort((a, b) => list.findIndex((p) => p.id === a.batch_page_id) - list.findIndex((p) => p.id === b.batch_page_id))[0]?.id;
     for (const s of sp) {
       if (template && (s.template_page_number == null || !regionPages.has(s.template_page_number))) continue;
       const bp = list.find((p) => p.id === s.batch_page_id);
       if (!bp?.image_path) continue;
-      const img = await loadImage(bp.image_path);
+      // A paper read as whole pages has no blank paper to clean a page against, so a student's first page,
+      // where they write their name, is never sent: its questions come back as "answer not found" for the teacher.
+      if (!template && s.id === firstPage) { prevContext = null; continue; }
+      // A front page that could not be cleaned is read from its answer boxes alone.
+      if (template && uncleaned.has(bp.id)) { jobs.push({ scriptId: script.id, payload: { script_page_id: s.id, template_page_number: s.template_page_number } }); prevContext = null; continue; }
+      const img: ImageBitmap | HTMLCanvasElement = cleaned.get(bp.id) ?? await loadImage(bp.image_path);
       const half = async (from: number, to: number, tag: string) => {
         const c = document.createElement("canvas");
         const { y, h } = bandRows({ from, to }, img.height);
@@ -150,8 +188,9 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
         const path = `${assessment.teacher_id}/${script.id}/page_${s.id}_context.jpg`;
         if (!(await supabase.storage.from("crops").upload(path, await toBlob(c, 0.8), { upsert: true, contentType: "image/jpeg" })).error) prevContext = path;
       }
-      img.close();
+      if ("close" in img && typeof img.close === "function") img.close();
     }
+    cleaned.clear();
 
     // Every row carries the same fields. Rows inserted together with different fields have the missing ones sent
     // as null, and a null transcription is refused, so one untouched answer stopped the whole class being confirmed.

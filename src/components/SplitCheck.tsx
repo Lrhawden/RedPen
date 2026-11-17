@@ -17,8 +17,6 @@ import { NameSort } from "@/components/NameSort";
 import { batchPagesQuery, profileQuery, type Assessment, type Batch, type Paper, type PaperPage, type Question, type Region, type Student } from "@/lib/data";
 import { pageCountMessage, splitIssues } from "@/lib/scan-analysis";
 import { enqueueReadJobs, kickWorker, budgetStatus } from "@/lib/jobs.functions";
-import { sortPagesByQuestion } from "@/lib/page-order.functions";
-import { MAX_PAGES_TO_ORDER } from "@/lib/page-order";
 import { estimateClassSet } from "@/lib/cost-estimate";
 import { isExtendedAnswer } from "@/lib/question-depth";
 import { budgetLevel } from "@/lib/budget";
@@ -46,8 +44,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const enqueue = useServerFn(enqueueReadJobs);
   const kick = useServerFn(kickWorker);
   const getBudget = useServerFn(budgetStatus);
-  const sortPages = useServerFn(sortPagesByQuestion);
-  const [sorting, setSorting] = useState<string | null>(null);
+  // Pages are never sent to the AI to be put in order: a page may carry a student's name (anonymity.ts). The teacher drags them.
+  const sorting: string | null = null;
   // Students who already have pages from an earlier upload: the teacher adds these pages to theirs, or replaces them.
   const [earlier, setEarlier] = useState<Map<string, BatchPage[]> | null>(null);
   useKeepWorking(!!busy, "The split is still being confirmed in this tab. If you leave now, it stops and you will need to confirm again.");
@@ -94,20 +92,6 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const nextNumber = (sid: string) => Math.max(0, ...(groups.get(sid) ?? []).map((p) => p.template_page_number ?? 0)) + 1;
   // A page taken for blank that goes back to its own student returns to its place in the paper, not to the end.
   const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: p.kind === "blank" && p.student_id === sid && p.template_page_number != null ? p.template_page_number : nextNumber(sid), flags: [] });
-
-  // Pages printed by Test-Marking carry their own page number. Ordinary pages are in whatever order the files arrived, so ask.
-  const canSort = (list: Page[]) => paper.layout_mode === "whole_page" && list.length > 1 && list.length <= MAX_PAGES_TO_ORDER && list.every((p) => p.kind === "answer");
-  async function sortByQuestion(sid: string, list: Page[], quiet = false) {
-    if (!canSort(list)) return;
-    setSorting(sid);
-    try {
-      const r = await sortPages({ data: { assessmentId: assessment.id, pageIds: list.map((p) => p.id) } });
-      if (!r.pageIds) { if (!quiet) toast.message("Couldn't work out the page order. Drag the pages into order."); return; }
-      await patch(r.pageIds, r.pageIds.map((_, i) => ({ template_page_number: i + 1 })));
-      toast.success(`Pages put in question order for ${name(sid)}. Check them before you confirm.`);
-    } catch { if (!quiet) toast.error("Couldn't sort the pages. Drag them into order."); }
-    finally { setSorting(null); }
-  }
 
   /**
    * Removes a scanned page from the upload for good. Its image goes at the next clean-up, which leaves it
@@ -243,7 +227,6 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
                 const sid = assignAll, start = nextNumber(sid);
                 const added = unassigned.map((p, i) => ({ ...p, student_id: sid, kind: "answer", template_page_number: start + i, flags: [] as string[] }));
                 await patch(added.map((p) => p.id), added.map((p) => ({ student_id: p.student_id, kind: p.kind, template_page_number: p.template_page_number, flags: p.flags })));
-                void sortByQuestion(sid, [...(groups.get(sid) ?? []), ...added], true);
               }}>Assign</Button>
             </div>
           </div>
@@ -255,12 +238,10 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
           )}
           {byName && unassigned.length > 1
             ? <NameSort pages={unassigned} students={students} assignedIds={new Set(groups.keys())} paperPageCount={expected} classId={assessment.class_id} assessmentId={assessment.id}
-                aiNames={profile.read_names_with_ai === true} onZoom={setZoom}
+                onZoom={setZoom}
                 onAssign={async (run, sid) => {
                   const start = nextNumber(sid);
                   await patch(run.map((p) => p.id), run.map((_, i) => ({ student_id: sid, kind: "answer", template_page_number: start + i, flags: [] as string[] })));
-                  const added = run.map((p, i) => ({ ...p, student_id: sid, kind: "answer", template_page_number: start + i }));
-                  void sortByQuestion(sid, [...(groups.get(sid) ?? []), ...added], true);
                 }} />
             : <div className="flex flex-wrap gap-3">{unassigned.map((p) => thumb(p, null))}</div>}
         </div>
@@ -277,7 +258,6 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
               {iss.countMismatch && expected != null && <Badge variant="outline">{pageCountMessage(expected, list.length)}</Badge>}
               {iss.duplicates.length > 0 && <Badge variant="destructive">Page {iss.duplicates.join(", ")} twice</Badge>}
               {iss.missing.length > 0 && <Badge variant="outline">Missing {iss.missing.join(", ")}</Badge>}
-              {canSort(list) && <Button size="sm" variant="outline" className="ml-auto" disabled={!!sorting} onClick={() => sortByQuestion(sid, list)}>{sorting === sid ? <><Loader2 className="h-4 w-4 animate-spin" />Sorting…</> : "Sort by question"}</Button>}
             </div>
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onDragEnd(sid, e)}>
               <SortableContext items={list.map((p) => p.id)} strategy={horizontalListSortingStrategy}>

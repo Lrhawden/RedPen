@@ -14,6 +14,7 @@ import { StudentDialog } from "@/components/StudentDialog";
 import { supabase } from "@/integrations/supabase/client";
 import { classQuery, RIGOUR_OPTIONS, studentsQuery, type Student } from "@/lib/data";
 import { formatReadingAge } from "@/lib/reading-age";
+import { studentCodes } from "@/lib/anonymity";
 
 export const Route = createFileRoute("/_authenticated/classes/$classId")({
   head: () => ({ meta: [{ title: "Class — Test-Marking" }, { name: "description", content: "Students in this class." }, { property: "og:title", content: "Class — Test-Marking" }, { property: "og:description", content: "Students in this class." }] }),
@@ -30,6 +31,7 @@ function ClassDetail() {
   const { classId } = Route.useParams();
   const { data: cls } = useSuspenseQuery(classQuery(classId));
   const { data: students } = useSuspenseQuery(studentsQuery(classId));
+  const codes = studentCodes(students.map((s) => s.id));
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [editClass, setEditClass] = useState(false);
@@ -94,13 +96,14 @@ function ClassDetail() {
         <div className="paper overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted-foreground">
-              <tr><th className="px-4 py-3 font-medium">Last name</th><th className="px-4 py-3 font-medium">First name</th><th className="px-4 py-3 font-medium">Candidate no.</th><th className="px-4 py-3 font-medium">Reading age</th><th className="w-24" /></tr>
+              <tr><th className="px-4 py-3 font-medium">Last name</th><th className="px-4 py-3 font-medium">First name</th><th className="px-4 py-3 font-medium" title="Printed on every page of a student's paper in place of their name">Code</th><th className="px-4 py-3 font-medium">Candidate no.</th><th className="px-4 py-3 font-medium">Reading age</th><th className="w-24" /></tr>
             </thead>
             <tbody>
               {students.slice(0, shown).map((s) => (
                 <tr key={s.id} className="border-t">
                   <td className="px-4 py-2.5 font-medium">{s.last_name}</td>
                   <td className="px-4 py-2.5">{s.first_name}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs">{codes.get(s.id)}</td>
                   <td className="px-4 py-2.5 text-muted-foreground">{s.candidate_number ?? "—"}</td>
                   <td className="px-4 py-2.5 text-muted-foreground">{s.reading_age != null ? formatReadingAge(s.reading_age) : cls.reading_age != null ? <span title="The class's reading age">{formatReadingAge(cls.reading_age)} (class)</span> : "—"}</td>
                   <td className="px-2 py-1.5 text-right">

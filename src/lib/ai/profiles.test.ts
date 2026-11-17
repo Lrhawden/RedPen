@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CLAUDE, MODEL_PRICES, modelFamily } from "./models";
-import { INTAKE_MODELS, MARKING_MODELS, PAPER_MODELS } from "./profiles";
+import { MARKING_MODELS, PAPER_MODELS } from "./profiles";
 
 describe("job model assignments", () => {
   it("keeps the two readers on different models", () => {
@@ -14,7 +14,7 @@ describe("job model assignments", () => {
     expect(modelFamily(PAPER_MODELS.expandA)).not.toBe(modelFamily(PAPER_MODELS.expandB));
   });
   it("only assigns models that have a price", () => {
-    const assigned = [...Object.values(PAPER_MODELS), ...Object.values(INTAKE_MODELS), ...Object.values(MARKING_MODELS)];
+    const assigned = [...Object.values(PAPER_MODELS), ...Object.values(MARKING_MODELS)];
     for (const id of assigned) expect(MODEL_PRICES[id], id).toBeDefined();
   });
   it("puts the jobs that run on every page and every answer on the cheapest model", () => {

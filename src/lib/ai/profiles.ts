@@ -22,12 +22,6 @@ export const PAPER_MODELS = {
 } as const satisfies Record<string, ClaudeModel>;
 export type PaperJob = keyof typeof PAPER_MODELS;
 
-/** Jobs that run when a student's pages are uploaded, before any reading. */
-export const INTAKE_MODELS = {
-  /** Puts the uploaded pages into question order when they were not printed by Test-Marking. */
-  pageOrder: CLAUDE.haiku,
-} as const satisfies Record<string, ClaudeModel>;
-
 /**
  * Jobs that run for every student script. There is one way of marking and no choice of profile:
  * how much each question gets is decided by the question itself (see ../question-depth).
@@ -56,8 +50,6 @@ export const MARKING_MODELS = {
   teacherMarkedExtended: CLAUDE.sonnet,
   /** When a teacher settles a mark, finds other answers to that question that make the same point. */
   similarAnswers: CLAUDE.haiku,
-  /** Reads the handwritten name on a front page, only when the teacher has turned on AI name reading. */
-  nameReader: CLAUDE.haiku,
 } as const satisfies Record<string, ClaudeModel>;
 export type MarkingJob = keyof typeof MARKING_MODELS;
 

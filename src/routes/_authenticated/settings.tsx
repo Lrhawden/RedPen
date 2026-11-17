@@ -33,7 +33,6 @@ function Settings() {
     retention_days: String(p.retention_days),
     marking_style: p.marking_style ?? "",
   });
-  const [readNames, setReadNames] = useState(p.read_names_with_ai === true);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -51,7 +50,8 @@ function Settings() {
       monthly_credit_limit: creditLimit,
       retention_days: days,
       marking_style: form.marking_style.trim(),
-      read_names_with_ai: readNames,
+      // Names are never sent to the AI (anonymity.ts): the old opt-in is switched off for good.
+      read_names_with_ai: false,
     }).eq("id", p.id);
     setBusy(false);
     if (error) { toast.error("Couldn't save settings."); return; }
@@ -101,11 +101,7 @@ function Settings() {
         </section>
         <section className="paper grid gap-3 p-6">
           <h2 className="text-lg font-medium">Sorting scans by name</h2>
-          <p className="text-sm text-muted-foreground">Papers not printed by Test-Marking are sorted by name on the split check: you name each paper from a close-up of the top of its front page. That close-up never leaves your browser.</p>
-          <label className="flex items-start gap-3 text-sm">
-            <Switch checked={readNames} onCheckedChange={setReadNames} className="mt-0.5" />
-            <span><span className="font-medium">Suggest names with AI</span> (off by default). The top strip of each front page is sent to the AI to read the handwritten name, and the app suggests the matching student for you to confirm. Your class list is never sent, the image is not kept, and nothing is assigned until you choose. Check with your school's data protection officer before turning this on: it means students' names are sent to Anthropic.</span>
-          </label>
+          <p className="text-sm text-muted-foreground">Papers not printed by Test-Marking are sorted by name on the split check: you name each paper from a close-up of the top of its front page. That close-up never leaves your browser, and no name is ever sent to the AI.</p>
         </section>
         <div><Button disabled={busy}>Save settings</Button></div>
       </form>

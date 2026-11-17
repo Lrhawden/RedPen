@@ -1,14 +1,13 @@
 /** Single source for the privacy page and the DPIA summary PDF. */
-export const PRIVACY_UPDATED = "10 November 2026";
+export const PRIVACY_UPDATED = "17 November 2026";
 export const CONTACT = "L Hawden — scirevisionlm@gmail.com";
 export interface Section { title: string; items: string[] }
 export const PRIVACY_SECTIONS: Section[] = [
   { title: "What Test-Marking processes and why", items: [
     "Teacher accounts (name, school, email) so you can sign in and keep your work private.",
     "Class lists (student names, optional candidate numbers and optional reading ages) so scripts can be matched to students and returned. A reading age, if set, is sent with the student's feedback request, without their name, so feedback is written in language they can read.",
-    "Scans of students' written answers, cut into per-question images for template papers or overlapping page sections for answer booklets, so the handwriting can be read and marked.",
+    "Scans of students' written answers, cut into per-question images for template papers or overlapping page sections for answer booklets, so the handwriting can be read and marked. The original scans stay in Test-Marking's storage and are never sent to the AI.",
     "Transcriptions, marks, feedback and teacher corrections, so teachers can review marking and return feedback.",
-    "Only if a teacher turns on 'Suggest names with AI' in Settings (off by default): the top strip of a scanned front page is sent to the AI to read the handwritten name, so the app can suggest which student a paper not printed by Test-Marking belongs to. The class list is never sent, the strip is not stored, and the teacher confirms every match.",
     "When a teacher settles a mark, other students' answers to the same question (never their names) may be compared with it by an AI check, so the same mark can be offered for the same answer.",
     "Class examiner reports, if a teacher asks for one: the class's marks per question, the markers' reasons and a few anonymous sample answers are sent, without any names, so the report can describe how the class did.",
     "For tests a teacher has already marked by hand: the teacher's own marks as read from the scans, the teacher's description of how they mark, and short descriptions of marks they corrected (never the student's words), so their marks can be read reliably on later tests.",
@@ -16,14 +15,17 @@ export const PRIVACY_SECTIONS: Section[] = [
   ] },
   { title: "Who processes the data", items: [
     "Supabase (database, file storage and sign-in): stores all of the above in private storage. Each teacher can only reach their own data.",
-    "Anthropic (Claude AI models) receives requests directly from Test-Marking. Readers receive per-question answer images or overlapping page sections, and question numbers. Pages printed by Test-Marking are sent without their identity header and footer; pages not printed by Test-Marking are sent whole, and are also sent once, with the question numbers only, to put them in order; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
+    "Anthropic (Claude AI models) receives requests directly from Test-Marking. It never receives a student's name, class list, candidate number, code or any other identifier: answers reach it pseudonymised, and only Test-Marking's database can link an answer back to a student. Readers receive per-question answer images or overlapping page sections, and question numbers; they do not receive mark schemes. Markers receive transcriptions, questions, mark schemes and guidance, with answer images where needed.",
     "Test-Marking has no separate data-retention arrangement with Anthropic, so Anthropic's standard commercial API terms on retention and model training apply. If one Claude model declines a request on safety grounds, Anthropic may answer it with another of its own models. The operator must confirm those terms before using real student data.",
     "Postmark, only if the school uses scan by email: it receives the emailed scan and passes it straight to Test-Marking.",
     "Hosting region: to be confirmed with the operator before use with real student data.",
   ] },
-  { title: "Student names and AI", items: [
-    "Class lists and student identity fields are not included in AI requests. The one exception is opt-in: a teacher who turns on 'Suggest names with AI' sends the top strip of front pages so the handwritten name can be read; the class list itself is still never sent. Test-Marking-generated identity bands are removed from the page sections sent for reading. Pages not printed by Test-Marking are sent whole, so a page that shows a student's name must be left out or have the name covered before it is uploaded. Template regions must exclude identity boxes.",
-    "A name written inside an answer area, or anywhere on a page not printed by Test-Marking, could still be visible to the AI. Teachers must check pages for personal details before processing. Readers are instructed not to copy personal details, and matching student names are removed from returned transcriptions before saving.",
+  { title: "Keeping students unidentifiable to the AI", items: [
+    "Students are known on paper by a short code. Papers printed by Test-Marking carry the student's code and a QR code on every page, never their name; the name is printed only on the cover sheet, which is used to sort the pages and is never sent to the AI. The cover sheet tells students not to write their name anywhere on their paper.",
+    "Students often write their name on the front of the paper anyway. On the paper's front pages (page 1 and the first page with answer spaces), every mark a student made outside the answer boxes is whited out before any image is made for the AI, and answer boxes are not widened there to take in nearby writing. A front page that cannot be cleaned is sent only as its answer boxes.",
+    "Papers read as whole pages (no question paper uploaded) cannot be cleaned this way, so each student's first page is never sent to the AI: its questions are left for the teacher to mark.",
+    "The AI is never asked to read a name or to put a student's pages in order. Pages are matched to students by their QR codes, by the print on the page, or by the teacher choosing the name from a close-up shown only in their own browser.",
+    "A name written inside an answer box could still be seen by the AI. Readers are told not to copy personal details, and the student's own name is removed from any transcription before it is saved.",
     "No images, transcriptions or prompts are written to logs. Only usage figures (tokens, time, cost) are recorded.",
   ] },
   { title: "How long data is kept", items: [
@@ -38,7 +40,7 @@ export const PRIVACY_SECTIONS: Section[] = [
 ];
 export const DPIA_RISKS: { risk: string; mitigation: string }[] = [
   { risk: "One teacher sees another teacher's students", mitigation: "Every record and file is tied to its teacher; access rules enforced by the database are tested on each release." },
-  { risk: "Student identity reaches the AI provider", mitigation: "Identity fields are excluded, booklet identity bands are removed, and teachers check answer areas for personal details. Matching names are removed from returned transcriptions; this cannot remove a name already visible inside an answer image." },
+  { risk: "Student identity reaches the AI provider", mitigation: "Answers are pseudonymised: no name, code or identifier is sent, printed papers carry a code instead of a name, writing outside the answer boxes on front pages is whited out, a whole-page paper's first page is never sent, and the AI never reads names or orders pages. Automated tests stop any release that would send an original scan or a name. The remaining risk is a name written inside an answer box; the student's name is removed from transcriptions, but not from the image." },
   { risk: "AI marks incorrectly", mitigation: "Up to three independent markers plus a referee; uncertain or disputed answers are flagged for the teacher, who has the final say." },
   { risk: "Data kept longer than needed", mitigation: "Automatic daily deletion of scans; teacher-set retention period." },
   { risk: "Scans emailed by the wrong person", mitigation: "Only the teacher's own address or school domains they approve are accepted; others are refused." },

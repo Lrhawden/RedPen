@@ -1,15 +1,13 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
-import { Loader2, Sparkles, ZoomIn } from "lucide-react";
+import { Loader2, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { currentUserId, type Student } from "@/lib/data";
-import { guessPagesPerStudent, NAME_STRIP, pageRuns, suggestStudent } from "@/lib/name-sort";
-import { readNameStrip } from "@/lib/name-read.functions";
+import { guessPagesPerStudent, NAME_STRIP, pageRuns } from "@/lib/name-sort";
 
 interface RunPage { id: string; page_index: number; url: string | null }
 const NEW = "__new__";
@@ -20,38 +18,18 @@ const NEW = "__new__";
  * sent anywhere unless the teacher has turned on AI name reading, and then only that strip. The
  * teacher names every run: a suggestion is never applied on its own.
  */
-export function NameSort<P extends RunPage>({ pages, students, assignedIds, paperPageCount, classId, assessmentId, aiNames, onAssign, onZoom }: {
-  pages: P[]; students: Student[]; assignedIds: Set<string>; paperPageCount: number | null; classId: string; assessmentId: string; aiNames: boolean;
+export function NameSort<P extends RunPage>({ pages, students, assignedIds, paperPageCount, classId, assessmentId, onAssign, onZoom }: {
+  pages: P[]; students: Student[]; assignedIds: Set<string>; paperPageCount: number | null; classId: string; assessmentId: string;
   onAssign: (run: P[], studentId: string) => Promise<void>; onZoom: (p: P) => void;
 }) {
   const qc = useQueryClient();
-  const readName = useServerFn(readNameStrip);
   const ordered = useMemo(() => [...pages].sort((a, b) => a.page_index - b.page_index), [pages]);
   const withoutScan = students.filter((s) => !assignedIds.has(s.id));
   const [perStudent, setPerStudent] = useState(() => guessPagesPerStudent(paperPageCount, pages.length, withoutScan.length));
   const runs = pageRuns(ordered, perStudent);
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [newName, setNewName] = useState<Record<string, string>>({});
-  const [read, setRead] = useState<Record<string, { text: string; suggested: string | null }>>({});
   const [busy, setBusy] = useState<string | null>(null);
-
-  async function suggestAll() {
-    setBusy("reading");
-    try {
-      const { nameStripJpeg } = await import("@/lib/name-strip.browser");
-      const next: Record<string, { text: string; suggested: string | null }> = {};
-      for (const run of runs) {
-        const first = run[0]!;
-        if (!first.url || read[first.id]) continue;
-        const { name } = await readName({ data: { assessmentId, image: await nameStripJpeg(first.url) } });
-        const match = name ? suggestStudent(name, withoutScan.length ? withoutScan : students) : null;
-        next[first.id] = { text: name, suggested: match?.id ?? null };
-        if (match && !choice[first.id]) setChoice((c) => ({ ...c, [first.id]: match.id }));
-      }
-      setRead((r) => ({ ...r, ...next }));
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't read the names."); }
-    finally { setBusy(null); }
-  }
 
   async function assign(run: P[]) {
     const key = run[0]!.id;
@@ -80,11 +58,10 @@ export function NameSort<P extends RunPage>({ pages, students, assignedIds, pape
         <span>Pages per student</span>
         <Input type="number" min={1} className="h-8 w-20" value={perStudent} onChange={(e) => setPerStudent(Math.max(1, Math.round(Number(e.target.value) || 1)))} />
         <span className="text-muted-foreground">{runs.length} paper{runs.length === 1 ? "" : "s"}. Name each one from the top of its first page.</span>
-        {aiNames && <Button size="sm" variant="outline" className="ml-auto" disabled={!!busy} onClick={suggestAll}>{busy === "reading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}Suggest names</Button>}
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {runs.map((run, i) => {
-          const first = run[0]!, key = first.id, r = read[key];
+          const first = run[0]!, key = first.id;
           return (
             <div key={key} className="grid gap-2 rounded-md border bg-card p-2">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -95,11 +72,10 @@ export function NameSort<P extends RunPage>({ pages, students, assignedIds, pape
               <div className="overflow-hidden rounded border bg-white" style={{ aspectRatio: `${1 / (Math.SQRT2 * NAME_STRIP)}` }}>
                 {first.url && <img src={first.url} alt={`Top of paper ${i + 1}`} className="w-full" />}
               </div>
-              {r && <p className="text-xs text-muted-foreground">{r.text ? `Read as "${r.text}"` : "No name could be read"}{r.text && !r.suggested ? ": no clear match, choose below" : ""}</p>}
               <Select value={choice[key] ?? ""} onValueChange={(v) => setChoice((c) => ({ ...c, [key]: v }))}>
                 <SelectTrigger className="h-8"><SelectValue placeholder="Whose paper is this?" /></SelectTrigger>
                 <SelectContent>
-                  {withoutScan.map((s) => <SelectItem key={s.id} value={s.id}>{label(s)}{r?.suggested === s.id ? " (suggested)" : ""}</SelectItem>)}
+                  {withoutScan.map((s) => <SelectItem key={s.id} value={s.id}>{label(s)}</SelectItem>)}
                   {withoutScan.length > 0 && students.length > withoutScan.length && <SelectSeparator />}
                   {students.filter((s) => assignedIds.has(s.id)).map((s) => <SelectItem key={s.id} value={s.id}>{label(s)} (already has pages)</SelectItem>)}
                   <SelectSeparator />

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { studentCodes } from "@/lib/anonymity";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -29,7 +30,8 @@ export function Printables({ assessmentId, title, className, paper, students, qu
   const [overlap, setOverlap] = useState<number[]>([]);
   const corner = paper.stamp_corner as StampCorner;
   const template = paper.layout_mode === "template" && !!paper.question_pdf_path;
-  const ctx = { assessmentId, title, className, students };
+  // Codes are worked out over the whole class, so a single student's preview prints the same code as the class list.
+  const ctx = { assessmentId, title, className, students, codes: studentCodes(students.map((s) => s.id)) };
 
   // Warn when the stamp corner covers printed content on any page
   useEffect(() => {

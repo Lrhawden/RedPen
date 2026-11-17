@@ -118,5 +118,3 @@ export const writeBreakdownSchema = z.object({
   })).default([]),
 });
 
-/** Page ordering: the uploaded page labels in reading order. Checked again by validOrder before it is used. */
-export const orderPagesSchema = z.object({ order: z.array(z.coerce.number()) });
