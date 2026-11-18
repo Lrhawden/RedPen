@@ -34,11 +34,15 @@ export const MODEL_PRICES: Record<string, Price> = {
   "claude-opus-4-8": perMillion(5, 25, 0.5),
 };
 
+/** A cache entry kept for an hour costs twice the input price to write; one kept for five minutes, a quarter more. */
+const HOUR_WRITE = 2;
+
 /**
  * Estimated cost in US dollars. `input` is the whole prompt, including any tokens
  * read from or written to the cache, which are then priced at their own rates.
+ * `cacheWrite` is everything written to the cache; `cacheWriteHour` is how much of that was written for an hour.
  */
-export function estimateCostUsd(model: string, input?: number, output?: number, cached = 0, cacheWrite = 0): number | null {
+export function estimateCostUsd(model: string, input?: number, output?: number, cached = 0, cacheWrite = 0, cacheWriteHour = 0): number | null {
   const p = MODEL_PRICES[model];
   if (!p || input == null || output == null) return null;
   const long = p.threshold != null && input > p.threshold;
@@ -48,5 +52,6 @@ export function estimateCostUsd(model: string, input?: number, output?: number, 
   const rateWrite = long ? p.longCacheWrite ?? p.cacheWrite : p.cacheWrite;
   const read = Math.min(input, Math.max(0, cached));
   const written = Math.min(input - read, Math.max(0, cacheWrite));
-  return (input - read - written) * rateIn + read * rateCache + written * rateWrite + output * rateOut;
+  const hour = Math.min(written, Math.max(0, cacheWriteHour));
+  return (input - read - written) * rateIn + read * rateCache + (written - hour) * rateWrite + hour * rateIn * HOUR_WRITE + output * rateOut;
 }

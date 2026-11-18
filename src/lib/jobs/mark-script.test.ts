@@ -3,7 +3,7 @@ import { CLAUDE } from "../ai/models";
 import { fakeAdmin } from "@/test/fake-admin";
 import type { JobContext } from "./types";
 
-interface Call { role: string; model: string; effort?: string; numbers: string[]; opening: string; cached: boolean }
+interface Call { role: string; model: string; effort?: string; numbers: string[]; opening: string; cached: boolean; system: string; parts: { type: string; text?: string; cache?: boolean | string }[]; at: number }
 const calls: Call[] = [];
 /** What each marker says, by question number. Anything not listed gets full agreement on 1 mark. */
 const says: Record<string, Record<string, number>> = {
@@ -13,15 +13,21 @@ const says: Record<string, Record<string, number>> = {
 
 vi.mock("../ai/call-model.server", () => ({
   callModel: async () => ({ questions: [], www: [], ebi: [] }),
-  callModelMeta: async (args: { role: string; model: string; effort?: string; parts: { type: string; text?: string; cache?: boolean }[] }) => {
-    const closing = args.parts[1]?.text ?? "";
-    const numbers = JSON.parse(closing.slice(closing.indexOf("["), closing.indexOf("]") + 1)) as string[];
-    calls.push({ role: args.role, model: args.model, ...(args.effort ? { effort: args.effort } : {}), numbers, opening: args.parts[0]?.text ?? "", cached: !!args.parts[0]?.cache });
+  callModelMeta: async (args: { role: string; model: string; effort?: string; system: string; parts: { type: string; text?: string; cache?: boolean | string }[] }) => {
+    const closing = args.role === "Referee" ? "" : args.parts[1]?.text ?? "";
+    // The referee lists its questions as objects; a marker's closing part starts with the numbers asked for.
+    const numbers = args.role === "Referee"
+      ? [...args.parts.map((p) => p.text ?? "").join("\n").split("DISPUTED ANSWERS AND MARKER VIEWS").at(-1)!.matchAll(/\{"number":"([^"]+)","max_marks"/g)].map((m) => m[1]!)
+      : JSON.parse(closing.slice(closing.indexOf("["), closing.indexOf("]") + 1)) as string[];
+    const at = calls.length;
+    // A marker takes a moment, so a request sent after another has finished is seen to start after it.
+    await new Promise((r) => setTimeout(r, 5));
+    calls.push({ role: args.role, model: args.model, ...(args.effort ? { effort: args.effort } : {}), numbers, opening: args.parts[0]?.text ?? "", cached: !!args.parts[0]?.cache, system: args.system, parts: args.parts, at });
     return { model: args.model, data: { answers: numbers.map((number) => { const marks = says[number]?.[args.role] ?? 1; return { number, marks, exam_marks: marks, verdict: "partial", reason: "r", calc: null }; }) } };
   },
 }));
 
-import { markScript } from "./mark-script.server";
+import { markScript, referee } from "./mark-script.server";
 
 const question = (number: string, type: string, max_marks: number, mark_scheme: string) => ({ id: `q${number}`, paper_id: "p", number, order_index: Number(number), max_marks, type, question_text: "", mark_scheme });
 const answer = (number: string, transcription: string, reading_status: string) => ({ id: `a${number}`, script_id: "s", question_id: `q${number}`, transcription, reading_status, reading_flags: [], teacher_marks: null, marks: null, exam_marks: null, reason: null, needs_review: false, calc_check: "na" });
@@ -124,6 +130,50 @@ describe("marking routes each answer by its question", () => {
     expect(calls.every((c) => c.cached)).toBe(true);
   });
 
+  it("keeps the paper's opening in the cache for an hour, because a class is marked in bursts", async () => {
+    await run(setup());
+    expect(calls.every((c) => c.parts[0]!.cache === "1h")).toBe(true);
+  });
+
+  it("sends the three markers of an extended answer the student's part before their role, cached, one marker first", async () => {
+    await run(setup());
+    const three = ["Strict extended", "Meaning extended", "Sceptic"].map((role) => call(role)!);
+    for (const c of three) {
+      expect(c.parts[1]!.text).toContain("THIS STUDENT'S TRANSCRIPT");
+      expect(c.parts[1]!.text).not.toContain("YOUR ROLE");
+      expect(c.parts[1]!.cache).toBe(true);
+      expect(c.parts.at(-1)!.text).toContain("YOUR ROLE");
+      expect(c.parts.at(-1)!.cache).toBeUndefined();
+    }
+    // The same bytes up to the cache marker, or the second and third would not find the first one's entry.
+    expect(new Set(three.map((c) => c.parts[1]!.text)).size).toBe(1);
+    expect(new Set(three.map((c) => c.system)).size).toBe(1);
+    // The first has answered before the other two are sent.
+    expect(three[0]!.at).toBeLessThan(Math.min(three[1]!.at, three[2]!.at));
+    expect(calls.indexOf(three[0]!)).toBeLessThan(Math.min(calls.indexOf(three[1]!), calls.indexOf(three[2]!)));
+  });
+
+  it("puts the cache marker after the image when an extended answer is sent with one", async () => {
+    const admin = setup();
+    admin.tables["answers"]!.find((a) => a["id"] === "a6")!["reading_status"] = "unclear";
+    admin.tables["answer_crops"] = [{ script_id: "s", question_id: "q6", region_index: 0, image_path: "t/s/q6_0.jpg" }];
+    await run(admin);
+    const parts = call("Sceptic")!.parts;
+    const image = parts.findIndex((p) => p.type === "image");
+    expect(image).toBeGreaterThan(1);
+    expect(parts[1]!.cache).toBeUndefined();
+    expect(parts[image]!.cache).toBe(true);
+    expect(parts.slice(image + 1).map((p) => p.type)).toEqual(["text"]);
+  });
+
+  it("leaves the two markers of ordinary answers as they were: role first, nothing cached after the opening", async () => {
+    await run(setup());
+    for (const role of ["Strict", "Meaning"]) {
+      expect(call(role)!.parts[1]!.text).toMatch(/^QUESTION NUMBERS TO MARK\n.*\nYOUR ROLE/);
+      expect(call(role)!.parts.slice(1).some((p) => p.cache)).toBe(false);
+    }
+  });
+
   it("does not ask a marker again for answers a previous attempt already saved", async () => {
     const admin = setup();
     await run(admin);
@@ -185,5 +235,42 @@ describe("marking routes each answer by its question", () => {
     calls.length = 0;
     await run(setup());
     expect(calls[0]!.opening).not.toContain("key stage 3");
+  });
+});
+
+describe("the referee", () => {
+  beforeEach(() => { calls.length = 0; });
+  const settle = async (admin: ReturnType<typeof setup>) => {
+    await run(admin);
+    const marking = [...calls];
+    calls.length = 0;
+    await referee({ admin: admin as unknown as JobContext["admin"], job: { ...job, id: "jr" } as JobContext["job"] });
+    return { marking, ref: calls.find((c) => c.role === "Referee")! };
+  };
+
+  it("is sent the rules and only the disputed questions, not the whole paper", async () => {
+    const { ref } = await settle(setup());
+    const text = ref.parts.filter((p) => p.type === "text").map((p) => p.text).join("");
+    expect(text).toContain("SENIOR EXAMINER SETTLING MARKER DISAGREEMENTS");
+    expect(text).toContain('"number":"4"');
+    expect(text).not.toContain('"number":"3"');
+    expect(ref.numbers).toEqual(["4"]);
+  });
+
+  it("caches the rules, which every script of the class shares, and nothing that is this student's", async () => {
+    const { ref } = await settle(setup());
+    expect(ref.parts[0]!.cache).toBe("1h");
+    expect(ref.parts[0]!.text).toContain("BOARD RULES");
+    expect(ref.parts[0]!.text!.endsWith("QUESTIONS, MARK SCHEME AND GUIDANCE\n")).toBe(true);
+    expect(ref.parts[0]!.text).not.toContain('"number"');
+    expect(ref.parts.slice(1).some((p) => p.cache)).toBe(false);
+    // The two parts join into one unbroken prompt: the questions' guidance follows its heading.
+    expect(ref.parts[1]!.text!.startsWith("[{")).toBe(true);
+  });
+
+  it("settles the mark", async () => {
+    const admin = setup();
+    await settle(admin);
+    expect(finalAnswer(admin, "4")).toMatchObject({ marks: 1, agreement: "refereed" });
   });
 });

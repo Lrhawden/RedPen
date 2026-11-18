@@ -63,6 +63,15 @@ describe("a part marked for caching", () => {
       { type: "text", text: "this student" },
     ]);
   });
+  it("can be kept for an hour, and can end on an image", async () => {
+    replies.push({ stop_reason: "end_turn", text: '{"a":1}' });
+    await callModel({ ...args, parts: [{ type: "text", text: "the whole mark scheme", cache: "1h" }, { type: "image", base64: "AAAA", mime: "image/jpeg", cache: true }, { type: "text", text: "your role" }] });
+    expect(requests[0]!.messages[0]!.content).toEqual([
+      { type: "text", text: "the whole mark scheme", cache_control: { type: "ephemeral", ttl: "1h" } },
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" }, cache_control: { type: "ephemeral" } },
+      { type: "text", text: "your role" },
+    ]);
+  });
 });
 
 describe("reasoning effort", () => {

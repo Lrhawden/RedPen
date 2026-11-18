@@ -1,6 +1,6 @@
 import { callModel, callModelMeta, type Part } from "../ai/call-model.server";
 import { markingOutputTokens } from "../ai/output-limits";
-import { guidanceForFeedback, scopedMarkingSuffix, sharedMarkingPrefix } from "../marking-prompt";
+import { guidanceForFeedback, markerRolePart, scopedMarkingSuffix, sharedMarkingPrefix, studentMarkingPart } from "../marking-prompt";
 import { MARKING_MODELS } from "../ai/profiles";
 import type { ReasoningEffort } from "../ai/models";
 import { isExtendedAnswer, markersFor, markingDepth, type Depth } from "../question-depth";
@@ -93,8 +93,13 @@ async function cropsFor(admin: Admin, c: Ctx, questionIds: string[], note: strin
 /**
  * One request to one marker. `callRole` is the name the request is logged under; the two Strict requests
  * (cheapest model for most answers, a stronger one for extended ones) are logged apart so their costs can be told apart.
+ * `sharedAnswers` is for markers who are all given the same answers: the student's part of the request goes
+ * before the role and is cached, so only the first of them pays full price for it.
  */
-interface MarkerCall { role: MarkerRole; callRole: string; model: string; effort: ReasoningEffort; scope: Q[] }
+interface MarkerCall { role: MarkerRole; callRole: string; model: string; effort: ReasoningEffort; scope: Q[]; sharedAnswers?: boolean }
+
+/** Marks the last part of a stretch as the end of what is cached. */
+const cachedTo = (parts: Part[]): Part[] => parts.map((p, i) => (i === parts.length - 1 ? { ...p, cache: true } : p));
 
 type MarkOut = { marks: number; exam_marks: number; verdict: Verdict; reason: string; calc: { substitution: string; stated_answer: string } | null };
 
@@ -149,6 +154,12 @@ function guidance(c: Ctx, questions: Q[]) {
   });
 }
 
+/**
+ * The system line comes before the cached opening in a request, so every marker must send the same one:
+ * tested on the API, a request with another system line found nothing in the cache, while one at another
+ * reasoning effort read the same entry.
+ */
+const MARKER_SYSTEM = "You are a careful GCSE science examiner. Reply with JSON only.";
 export async function markScript({ admin, job }: JobContext) {
   if (!job.script_id) throw new Error("Job has no script");
   const c = await load(admin, job.script_id);
@@ -157,6 +168,8 @@ export async function markScript({ admin, job }: JobContext) {
   const markable = qs.filter((q) => !["not_found", "blank_auto"].includes(c.ans.get(q.id)!.reading_status) && !auto.has(q.id));
   // The whole paper goes first and is identical for every script and marker, so it can be cached.
   // Only what follows it (which questions, which role, this student's answers) changes.
+  // It is kept in the cache for an hour, not five minutes: a class is marked in bursts as its scripts finish
+  // being read, and on one class each burst after the first had found the cache gone and paid to write it again.
   const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, notes: [GUIDANCE_NOTE, IMAGE_ANSWER_NOTE, TEACHER_RULING_NOTE], board: c.board, guidance: guidance(c, c.qs) });
   // Each answer gets the markers its question calls for: one for a tick box or a one-word answer,
   // two for most, and a stronger model, three markers every time, for an extended answer.
@@ -178,11 +191,14 @@ export async function markScript({ admin, job }: JobContext) {
       ...await cropsFor(admin, c, m.scope.filter(markedFromImage).map((q) => q.id), "Images are attached for graph, diagram and tick-box questions. For those, the image is the answer."),
       ...await lookAgainCrops(admin, c, m.scope),
     ];
-    const suffix = scopedMarkingSuffix(ROLES[m.role], m.scope.map((q) => q.number), transcripts);
+    const numbers = m.scope.map((q) => q.number);
+    const closing: Part[] = m.sharedAnswers
+      ? [...cachedTo([{ type: "text", text: studentMarkingPart(numbers, transcripts) }, ...images]), { type: "text", text: markerRolePart(ROLES[m.role]) }]
+      : [{ type: "text", text: scopedMarkingSuffix(ROLES[m.role], numbers, transcripts) }, ...images];
     const meta = await callModelMeta({
       teacherId: c.teacherId, jobId: job.id, kind: "mark_script", role: m.callRole, model: m.model, effort: m.effort,
-      system: "You are a careful GCSE science examiner. Reply with JSON only.",
-      parts: [{ type: "text", text: shared, cache: true }, { type: "text", text: suffix }, ...images], schema: markScriptSchema,
+      system: MARKER_SYSTEM,
+      parts: [{ type: "text", text: shared, cache: "1h" }, ...closing], schema: markScriptSchema,
       maxTokens: markingOutputTokens(2 * (200 + m.scope.reduce((n, q) => n + (q.type === "calculation" ? 240 : 160), 0))),
     });
     const byNum = new Map(meta.data.answers.map((x) => [norm(x.number), x]));
@@ -196,14 +212,22 @@ export async function markScript({ admin, job }: JobContext) {
     await admin.from("passes").insert(rows);
   };
 
+  // The three markers of an extended answer are given the same answers and images. One goes first and the
+  // other two follow together, so the first writes the paper's opening and this student's part to the cache
+  // once and the others read both; sent together, each of the three paid full price for the same image.
+  const extendedMarkers = async () => {
+    await runMarker({ role: "Strict", callRole: "Strict extended", model: MARKING_MODELS.extendedMarker, effort: "medium", scope: at("extended"), sharedAnswers: true });
+    await Promise.all([
+      runMarker({ role: "Meaning", callRole: "Meaning extended", model: MARKING_MODELS.extendedMeaning, effort: "low", scope: at("extended"), sharedAnswers: true }),
+      // The Sceptic sees every extended answer and nothing else. An ordinary answer Strict and Meaning disagree on goes to the referee.
+      runMarker({ role: "Sceptic", callRole: "Sceptic", model: MARKING_MODELS.sceptic, effort: "medium", scope: at("extended"), sharedAnswers: true }),
+    ]);
+  };
   await Promise.all([
     runMarker({ role: "Strict", callRole: "Strict", model: MARKING_MODELS.marker, effort: "low", scope: at("simple", "ordinary").filter((q) => !paperExtended.includes(q)) }),
     runMarker({ role: "Strict", callRole: "Strict teacher-marked extended", model: MARKING_MODELS.teacherMarkedExtended, effort: "low", scope: paperExtended }),
-    runMarker({ role: "Strict", callRole: "Strict extended", model: MARKING_MODELS.extendedMarker, effort: "medium", scope: at("extended") }),
     runMarker({ role: "Meaning", callRole: "Meaning", model: MARKING_MODELS.meaning, effort: "low", scope: at("ordinary") }),
-    runMarker({ role: "Meaning", callRole: "Meaning extended", model: MARKING_MODELS.extendedMeaning, effort: "low", scope: at("extended") }),
-    // The Sceptic sees every extended answer and nothing else. An ordinary answer Strict and Meaning disagree on goes to the referee.
-    runMarker({ role: "Sceptic", callRole: "Sceptic", model: MARKING_MODELS.sceptic, effort: "medium", scope: at("extended") }),
+    extendedMarkers(),
   ]);
 
   const ruleRows: Record<string, unknown>[] = [];
@@ -283,7 +307,12 @@ export async function referee({ admin, job }: JobContext) {
         markers: (passes ?? []).filter((p) => p.answer_id === a.id).map(({ answer_id: _a, ...p }) => p) };
     });
     const images = await cropsFor(admin, c, disputed.filter((q) => markedFromImage(q) || looksAgain(c, q) != null || ["unclear", "differ", "illegible"].includes(c.ans.get(q.id)!.reading_status)).map((q) => q.id), "Use the images to settle what was written or drawn, not what the student meant.");
-    const shared = `${header(c)}
+    // The referee is sent the rules and only the disputed questions' guidance, not the whole paper as the markers
+    // are. Opening its request with the markers' cached opening was tried and cost accuracy: on the same 104
+    // disputes it gave the teacher's mark 55 to 58% of the time, against 62% like this. So the wording stays as it
+    // was, and only the rules, which are the same for every script of the class, are cached: the request is the
+    // same text cut in two where the questions begin.
+    const rules = `${header(c)}
 ${PRECEDENCE}
 ${TRANSCRIPT_NOTE}
 ${GUIDANCE_NOTE}
@@ -292,11 +321,15 @@ ${TEACHER_RULING_NOTE}
 Give marks (at this rigour) and exam_marks (strict ${c.board} standard; never higher than marks).
 Reasons must be at most 25 words and name the marker view upheld and why.
 QUESTIONS, MARK SCHEME AND GUIDANCE
-${JSON.stringify(guidance(c, disputed))}
-Return only JSON: {"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":"","reason":""}]}`;
-    const prompt = `${shared}\nYOUR ROLE: SENIOR EXAMINER SETTLING MARKER DISAGREEMENTS. If you still cannot decide, use verdict 'unsure'.\nTHIS STUDENT'S DISPUTED ANSWERS AND MARKER VIEWS\n${JSON.stringify(list)}`;
+`;
+    const disputedPart = `${JSON.stringify(guidance(c, disputed))}
+Return only JSON: {"answers":[{"number":"","marks":0,"exam_marks":0,"verdict":"","reason":""}]}
+YOUR ROLE: SENIOR EXAMINER SETTLING MARKER DISAGREEMENTS. If you still cannot decide, use verdict 'unsure'.
+THIS STUDENT'S DISPUTED ANSWERS AND MARKER VIEWS
+${JSON.stringify(list)}`;
     const refMeta = await callModelMeta({ teacherId: c.teacherId, jobId: job.id, kind: "referee", role: "Referee", model: MARKING_MODELS.referee,
-      system: "You are a senior GCSE science examiner. Reply with JSON only.", parts: [{ type: "text", text: prompt }, ...images], schema: refereeSchema,
+      system: "You are a senior GCSE science examiner. Reply with JSON only.", schema: refereeSchema,
+      parts: [{ type: "text", text: rules, cache: "1h" }, { type: "text", text: disputedPart }, ...images],
       maxTokens: markingOutputTokens(2 * (200 + disputed.length * 140)) });
     const byNum = new Map(refMeta.data.answers.map((x) => [norm(x.number), x]));
     const rows: Record<string, unknown>[] = [];

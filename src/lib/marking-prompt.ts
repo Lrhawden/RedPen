@@ -40,6 +40,18 @@ export function scopedMarkingSuffix(role: string, numbers: string[], transcripts
   return `QUESTION NUMBERS TO MARK\n${JSON.stringify(numbers)}\n${role}\nTHIS STUDENT'S TRANSCRIPT\n${JSON.stringify(transcripts)}`;
 }
 
+/**
+ * The same closing part cut in two, for markers who are all asked for the same answers (the three who
+ * mark an extended answer). This student's answers come first and are cached with their images, so the
+ * second and third markers re-read them at the cache rate; each marker's role comes last.
+ */
+export function studentMarkingPart(numbers: string[], transcripts: unknown): string {
+  return `QUESTION NUMBERS TO MARK\n${JSON.stringify(numbers)}\nTHIS STUDENT'S TRANSCRIPT\n${JSON.stringify(transcripts)}`;
+}
+export function markerRolePart(role: string): string {
+  return `${role}\nMark the question numbers listed above, from this student's transcript and any images attached with it.`;
+}
+
 /** Feedback is written only for answers below full marks, so it needs only their guidance. */
 export function guidanceForFeedback<T extends { number: string }>(questions: T[], items: { number: string }[]): T[] {
   const numbers = new Set(items.map((item) => item.number));

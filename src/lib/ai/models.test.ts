@@ -21,6 +21,11 @@ describe("request configuration and cost", () => {
   it("estimates cost in US dollars from list prices", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100)).toBeCloseTo(0.006, 7));
   it("prices cached input at the cache-read rate", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100, 500)).toBeCloseTo(0.0041, 7));
   it("prices cache writes at 1.25 times input", () => expect(estimateCostUsd(CLAUDE.opus, 1000, 100, 0, 200)).toBeCloseTo(0.0062, 7));
+  it("prices a cache write kept for an hour at twice input", () => {
+    expect(estimateCostUsd(CLAUDE.opus, 1000, 100, 0, 200, 200)).toBeCloseTo(0.0068, 7);
+    // 100 of the 200 written for an hour, the rest for five minutes.
+    expect(estimateCostUsd(CLAUDE.opus, 1000, 100, 0, 200, 100)).toBeCloseTo(0.0065, 7);
+  });
   it("uses Haiku's long-prompt rates above 100,000 input tokens", () => {
     expect(estimateCostUsd(CLAUDE.haiku, 100_000, 100)).toBeCloseTo(0.01005, 7);
     expect(estimateCostUsd(CLAUDE.haiku, 100_001, 100)).toBeCloseTo(0.0502505, 7);

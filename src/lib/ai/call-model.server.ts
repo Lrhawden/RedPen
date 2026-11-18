@@ -16,8 +16,16 @@ const FALLBACK_BETA = "server-side-fallback-2026-07-01";
  * `cache` marks the end of a stretch that is identical across many requests (a paper's mark scheme,
  * say). Everything up to and including that block is then re-read at the cache rate. Put only
  * unchanging text before it: one differing character earlier in the request defeats it.
+ * `true` keeps the entry for five minutes from its last use, which suits requests that follow one
+ * another closely. "1h" keeps it for an hour and costs more to write (twice the input price, not a
+ * quarter more): use it for what a whole class shares, because a class is marked in bursts as its
+ * scripts finish being read, and a burst that starts six minutes after the last pays to write it again.
+ * An hour-long part must come before any five-minute one.
  */
-export type Part = { type: "text"; text: string; cache?: boolean } | { type: "image"; base64: string; mime: "image/jpeg" | "image/png" | "image/gif" | "image/webp" };
+export type CacheFor = boolean | "1h";
+export type Part = { type: "text"; text: string; cache?: CacheFor } | { type: "image"; base64: string; mime: "image/jpeg" | "image/png" | "image/gif" | "image/webp"; cache?: CacheFor };
+
+const cacheControl = (cache: CacheFor | undefined) => (cache ? { cache_control: { type: "ephemeral" as const, ...(cache === "1h" ? { ttl: "1h" as const } : {}) } } : {});
 
 export interface CallModelArgs<T> {
   teacherId: string;
@@ -112,7 +120,7 @@ async function oneCall(admin: Admin, args: CallModelArgs<unknown>, messages: Mes
     const cacheRead = usage?.cache_read_input_tokens ?? 0;
     const cacheWrite = usage?.cache_creation_input_tokens ?? 0;
     const input = usage ? usage.input_tokens + cacheRead + cacheWrite : undefined;
-    const cost = estimateCostUsd(served, input, usage?.output_tokens, cacheRead, cacheWrite);
+    const cost = estimateCostUsd(served, input, usage?.output_tokens, cacheRead, cacheWrite, usage?.cache_creation?.ephemeral_1h_input_tokens ?? 0);
     await admin.from("ai_calls").insert({
       teacher_id: args.teacherId,
       job_id: args.jobId ?? null,
@@ -162,8 +170,8 @@ export async function callModelMeta<T>(args: CallModelArgs<T>): Promise<{ data: 
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const content = args.parts.map((p) =>
     p.type === "text"
-      ? { type: "text" as const, text: p.text, ...(p.cache ? { cache_control: { type: "ephemeral" as const } } : {}) }
-      : { type: "image" as const, source: { type: "base64" as const, media_type: p.mime, data: p.base64 } },
+      ? { type: "text" as const, text: p.text, ...cacheControl(p.cache) }
+      : { type: "image" as const, source: { type: "base64" as const, media_type: p.mime, data: p.base64 }, ...cacheControl(p.cache) },
   );
   const messages: Messages = [{ role: "user", content }];
   const a = args as CallModelArgs<unknown>;
