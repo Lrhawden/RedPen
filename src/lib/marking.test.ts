@@ -14,11 +14,21 @@ describe("resolveMarks", () => {
   });
   it("an unsure marker with different marks still goes to the referee", () => {
     expect(resolveMarks([p(2), p(1, 1, "unsure"), p(2)], "agree")).toEqual({ dispute: true });
-    expect(resolveMarks([p(2, 2), p(2, 1, "unsure"), p(2, 2)], "agree")).toEqual({ dispute: true });
   });
-  it("unreadable → dispute", () => {
-    expect(resolveMarks([p(1), p(1), p(1)], "illegible")).toEqual({ dispute: true });
-    expect(resolveMarks([p(1), p(1), p(1)], "differ")).toEqual({ dispute: true });
+  it("two markers who give different marks go to the referee", () => {
+    expect(resolveMarks([p(2), p(1)], "agree")).toEqual({ dispute: true });
+    expect(resolveMarks([p(1), p(0)], "unclear")).toEqual({ dispute: true });
+  });
+  it("the same marks with different exam marks are agreement, at the strictest exam mark", () => {
+    expect(resolveMarks([p(2, 2), p(2, 1)], "agree")).toMatchObject({ dispute: false, marks: 2, exam_marks: 1, agreement: "unanimous" });
+    expect(resolveMarks([p(2, 2), p(2, 1, "unsure"), p(2, 2)], "agree")).toMatchObject({ dispute: false, marks: 2, exam_marks: 1, agreement: "unanimous" });
+  });
+  it("the same marks on a doubtful reading are agreement: the markers saw the image, and the reading flag still asks the teacher", () => {
+    expect(resolveMarks([p(1), p(1)], "illegible")).toMatchObject({ dispute: false, marks: 1, agreement: "unanimous" });
+    expect(resolveMarks([p(1), p(1), p(1)], "differ")).toMatchObject({ dispute: false, marks: 1, agreement: "unanimous" });
+  });
+  it("different marks on a doubtful reading go to the referee even when two of three agree", () => {
+    expect(resolveMarks([p(1), p(1), p(0)], "differ")).toEqual({ dispute: true });
   });
   it("single pass is taken as is", () => expect(resolveMarks([p(3, 2)], "differ")).toMatchObject({ marks: 3, exam_marks: 2, agreement: "single" }));
 });

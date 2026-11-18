@@ -114,7 +114,7 @@ function KeyRow({ q, g, checked, queries, onSave, onGuidance }: {
               <AlertTriangle className="h-4 w-4 shrink-0 text-mark" />
               <span>{query.message}</span>
               {query.readings.map((r) => <Button key={r.label} size="sm" variant="outline" onClick={() => onSave({ mark_scheme: r.scheme })}>{r.label}</Button>)}
-              {query.kind === "alternatives" && <Button size="sm" variant="ghost" onClick={() => onGuidance({ approved: true })}>Leave it as written</Button>}
+              {(query.kind === "alternatives" || query.kind === "marks_differ") && <Button size="sm" variant="ghost" onClick={() => onGuidance({ approved: true })}>Leave it as written</Button>}
               {query.kind === "alternatives" && <span className="basis-full pl-6 text-xs text-muted-foreground">Neither reading takes in other forms of a word ("retina" for "retinal"). Add any other wording you would give the mark for under Also accept.</span>}
             </div>
           ))}

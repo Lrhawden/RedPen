@@ -3,10 +3,9 @@ import { markingOutputTokens } from "../ai/output-limits";
 import { guidanceForFeedback, scopedMarkingSuffix, sharedMarkingPrefix } from "../marking-prompt";
 import { MARKING_MODELS } from "../ai/profiles";
 import type { ReasoningEffort } from "../ai/models";
-import { needsSceptic } from "../marking-policy";
 import { isExtendedAnswer, markersFor, markingDepth, type Depth } from "../question-depth";
 import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
-import { boardRulesText, classNote, IMAGE_ANSWER_NOTE, PRECEDENCE, RIGOUR, rigourOf, ROLES, TEACHER_RULING_NOTE, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
+import { boardRulesText, classNote, GUIDANCE_NOTE, IMAGE_ANSWER_NOTE, PRECEDENCE, RIGOUR, rigourOf, ROLES, TEACHER_RULING_NOTE, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
 import { guidanceWordings } from "../answer-similarity";
 import { maxSentences, maxWords } from "../ai/retry";
 import { feedbackWritingText, tidyFeedback } from "../feedback-style";
@@ -20,6 +19,7 @@ import { examinerNotesFor } from "../examiner-notes";
 import { DIFFERS_REASON, marksDifferALot, NOT_READ_REASON } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
 import { questionKey } from "../question-number";
+import { withMarkTable } from "../mark-note";
 import { lookAgain, MISREAD_REASON, NOT_READ_REASON as UNREAD_REASON, type LookReason } from "../misread";
 
 const norm = questionKey;
@@ -67,11 +67,12 @@ const LOOK_NOTE: Record<LookReason, string> = {
   not_read: "For the questions that follow, the scan shows writing in the answer space but the reader returned nothing, perhaps because it is faint. Read the answer in the image yourself and mark what the student wrote. Only if the image really shows no answer is it unattempted.",
   short: "For the questions that follow, the answer is a single number or letter, which is easy to misread (a 1 with a flag can look like a 4, an O like a 0). Read it in the image yourself and mark what the student wrote.",
   misread: "For the questions that follow, a word in the reading is one letter away from a word in the mark scheme, so the reader may have misread the handwriting. Read the answer in the image yourself and mark what the student wrote. Do not read a word as the mark scheme's word unless the handwriting shows it.",
+  unclear: "For the questions that follow, the reader was not sure of the handwriting, and it did not know what the question was. Read the answer in the image yourself, knowing the question, and mark what the student wrote: where the reading and the image differ, the image is right. Do not read a word or number as the mark scheme's unless the handwriting shows it.",
 };
 /** The images for answers to read again, each group with its own note. */
 async function lookAgainCrops(admin: Admin, c: Ctx, scope: Q[]): Promise<Part[]> {
   const parts: Part[] = [];
-  for (const reason of ["not_read", "short", "misread"] as const) parts.push(...await cropsFor(admin, c, scope.filter((q) => looksAgain(c, q) === reason).map((q) => q.id), LOOK_NOTE[reason]));
+  for (const reason of ["not_read", "short", "misread", "unclear"] as const) parts.push(...await cropsFor(admin, c, scope.filter((q) => looksAgain(c, q) === reason).map((q) => q.id), LOOK_NOTE[reason]));
   return parts;
 }
 
@@ -104,7 +105,8 @@ function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; 
     // On a teacher-marked script, an answer whose teacher mark could not be read is the teacher's to settle.
     ...(c.markedByTeacher && a.teacher_marks == null && (a.teacher_marks_status === "unsure" || a.transcription.trim()) ? [NOT_READ_REASON] : []),
     // An answer that lost marks and may have been misread is the teacher's to look at.
-    ...(r.marks < q.max_marks && looksAgain(c, q) ? [looksAgain(c, q) === "not_read" ? UNREAD_REASON : MISREAD_REASON] : [])];
+    // An unsure reading is already flagged as unclear handwriting, so it gets no second flag here.
+    ...(r.marks < q.max_marks && looksAgain(c, q) && looksAgain(c, q) !== "unclear" ? [looksAgain(c, q) === "not_read" ? UNREAD_REASON : MISREAD_REASON] : [])];
   return {
     marks: r.marks, exam_marks: r.exam_marks, reason: maxWords(r.reason, 25), agreement: r.agreement,
     verdict: verdictFor(r.marks, q.max_marks, a.transcription),
@@ -143,7 +145,7 @@ function guidance(c: Ctx, questions: Q[]) {
     const g = c.guide.get(q.id);
     // What exam board examiners say about this topic, on AQA physics papers only. It depends on the paper and the question, so the cached opening is unchanged per script.
     const notes = examinerNotesFor(q, { board: c.board, title: c.paperTitle });
-    return { number: q.number, max_marks: q.max_marks, type: q.type, question_text: q.question_text, mark_scheme: q.mark_scheme, idea_rewarded: g?.concept ?? "", also_accept: guidanceWordings(g?.accept), do_not_accept: guidanceWordings(g?.reject), key_words: g?.keywords ?? [], guidance_approved: !!g?.approved, ...(notes.length ? { examiner_notes: notes } : {}) };
+    return { number: q.number, max_marks: q.max_marks, type: q.type, question_text: q.question_text, mark_scheme: withMarkTable(q.mark_scheme, q.max_marks), idea_rewarded: g?.concept ?? "", also_accept: guidanceWordings(g?.accept), do_not_accept: guidanceWordings(g?.reject), key_words: g?.keywords ?? [], guidance_approved: !!g?.approved, ...(notes.length ? { examiner_notes: notes } : {}) };
   });
 }
 
@@ -155,7 +157,7 @@ export async function markScript({ admin, job }: JobContext) {
   const markable = qs.filter((q) => !["not_found", "blank_auto"].includes(c.ans.get(q.id)!.reading_status) && !auto.has(q.id));
   // The whole paper goes first and is identical for every script and marker, so it can be cached.
   // Only what follows it (which questions, which role, this student's answers) changes.
-  const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, notes: [IMAGE_ANSWER_NOTE, TEACHER_RULING_NOTE], board: c.board, guidance: guidance(c, c.qs) });
+  const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, notes: [GUIDANCE_NOTE, IMAGE_ANSWER_NOTE, TEACHER_RULING_NOTE], board: c.board, guidance: guidance(c, c.qs) });
   // Each answer gets the markers its question calls for: one for a tick box or a one-word answer,
   // two for most, and the strongest models, three markers every time, for an extended answer.
   // A mark the teacher wrote on the page counts, so one marker is enough to say what was missed.
@@ -198,22 +200,11 @@ export async function markScript({ admin, job }: JobContext) {
     runMarker({ role: "Strict", callRole: "Strict", model: MARKING_MODELS.marker, effort: "low", scope: at("simple", "ordinary").filter((q) => !paperExtended.includes(q)) }),
     runMarker({ role: "Strict", callRole: "Strict teacher-marked extended", model: MARKING_MODELS.teacherMarkedExtended, effort: "low", scope: paperExtended }),
     runMarker({ role: "Strict", callRole: "Strict extended", model: MARKING_MODELS.extendedMarker, effort: "medium", scope: at("extended") }),
-    runMarker({ role: "Meaning", callRole: "Meaning", model: MARKING_MODELS.meaning, effort: "low", scope: at("ordinary", "extended") }),
+    runMarker({ role: "Meaning", callRole: "Meaning", model: MARKING_MODELS.meaning, effort: "low", scope: at("ordinary") }),
+    runMarker({ role: "Meaning", callRole: "Meaning extended", model: MARKING_MODELS.extendedMeaning, effort: "low", scope: at("extended") }),
+    // The Sceptic sees every extended answer and nothing else. An ordinary answer Strict and Meaning disagree on goes to the referee.
+    runMarker({ role: "Sceptic", callRole: "Sceptic", model: MARKING_MODELS.sceptic, effort: "medium", scope: at("extended") }),
   ]);
-  // The Sceptic sees every extended answer, and any ordinary answer Strict and Meaning left unresolved.
-  const ordinary = at("ordinary");
-  const contested = new Set<string>();
-  if (ordinary.length) {
-    const ids = ordinary.map((q) => c.ans.get(q.id)!.id);
-    const { data: firstPasses } = await admin.from("passes").select("answer_id, role, marks, exam_marks, verdict, reason").eq("job_id", job.id).eq("pass_type", "mark").in("answer_id", ids).in("role", ["Strict", "Meaning"]);
-    for (const q of ordinary) {
-      const id = c.ans.get(q.id)!.id;
-      const ps = (firstPasses ?? []).filter((p) => p.answer_id === id).map((p) => ({ marks: p.marks ?? 0, exam_marks: p.exam_marks ?? 0, verdict: (p.verdict ?? "unsure") as Verdict, reason: p.reason ?? "" }));
-      if (needsSceptic(ps)) contested.add(q.id);
-    }
-  }
-  const scepticScope = markable.filter((q) => depth.get(q.id) === "extended" || contested.has(q.id));
-  await runMarker({ role: "Sceptic", callRole: "Sceptic", model: MARKING_MODELS.sceptic, effort: at("extended").length ? "medium" : "low", scope: scepticScope });
 
   const ruleRows: Record<string, unknown>[] = [];
   for (const q of qs) {
@@ -241,7 +232,7 @@ export async function markScript({ admin, job }: JobContext) {
 
   const { data: markerPasses } = answerIds.length ? await admin.from("passes").select("answer_id, role, marks, exam_marks, verdict, reason, raw").eq("job_id", job.id).eq("pass_type", "mark").neq("role", "Rule").in("answer_id", answerIds) : { data: [] };
   const perQ = new Map<string, MarkOut[]>();
-  for (const q of markable) for (const role of markersFor(depth.get(q.id)!, contested.has(q.id))) {
+  for (const q of markable) for (const role of markersFor(depth.get(q.id)!)) {
     const p = (markerPasses ?? []).find((x) => x.answer_id === c.ans.get(q.id)!.id && x.role === role);
     if (!p) throw new Error(`Marker ${role} did not complete`);
     const raw = p.raw as { calc?: MarkOut["calc"] } | null;
@@ -295,6 +286,7 @@ export async function referee({ admin, job }: JobContext) {
     const shared = `${header(c)}
 ${PRECEDENCE}
 ${TRANSCRIPT_NOTE}
+${GUIDANCE_NOTE}
 ${IMAGE_ANSWER_NOTE}
 ${TEACHER_RULING_NOTE}
 Give marks (at this rigour) and exam_marks (strict ${c.board} standard; never higher than marks).

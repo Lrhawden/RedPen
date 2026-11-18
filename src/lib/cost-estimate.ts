@@ -12,7 +12,7 @@ export interface EstimateInput {
   scripts: number;
   pagesPerScript: number;
   questionsPerScript: number;
-  /** How many of the paper's questions are extended answers, which the strongest models mark. */
+  /** How many of the paper's questions are extended answers, which a stronger model marks, three markers each. */
   extendedQuestions: number;
   history: CallAverage[];
 }
@@ -23,6 +23,7 @@ const fallback: Record<string, { input: number; output: number }> = {
   "mark_script/Strict": { input: 5000, output: 1800 },
   "mark_script/Strict extended": { input: 5000, output: 500 },
   "mark_script/Meaning": { input: 5000, output: 1800 },
+  "mark_script/Meaning extended": { input: 5000, output: 500 },
   "mark_script/Sceptic": { input: 5000, output: 900 },
   "referee/Referee": { input: 4500, output: 900 },
   "feedback/Feedback": { input: 4500, output: 900 },
@@ -52,8 +53,6 @@ export function estimateClassSet({ scripts, pagesPerScript, questionsPerScript, 
   const extended = Math.max(0, extendedQuestions);
   // Only pages with a calculation on them are read a second time.
   const secondReadPages = pagesPerScript * ratio("read_page", "readerB", "readerA", 0.25);
-  // The Sceptic sees every extended answer; otherwise only what Strict and Meaning leave unresolved.
-  const sceptic = extended ? 1 : ratio("mark_script", "Sceptic", "Strict", 0.5);
   const refereeCalls = groups.get("referee/Referee")?.length ?? 0;
   const strictCalls = groups.get("mark_script/Strict")?.length ?? 0;
   const referee = refereeCalls && strictCalls ? Math.min(1, refereeCalls / strictCalls) : 0.25;
@@ -63,7 +62,9 @@ export function estimateClassSet({ scripts, pagesPerScript, questionsPerScript, 
     { kind: "mark_script", role: "Strict", model: models.marker, calls: scripts },
     { kind: "mark_script", role: "Strict extended", model: models.extendedMarker, calls: extended ? scripts : 0 },
     { kind: "mark_script", role: "Meaning", model: models.meaning, calls: scripts },
-    { kind: "mark_script", role: "Sceptic", model: models.sceptic, calls: scripts * sceptic },
+    { kind: "mark_script", role: "Meaning extended", model: models.extendedMeaning, calls: extended ? scripts : 0 },
+    // The Sceptic sees every extended answer and nothing else.
+    { kind: "mark_script", role: "Sceptic", model: models.sceptic, calls: extended ? scripts : 0 },
     { kind: "referee", role: "Referee", model: models.referee, calls: scripts * referee },
     { kind: "feedback", role: "Feedback", model: models.feedback, calls: scripts },
   ].filter((s) => s.calls > 0);

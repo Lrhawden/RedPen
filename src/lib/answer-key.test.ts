@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { alternativesQuery, keyIssue, keyQueries, openQueries } from "./answer-key";
+import { alternativesQuery, keyIssue, keyQueries, marksQuery, openQueries } from "./answer-key";
+import { markNote } from "./mark-note";
 
 const q = (mark_scheme: string, extra: Partial<{ id: string; type: string; question_text: string }> = {}) => ({ id: "q", type: "short", question_text: "", mark_scheme, ...extra });
 
@@ -85,5 +86,24 @@ describe("keyIssue", () => {
     expect(keyIssue(0)).toBeNull();
     expect(keyIssue(1)).toBe("1 mark scheme line needs your decision on the Answer key tab");
     expect(keyIssue(3)).toBe("3 mark scheme lines need your decision on the Answer key tab");
+  });
+});
+
+describe("a part worth different marks on the paper and in the mark scheme", () => {
+  const part = (mark_scheme: string, max_marks?: number) => ({ id: "x", question_text: "Explain what will happen.", mark_scheme, ...(max_marks == null ? {} : { max_marks }) });
+  it("asks the teacher, and says how the marks will be shared if they leave it", () => {
+    const query = marksQuery(part(`Moves down\n${markNote(1, 2)}`, 2));
+    expect(query?.kind).toBe("marks_differ");
+    expect(query?.message).toContain("The question paper gives this 2 marks and the mark scheme gives 1 mark.");
+    expect(query?.message).toContain("an answer earning 1 of the mark scheme's mark gets 2");
+    expect(keyQueries(part(`Moves down\n${markNote(1, 2)}`, 2)).map((q) => q.kind)).toEqual(["marks_differ"]);
+  });
+  it("spells out every step when the mark scheme has more marks than the paper", () => {
+    expect(marksQuery(part(`A (1)\nB (1)\nC (1)\n${markNote(3, 2)}`, 2))?.message).toContain("1 of the mark scheme's marks gets 1, 2 of the mark scheme's marks gets 1, 3 of the mark scheme's marks gets 2");
+  });
+  it("asks nothing once the teacher has changed the marks, or when there is no note", () => {
+    expect(marksQuery(part(`Moves down\n${markNote(1, 2)}`, 1))).toBeNull();
+    expect(marksQuery(part("Moves down (1)", 1))).toBeNull();
+    expect(keyQueries(part("Hydrogen", 1))).toEqual([]);
   });
 });

@@ -9,10 +9,11 @@ import { JobCancelledError, watchCancellation } from "./cancellation";
 const PROMPT = (board: string, focus: string, questions: string) => `You are a senior GCSE science examiner preparing a standardisation guide for ${board} marking. For each question part, expand the mark scheme so other markers apply it consistently to unusually worded answers.
 For each question return:
 - concept: the physics idea(s) each marking point rewards, in one or two sentences
-- accept: up to 8 alternative student wordings that should earn the marks, including informal but scientifically correct phrasings and correct reverse arguments
-- reject: up to 6 plausible near-miss answers that should NOT earn marks (vague, everyday, ambiguous or wrong physics), each followed by a short reason in brackets
+- accept: up to 8 alternative student wordings that should earn a marking point, including informal but scientifically correct phrasings, the everyday descriptions a student gives of the same idea, and correct reverse arguments. Where the part is worth more than one mark and a wording earns only some of them, say so in brackets, e.g. "it gets bigger (first mark only)"
+- reject: up to 4 answers students commonly give that earn NO marks at all for this part, each followed by the reason in brackets. Only two kinds of answer belong here: one whose science is wrong, and one the mark scheme's own notes refuse. An answer that is incomplete, loosely worded, in everyday language or missing a reason does not belong here: it still earns the marking points it meets, so put it in accept with what it earns, or leave it out. Never list an answer that meets any marking point. If nothing fits, return []
 - keywords: the precise scientific terms an examiner expects, essential ones first
-Never contradict the mark scheme's own allow / ignore / do not accept notes. Do not invent new marking points.
+Never contradict the mark scheme's own allow / ignore / do not accept notes. Do not invent new marking points, and do not ask for more than the mark scheme asks for.
+A mark scheme line starting "Mark scheme note:" says the question paper gives the part a different number of marks from the mark scheme. Leave that to the markers: do not add a marking point to fill the extra marks.
 Where a question has examiner_notes (what exam board examiners credited and refused on this topic in past series), use them to choose accept and reject wordings, as long as they fit this mark scheme.
 ${focus}
 Return only JSON: {"questions":[{"number":"","concept":"","accept":[],"reject":[],"keywords":[]}]}
@@ -54,7 +55,7 @@ export async function expandScheme({ admin, job }: JobContext) {
     });
   const results = await Promise.allSettled([
     run("expandA", "Cover the range of correct wordings a mixed-ability class would produce."),
-    run("expandB", "Focus especially on borderline answers and the near-misses students commonly write."),
+    run("expandB", "Focus especially on the borderline answers students commonly write. For each, decide whether it meets a marking point: if it does it goes in accept, with what it earns; only an answer that earns nothing because its science is wrong goes in reject."),
   ]);
   const ok = results.filter((r): r is PromiseFulfilledResult<ExpandScheme> => r.status === "fulfilled").map((r) => r.value);
   watcher.signal.throwIfAborted();
@@ -66,7 +67,7 @@ export async function expandScheme({ admin, job }: JobContext) {
     const passes = ok.flatMap((r) => r.questions.filter((x) => x.number === q.number)).map((x) => ({
       concept: x.concept,
       accept: x.accept.slice(0, 8),
-      reject: x.reject.slice(0, 6),
+      reject: x.reject.slice(0, 4),
       keywords: x.keywords,
     }));
     const ex = byQ.get(q.id);

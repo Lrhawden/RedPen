@@ -46,7 +46,6 @@ describe("markers per depth", () => {
   it("gives a simple answer one marker", () => expect(markersFor("simple")).toEqual(["Strict"]));
   it("gives an ordinary answer two, and a third only when they leave it unresolved", () => {
     expect(markersFor("ordinary")).toEqual(["Strict", "Meaning"]);
-    expect(markersFor("ordinary", true)).toEqual(["Strict", "Meaning", "Sceptic"]);
   });
   it("gives an extended answer all three every time", () => expect(markersFor("extended")).toEqual(["Strict", "Meaning", "Sceptic"]));
 });

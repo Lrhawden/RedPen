@@ -28,7 +28,7 @@ describe("grouping a question's answers", () => {
 
 describe("saving a decision for future marking", () => {
   it("accepts full marks, rejects none, and notes part marks", () => {
-    expect(guidanceEntry("copper chloride + water", 2, 2)).toEqual({ list: "accept", text: "copper chloride + water" });
+    expect(guidanceEntry("copper chloride + water", 2, 2)).toEqual({ list: "accept", text: "copper chloride + water (full marks, teacher's decision)" });
     expect(guidanceEntry("H2O", 0, 1)).toEqual({ list: "reject", text: "H2O (teacher gave 0)" });
     expect(guidanceEntry("copper chloride + H2O", 1, 2)).toEqual({ list: "accept", text: "copper chloride + H2O (worth 1 of 2 marks, teacher's decision)" });
     expect(guidanceEntry("  ", 1, 2)).toBeNull();

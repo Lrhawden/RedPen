@@ -12,6 +12,8 @@ export const extractPaperSchema = z.object({
       z.object({
         number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()).pipe(z.string().min(1)),
         max_marks: intish.transform((v) => Math.max(0, Math.round(v))),
+        /** The marks the mark scheme itself gives this part, when it says. A school may have changed the marks on its question paper (mark-note.ts). */
+        scheme_marks: intish.nullable().optional().catch(undefined).transform((v) => (v == null || !Number.isFinite(v) ? null : Math.max(0, Math.round(v)))),
         type: z.enum(QUESTION_TYPES).catch("short"),
         question_text: z.string().nullable().optional().transform((v) => v ?? ""),
         mark_scheme: z.string().nullable().optional().transform((v) => v ?? ""),

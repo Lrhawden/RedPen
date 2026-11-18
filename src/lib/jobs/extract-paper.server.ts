@@ -5,14 +5,16 @@ import { cleanOptions, withCorrectOption, withOptions } from "../mcq-options";
 import type { JobContext } from "./types";
 import { questionKey } from "../question-number";
 import { carriedGuidance } from "../scheme-merge";
+import { withMarkNote } from "../mark-note";
 
 const PROMPT = (board: string) => `You are setting up AI marking for a UK GCSE science exam paper (${board}). From the mark scheme and question paper provided, list every markable question part in paper order.
 For each part return:
 - number: exactly as printed (e.g. "01.2", "3(b)(ii)")
-- max_marks: integer
+- max_marks: integer. When there is a question paper, this is the number of marks the question paper prints for the part
+- scheme_marks: the number of marks the mark scheme gives the part, or null if it does not say. Schools adapt bought-in tests, so this may differ from max_marks; report both as printed and do not make them agree
 - type: multiple_choice | short | calculation | extended | graph_diagram. Use extended for level-of-response questions; graph_diagram where the answer is drawn, plotted or labelled on a diagram.
 - question_text: the question wording from the question paper. If there is no question paper, one plain sentence saying what the question asks, with no tag or label in square brackets
-- mark_scheme: the COMPLETE marking guidance for that part. Keep the examiner's wording: every marking point with its mark, every allow / accept / ignore / do not accept note, level descriptors and indicative content. Wrap words that are underlined in the mark scheme in _underscores_. Keep subscripts and superscripts that copied text loses: check the images and write chemical formulae and ions with subscript and superscript characters (H₂O, CO₂, SO₄²⁻, Fe³⁺) and powers with ^ (10^-3, cm^3), so "CO2", "Fe3+" or "10-3" in the text become CO₂, Fe³⁺ and 10^-3.
+- mark_scheme: the COMPLETE marking guidance for that part, copied from the mark scheme. Keep the examiner's wording and layout, one marking point to a line: every marking point with its mark, every allow / accept / ignore / do not accept note, level descriptors and indicative content. Do not rewrite it, tidy it into your own headings, or shorten it. A mark scheme set out as a table often has a notes column ("Additional guidance", "Comments", "Notes"): copy what it says for the part after the marking points, on a line starting "Additional guidance:" (for example "Additional guidance: OWTTE. Must be a precaution." or "Additional guidance: Award full marks for correct answer with no working."). Never add a marking point, a reason or a requirement the mark scheme does not give, and never drop or split one, even when the question paper gives the part more or fewer marks than the mark scheme does, or words the question differently: the teacher is told about the difference and decides. Wrap words that are underlined in the mark scheme in _underscores_. Keep subscripts and superscripts that copied text loses: check the images and write chemical formulae and ions with subscript and superscript characters (H₂O, CO₂, SO₄²⁻, Fe³⁺) and powers with ^ (10^-3, cm^3), so "CO2", "Fe3+" or "10-3" in the text become CO₂, Fe³⁺ and 10^-3.
 - options: for multiple_choice questions only (tick boxes, crosses in boxes, ring the answer), every option the student chooses between, in printed order, top to bottom then left to right: {"label": the letter or number printed beside that option's box, or "" when the boxes have none, "text": that option's printed wording}. Take them from the question paper when there is one. [] for every other type.
 - correct_options: for multiple_choice questions only, the position in that list (1 for the first option) of each option the mark scheme gives as correct. [] for every other type, or if the mark scheme does not show it.
 - topic: the specification topic in a few words (e.g. "Kinetic energy"). Keep topics broad: give every part of a numbered question the same topic unless its parts are plainly on different topics, so a paper has a handful of topics, not one per part (results are grouped by topic for students)
@@ -25,8 +27,9 @@ Many school mark schemes are a copy of the question paper with the answers typed
 - Marks are usually printed at the right of each part, as "1 mark", "2 marks" or "(2 marks)". One "5 marks" printed after a run of one-mark questions with no marks of their own is shared: one mark each. "Maximum 9 marks" or "Total" lines are section totals, not a question's marks.
 - "/" separates answers that are each accepted ("A/C/E" means any one of them). "(1)" after a step is one mark for that step. A list of answers for "Give two" means any two of them, one mark each. Keep notes such as "(or words to that effect)" or "doesn't have to be perfectly parallel".
 - If the paper prints the same part label twice (two (b) parts), keep each part and number them as printed with their sub-parts, so every number stays unique.
-Also return stated_total: the paper's total marks if printed, else null.
-Do not merge, skip or invent parts. Return only JSON.`;
+Also return title (the paper's printed title, or null) and stated_total: the paper's total marks if printed, else null.
+Do not merge, skip or invent parts. Return only JSON, in exactly this shape:
+{"title":null,"stated_total":null,"questions":[{"number":"","max_marks":0,"scheme_marks":null,"type":"","question_text":"","mark_scheme":"","options":[],"correct_options":[],"topic":"","page_number":null}]}`;
 
 export interface ExtractPayload {
   ms_text_path: string | null;
@@ -110,7 +113,9 @@ export async function extractPaper({ admin, job }: JobContext) {
         max_marks: q.max_marks,
         type: q.type,
         question_text: options.length >= 2 ? withOptions(q.question_text, options) : q.question_text,
-        mark_scheme: options.length >= 2 ? withCorrectOption(q.mark_scheme, options, q.correct_options) : q.mark_scheme,
+        // Where the school's paper gives the part different marks from the mark scheme, the mark scheme says so
+        // on its last line: the markers share the marks in proportion and the teacher is asked on the Answer key tab.
+        mark_scheme: withMarkNote(options.length >= 2 ? withCorrectOption(q.mark_scheme, options, q.correct_options) : q.mark_scheme, q.scheme_marks, q.max_marks),
         topic: q.topic,
         page_number: q.page_number,
       };

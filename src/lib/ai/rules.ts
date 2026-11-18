@@ -1,6 +1,7 @@
 /** Marking rules shared by markers, referee and feedback. Exact wording from the Test-Marking brief. */
 export const COMMON_RULES = [
   "Mark positively: credit what the student has shown they know. Do not deduct for things beyond the marking points.",
+  "A marking point is an idea, not a form of words. Judge each marking point on its own and give its mark when the answer shows that idea, however it is worded. An answer that meets one marking point and misses another scores the one it meets.",
   "Apply exactly the same standard to every script.",
   "Words in round brackets are not required for the mark. A slash (/) separates acceptable alternatives; with a space each side ('rainbow / colour spectrum') it separates whole answers, each complete as written. Words wrapped in _underscores_ were underlined in the mark scheme and are essential.",
   '"Allow" or "accept" = give credit. "Ignore" = neither credit nor penalise. "Do not accept" or "insufficient" = no credit for that point.',
@@ -10,7 +11,8 @@ export const COMMON_RULES = [
   "Answer in the form asked for. If the question asks for a word equation or for the name of a substance, a chemical formula or symbol (such as H2O, CO2, NaCl, O2) does not score for that part, even when the formula is correct, unless the mark scheme allows formulae. If it asks for a symbol or balanced equation, words do not score.",
   "Chemical formulae: a digit written full size or as a subscript means the same (H2O = H₂O, CO2 = CO₂), and a charge written on the line or raised means the same (Fe3+ = Fe³⁺, SO42- = SO₄²⁻); the transcription and the mark scheme may use either. Capital letters matter (Co is cobalt, CO is carbon monoxide). A wrong number, a wrong charge, or a missing charge on an ion does not score unless the mark scheme allows it.",
   "Spelling: accept phonetic spelling unless it could be confused with a different scientific term (e.g. reflection / refraction).",
-  "Calculations: a correct final answer with no working gets full marks unless the question asks for working. Accept answers that round correctly from the correct value. A unit mark is independent of the numerical answer.",
+  "Calculations: a correct final answer earns every mark for the working that leads to it (the equation, the substitution, the rearrangement and the evaluation), whether or not that working is shown, unless the question asks for working or the working shown is plainly a different, wrong method. Accept answers that round correctly from the correct value. A mark for something separate, such as the unit, is judged on its own and is independent of the numerical answer.",
+  "A line starting 'Mark scheme note:' means the question paper gives this answer a different number of marks from the mark scheme. Work out how many of the mark scheme's marks the answer earns, asking for nothing the mark scheme does not ask for, then give the marks shown for that number in the 'Marks to give' line under the note. The marks you return are always out of the question's max_marks.",
   "Mark scheme abbreviations: OWTTE means or words to that effect; DNA means do not accept; ECF means error carried forward; 'Any two of' means one mark each for up to two different points from the list.",
   "Error carried forward (ECF): only where the mark scheme allows it, usually later steps of a calculation that correctly use an earlier wrong value.",
   "Levels of response (extended answers): start at the lowest level and work up, choose the level that best fits, then the mark within it by quality. Nothing relevant scores 0.",
@@ -43,11 +45,11 @@ export const BOARD_RULES: Record<string, string[]> = {
 export type Rigour = "supportive" | "standard" | "exam";
 export const RIGOUR: Record<Rigour, { mark: string; feedback: string }> = {
   supportive: {
-    mark: "SUPPORTIVE: give the mark when the correct science idea is clearly present, even in everyday words or with an imprecise term. Still withhold marks for wrong science and for the mark scheme's explicit 'do not accept' notes about wrong ideas. Ignore spelling unless the word could be a different scientific term.",
+    mark: "SUPPORTIVE: mark as a teacher does who wants to reward what a student understands. Give a marking point when its idea is present or clearly meant, in everyday words, loosely put, or shown by describing what happens (it soaks it up, for absorbs). On a question worth two or more marks, an answer that is on the right lines but pins down no marking point fully earns 1 mark. Where an answer could be read either way, read it in the student's favour. Still withhold marks for wrong science and for the mark scheme's own 'do not accept' notes about wrong ideas. Ignore spelling unless the word could be a different scientific term.",
     feedback: "Short sentences, plain words, reading age about 11, one clear action per question. Where a mark was given despite an imprecise word, still teach the proper key word, e.g. \"Mark given. Next time use the key word 'perpendicular'.\"",
   },
   standard: {
-    mark: "STANDARD: credit scientific wording that means the same as a marking point. Ignore minor spelling errors. Imprecise or everyday terms that could mean something else do not score.",
+    mark: "STANDARD: mark as the class's own teacher would. Give a marking point when the answer shows its idea, in scientific words or in everyday ones. Students often describe what happens without using the term (it soaks it up, for absorbs; it gets squashed, for is compressed): describing the effect the marking point names shows the idea. Ignore spelling and grammar. Withhold the mark when the idea is not there, when the science is wrong, or when the words used name a different scientific idea.",
     feedback: "Clear, specific and encouraging. Name the missing idea and exactly how to fix it.",
   },
   exam: {
@@ -57,13 +59,20 @@ export const RIGOUR: Record<Rigour, { mark: string; feedback: string }> = {
 };
 
 export const ROLES = {
-  Strict: "YOUR ROLE: STRICT MARKER. Check each answer against the marking points, the also-accept list and the do-not-accept list. Credit only what is actually written.",
-  Meaning: "YOUR ROLE: MEANING MARKER. For each answer, first work out what the student means as a precise scientific statement, then decide whether that meaning satisfies each marking point, even if the wording is unusual or informal. The do-not-accept notes and board rules still override you.",
+  Strict: "YOUR ROLE: STRICT MARKER. Check each answer against the marking points one at a time, using the also-accept and do-not-accept examples to recognise answers. Credit only what is actually written.",
+  Meaning: "YOUR ROLE: MEANING MARKER. For each answer, first work out what the student means as a precise scientific statement, then decide whether that meaning satisfies each marking point, even if the wording is unusual or informal. The mark scheme's own do-not-accept notes and the board rules still override you.",
   Sceptic: "YOUR ROLE: SCEPTIC. Look actively for reasons marks should not be given: contradictions, list-rule breaches, wrong science alongside right science, an unclear 'it', missing essential words, wrong or missing units, arithmetic slips. Then award the marks that survive. Do not withhold a mark without a specific reason.",
 } as const;
 export type MarkerRole = keyof typeof ROLES;
 
-export const PRECEDENCE = "When guidance conflicts: (1) the mark scheme's 'do not accept' and 'ignore' notes, (2) the board rules, (3) the marking points, 'allow' notes and also-accept list, (4) examiner_notes, which record what exam board examiners have credited and refused on this topic in past series, (5) your own judgement that a wording is equivalent.";
+export const PRECEDENCE = "When guidance conflicts: (1) the mark scheme's own 'do not accept' and 'ignore' notes, and the teacher's rulings, (2) the board rules, (3) the marking points and 'allow' notes, (4) the also_accept and do_not_accept examples, (5) examiner_notes, which record what exam board examiners have credited and refused on this topic in past series, (6) your own judgement that a wording is equivalent.";
+
+/**
+ * What the lists written at paper set-up are. Markers were treating do_not_accept as part of the mark
+ * scheme: an entry such as "the road is slippery (does not explain using friction)" cost a class the mark
+ * its teacher gave, and "thinking distance gets bigger (no reason)" refused the very answer the first mark is for.
+ */
+export const GUIDANCE_NOTE = "GUIDANCE FIELDS: idea_rewarded, also_accept, do_not_accept and key_words were written by an assistant when the paper was set up, to show the range of answers a class gives. Use them to recognise answers. Where guidance_approved is false the teacher has not checked them and they are not the mark scheme: where one of them asks for more than the mark scheme does, or would refuse a marking point the answer meets, follow the mark scheme. Where guidance_approved is true the teacher has checked them: follow them. Either way, a do_not_accept entry describes an answer that falls short of full marks; an answer like it still scores every marking point it does meet. The teacher's own rulings, described below, always stand.";
 
 export const TRANSCRIPT_NOTE = "These transcriptions were made by separate readers who did NOT see the mark scheme. Mark exactly what is written: do not assume the student meant something different. [a/b] means the readers could not tell which; [?] means unreadable; [chosen: ...] is the tick-box option the student chose; other [square brackets] describe drawings. If a mark depends on an unclear part, use verdict 'unsure'. reading 'teacher' means the teacher has checked that transcription.";
 

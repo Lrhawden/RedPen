@@ -82,12 +82,14 @@ export const READER_NOTE_MESSAGE = "This answer is a drawing, a tick box or an u
 /**
  * The line saved to the mark scheme guidance, so future marking makes the same decision without a
  * flag: full marks go to "accept", no marks to "do not accept", and part marks to "accept" with the
- * marks the teacher gave. Null when there is no wording to save (empty, or a reader's note).
+ * marks the teacher gave. Every entry says it is the teacher's, because markers follow a teacher's ruling
+ * but treat the lists written at paper set-up only as examples. Null when there is no wording to save
+ * (empty, or a reader's note).
  */
 export function guidanceEntry(answer: string, marks: number, maxMarks: number): { list: "accept" | "reject"; text: string } | null {
   const wording = answer.replace(/\s+/g, " ").trim().slice(0, 300);
   if (!wording || hasReaderNote(wording)) return null;
-  if (marks >= maxMarks) return { list: "accept", text: wording };
+  if (marks >= maxMarks) return { list: "accept", text: `${wording} (full marks, teacher's decision)` };
   if (marks <= 0) return { list: "reject", text: `${wording} (teacher gave 0)` };
   return { list: "accept", text: `${wording} (worth ${marks} of ${maxMarks} marks, teacher's decision)` };
 }

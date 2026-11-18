@@ -67,15 +67,21 @@ export const NOT_READ_REASON = "writing found but not read";
  * - "short": the whole answer is one number or a letter or two. A 1 written with a flag on top was
  *   read as 4; such an answer has no other words to show a misread.
  * - "misread": a word one letter away from a word the mark scheme wants (possibleMisread).
+ * - "unclear": the reader itself was unsure of the handwriting, or two readers read it differently.
+ *   A reader does not know the question, so "24 N" came back as "241" and as "2Cf"; a marker who
+ *   knows what is being asked reads such an answer far more surely from the image.
  * Not asked of a reading the teacher has checked, an answer filed as blank, or one not found.
  * `inkChecked` is false on a paper read as whole pages, where no ink check is made, so an empty reading
  * there is just a blank answer.
  */
-export type LookReason = "not_read" | "short" | "misread";
+export type LookReason = "not_read" | "short" | "misread" | "unclear";
+/** Readings the reader was not sure of. */
+const UNSURE_READINGS = new Set(["unclear", "differ", "illegible"]);
 export function lookAgain(a: { transcription: string; reading_status: string }, wanted: string[], inkChecked = true): LookReason | null {
   if (["teacher", "blank_auto", "not_found"].includes(a.reading_status)) return null;
   const text = a.transcription.replace(/~~[^~]*~~/g, " ").trim();
   if (!text) return inkChecked ? "not_read" : null;
   if (/^[A-Za-z0-9]{1,2}[.)]?$/.test(text)) return "short";
-  return possibleMisread(text, wanted) ? "misread" : null;
+  if (possibleMisread(text, wanted)) return "misread";
+  return UNSURE_READINGS.has(a.reading_status) ? "unclear" : null;
 }

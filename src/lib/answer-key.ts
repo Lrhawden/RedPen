@@ -9,13 +9,14 @@
  * or ticks the question as checked. Nothing here calls a model.
  */
 import { correctPositions, parseOptions } from "./mcq-options";
+import { readMarkNote, scaledMarks } from "./mark-note";
 
-export interface KeyQuestion { id: string; type?: string | null; question_text: string; mark_scheme: string }
+export interface KeyQuestion { id: string; type?: string | null; question_text: string; mark_scheme: string; max_marks?: number | null }
 
 /** One way of reading an ambiguous line: how it reads, and the whole mark scheme rewritten that way. */
 export interface Reading { label: string; scheme: string }
 export interface KeyQuery {
-  kind: "alternatives" | "no_correct_option";
+  kind: "alternatives" | "no_correct_option" | "marks_differ";
   /** What the teacher is asked, in one sentence. */
   message: string;
   /** For "alternatives": the two readings, either of which settles the query when chosen. */
@@ -74,6 +75,24 @@ export function alternativesQuery(markScheme: string): KeyQuery | null {
   return null;
 }
 
+/**
+ * The question paper gives a part more or fewer marks than its mark scheme does (mark-note.ts), or null.
+ * A school had made a 1-mark answer worth 2 on its paper; paper set-up filled the gap with a marking
+ * point of its own, and 16 of 20 students lost a mark their teacher gave. Set-up now keeps the mark
+ * scheme as written, and the teacher is told here how the marks will be shared before anything is marked.
+ */
+export function marksQuery(q: KeyQuestion): KeyQuery | null {
+  const note = readMarkNote(q.mark_scheme);
+  if (!note || (q.max_marks != null && q.max_marks !== note.paper)) return null;
+  const s = (n: number) => `${n} mark${n === 1 ? "" : "s"}`;
+  const shares = Array.from({ length: note.scheme }, (_, i) => `${i + 1} of the mark scheme's ${note.scheme === 1 ? "mark" : "marks"} gets ${scaledMarks(i + 1, note.scheme, note.paper)}`).join(", ");
+  return {
+    kind: "marks_differ",
+    message: `The question paper gives this ${s(note.paper)} and the mark scheme gives ${s(note.scheme)}. As it stands the marks are shared in proportion: an answer earning ${shares}. To mark it another way, rewrite the mark scheme lines so they add up to ${s(note.paper)}, or change the marks.`,
+    readings: [],
+  };
+}
+
 /** Everything the teacher is asked about one question. Empty when there is nothing to settle. */
 export function keyQueries(q: KeyQuestion): KeyQuery[] {
   const out: KeyQuery[] = [];
@@ -91,6 +110,8 @@ export function keyQueries(q: KeyQuestion): KeyQuery[] {
   }
   const alt = alternativesQuery(q.mark_scheme);
   if (alt) out.push(alt);
+  const marks = marksQuery(q);
+  if (marks) out.push(marks);
   return out;
 }
 

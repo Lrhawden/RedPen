@@ -7,8 +7,8 @@ interface Call { role: string; model: string; effort?: string; numbers: string[]
 const calls: Call[] = [];
 /** What each marker says, by question number. Anything not listed gets full agreement on 1 mark. */
 const says: Record<string, Record<string, number>> = {
-  "4": { Strict: 2, Meaning: 1, Sceptic: 1 },
-  "6": { "Strict extended": 3, Meaning: 3, Sceptic: 3 },
+  "4": { Strict: 2, Meaning: 1 },
+  "6": { "Strict extended": 3, "Meaning extended": 3, Sceptic: 3 },
 };
 
 vi.mock("../ai/call-model.server", () => ({
@@ -58,21 +58,27 @@ const finalAnswer = (admin: ReturnType<typeof setup>, number: string) => admin.t
 describe("marking routes each answer by its question", () => {
   beforeEach(() => { calls.length = 0; });
 
-  it("sends simple and ordinary answers to the cheapest marker, and extended answers to the strongest", async () => {
+  it("sends simple and ordinary answers to the cheapest marker, and extended answers to a stronger one", async () => {
     await run(setup());
     expect(call("Strict")).toMatchObject({ model: CLAUDE.haiku, numbers: ["1", "2", "3", "4", "5"] });
-    expect(call("Strict extended")).toMatchObject({ model: CLAUDE.opus, numbers: ["6"], effort: "medium" });
+    expect(call("Strict extended")).toMatchObject({ model: CLAUDE.sonnet, numbers: ["6"], effort: "medium" });
   });
 
-  it("gives the second marker only ordinary and extended answers", async () => {
+  it("gives the second marker only ordinary and extended answers, each on its own model", async () => {
     await run(setup());
-    expect(call("Meaning")).toMatchObject({ model: CLAUDE.sonnet, numbers: ["3", "4", "5", "6"] });
+    expect(call("Meaning")).toMatchObject({ model: CLAUDE.haiku, numbers: ["3", "4", "5"] });
+    expect(call("Meaning extended")).toMatchObject({ model: CLAUDE.sonnet, numbers: ["6"] });
   });
 
-  it("calls the Sceptic for every extended answer and only the ordinary answers left unresolved", async () => {
+  it("calls the Sceptic for every extended answer and for nothing else", async () => {
     await run(setup());
-    expect(call("Sceptic")).toMatchObject({ model: CLAUDE.opus, numbers: ["4", "6"], effort: "medium" });
-    expect(calls).toHaveLength(4);
+    expect(call("Sceptic")).toMatchObject({ model: CLAUDE.sonnet, numbers: ["6"], effort: "medium" });
+    expect(calls).toHaveLength(5);
+  });
+
+  it("uses the strongest model for no marking request", async () => {
+    await run(setup());
+    expect(calls.map((c) => c.model)).not.toContain(CLAUDE.opus);
   });
 
   it("marks a cleanly read tick box by rule, with no AI request", async () => {
@@ -87,15 +93,29 @@ describe("marking routes each answer by its question", () => {
     await run(admin);
     expect(finalAnswer(admin, "2")).toMatchObject({ marks: 1, agreement: "single", needs_review: false });
     expect(finalAnswer(admin, "3")).toMatchObject({ marks: 1, agreement: "unanimous" });
-    expect(finalAnswer(admin, "4")).toMatchObject({ marks: 1, agreement: "majority" });
     expect(finalAnswer(admin, "6")).toMatchObject({ marks: 3, agreement: "unanimous" });
   });
 
-  it("sends a tick box the readers disagreed on to the referee instead of trusting one marker", async () => {
+  it("sends an ordinary answer the two markers disagree on straight to the referee", async () => {
     const admin = setup();
     await run(admin);
-    expect(finalAnswer(admin, "5")["marks"]).toBeNull();
+    expect(finalAnswer(admin, "4")["marks"]).toBeNull();
     expect(admin.tables["ai_jobs"]!.map((j) => j["kind"])).toEqual(["referee"]);
+  });
+
+  it("gives a tick box the readers disagreed on a second marker instead of trusting one, and flags it for the teacher", async () => {
+    const admin = setup();
+    await run(admin);
+    expect(call("Meaning")!.numbers).toContain("5");
+    expect(finalAnswer(admin, "5")).toMatchObject({ marks: 1, agreement: "unanimous", needs_review: true, review_reasons: ["readers disagree"] });
+  });
+
+  it("goes on to feedback with no referee when every pair of markers agrees", async () => {
+    const admin = setup();
+    admin.tables["questions"] = admin.tables["questions"]!.filter((q) => q["id"] !== "q4");
+    admin.tables["answers"] = admin.tables["answers"]!.filter((a) => a["id"] !== "a4");
+    await run(admin);
+    expect(admin.tables["ai_jobs"]!.map((j) => j["kind"])).toEqual(["feedback"]);
   });
 
   it("opens every request with the same cached text, whichever marker and questions it is for", async () => {
@@ -120,13 +140,14 @@ describe("marking routes each answer by its question", () => {
     expect(finalAnswer(admin, "6")).toMatchObject({ needs_review: true, review_reasons: ["6-mark question"] });
   });
 
-  it("uses low reasoning for the Sceptic when the paper has no extended answer", async () => {
+  it("calls no extended-answer marker when the paper has no extended answer", async () => {
     const admin = setup();
     admin.tables["questions"] = admin.tables["questions"]!.filter((q) => q["id"] !== "q6");
     admin.tables["answers"] = admin.tables["answers"]!.filter((a) => a["id"] !== "a6");
     await run(admin);
     expect(call("Strict extended")).toBeUndefined();
-    expect(call("Sceptic")).toMatchObject({ numbers: ["4"], effort: "low" });
+    expect(call("Meaning extended")).toBeUndefined();
+    expect(call("Sceptic")).toBeUndefined();
   });
 
   it("marks a tick box by the option chosen when the paper recorded its options, and tells the student the right one", async () => {

@@ -3,8 +3,8 @@
  *
  * There is one way of marking, and it spends where a mistake is likely:
  * - simple: a tick box or a one-word answer. One marker on the cheapest model.
- * - ordinary: everything in between. Two markers on different models, a third only if they disagree.
- * - extended: the long written answers. The strongest models mark them, three markers every time.
+ * - ordinary: everything in between. Two markers with different briefs; the referee only if they disagree.
+ * - extended: the long written answers. A stronger model marks them, three markers every time.
  * Reading is separate and nearly always single (see reader-policy.ts).
  */
 export type Depth = "simple" | "ordinary" | "extended";
@@ -63,9 +63,12 @@ export function markingDepth(q: DepthQuestion, readingStatus: string): Depth {
 
 export type MarkerName = "Strict" | "Meaning" | "Sceptic";
 
-/** Which markers see an answer. `contested` is whether Strict and Meaning left it unresolved. */
-export function markersFor(depth: Depth, contested = false): MarkerName[] {
+/**
+ * Which markers see an answer. An ordinary answer the two disagree on goes straight to the referee:
+ * a third marker in between agreed with the teacher on barely more than half of what it was sent.
+ */
+export function markersFor(depth: Depth): MarkerName[] {
   if (depth === "simple") return ["Strict"];
   if (depth === "extended") return ["Strict", "Meaning", "Sceptic"];
-  return contested ? ["Strict", "Meaning", "Sceptic"] : ["Strict", "Meaning"];
+  return ["Strict", "Meaning"];
 }
