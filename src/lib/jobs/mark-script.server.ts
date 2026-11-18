@@ -92,7 +92,7 @@ async function cropsFor(admin: Admin, c: Ctx, questionIds: string[], note: strin
 
 /**
  * One request to one marker. `callRole` is the name the request is logged under; the two Strict requests
- * (cheap model for most answers, strongest for extended ones) are logged apart so their costs can be told apart.
+ * (cheapest model for most answers, a stronger one for extended ones) are logged apart so their costs can be told apart.
  */
 interface MarkerCall { role: MarkerRole; callRole: string; model: string; effort: ReasoningEffort; scope: Q[] }
 
@@ -159,7 +159,7 @@ export async function markScript({ admin, job }: JobContext) {
   // Only what follows it (which questions, which role, this student's answers) changes.
   const shared = sharedMarkingPrefix({ header: header(c), precedence: PRECEDENCE, transcriptNote: TRANSCRIPT_NOTE, notes: [GUIDANCE_NOTE, IMAGE_ANSWER_NOTE, TEACHER_RULING_NOTE], board: c.board, guidance: guidance(c, c.qs) });
   // Each answer gets the markers its question calls for: one for a tick box or a one-word answer,
-  // two for most, and the strongest models, three markers every time, for an extended answer.
+  // two for most, and a stronger model, three markers every time, for an extended answer.
   // A mark the teacher wrote on the page counts, so one marker is enough to say what was missed.
   const depth = new Map<string, Depth>(markable.map((q) => [q.id, markedOnPaper(c, q) ? "simple" : markingDepth(q, c.ans.get(q.id)!.reading_status)]));
   const at = (...depths: Depth[]) => markable.filter((q) => depths.includes(depth.get(q.id)!));
