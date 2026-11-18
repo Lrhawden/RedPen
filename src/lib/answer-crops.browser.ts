@@ -5,7 +5,7 @@ import { clampRect, mergeQuestionRegions, paddedRect, tickBoxRect } from "./regi
 import { alignRect, computeAlignment, stampRect, type Alignment, type StampCorner } from "./stamp";
 import { estimatePageAlignment } from "./page-align";
 import { isAutoBlank, newInkMetrics } from "./blank-diff";
-import { fitToInk, inkBlobs, inkMask, insideAny, type Blob as InkBlob } from "./ink-fit";
+import { fitToInk, grewToInk, inkBlobs, inkMask, insideAny, type Blob as InkBlob } from "./ink-fit";
 import { isRedInk } from "./teacher-marks";
 
 export const AI_IMAGE_MAX = 1600;
@@ -162,7 +162,8 @@ export async function previewAnswerCrops({ pages, questions, regions, paper, pap
       const rect = alignedRegion(page, r, paper, aspect, ink?.alignment);
       const c = renderAnswerCrop(img, img.width, img.height, rect);
       let flags = qualityFlags(c, wrongPrintedPage(page));
-      if (blank && !flags.includes("wrong_page")) {
+      // As at confirmation: a box that grew has ink of its own and is never shown as blank.
+      if (blank && !flags.includes("wrong_page") && !grewToInk(region, r)) {
         const blankCrop = renderAnswerCrop(blank, blank.width, blank.height, { x: r.x, y: r.y, w: r.w, h: r.h });
         if (autoBlankCrop(c, blankCrop)) flags = [...flags, "auto_blank"];
       }

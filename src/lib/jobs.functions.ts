@@ -122,6 +122,9 @@ export const retryScript = createServerFn({ method: "POST" })
     if (!s) throw new Error("Script not found");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await supabaseAdmin.from("system_state").delete().eq("key", "ai_pause");
+    // A script left without answer rows cannot be read; put them back before its pages are tried again.
+    const { restoreMissingAnswers } = await import("./jobs/script-answers.server");
+    await restoreMissingAnswers(supabaseAdmin, s.id);
     const { data: failed } = await supabaseAdmin.from("ai_jobs").update({ status: "queued", attempts: 0, error: null, run_after: new Date().toISOString() })
       .eq("script_id", s.id).eq("status", "failed").select("kind");
     const { BUDGET_MESSAGE } = await import("./budget.server");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitToInk, FIT_PAD_MM, gapMm, inkBlobs, inkMask, insideAny, MIN_FIT_HEIGHT_MM, ownedBlobs, type Blob } from "./ink-fit";
+import { fitToInk, FIT_PAD_MM, gapMm, grewToInk, inkBlobs, inkMask, insideAny, MIN_FIT_HEIGHT_MM, ownedBlobs, type Blob } from "./ink-fit";
 
 const W = 100, H = 100;
 const grid = (fill = 255) => new Uint8Array(W * H).fill(fill);
@@ -59,6 +59,14 @@ describe("fitting an answer box to its writing", () => {
 
   it("leaves a box with no writing as it is", () => {
     expect(fitToInk(box, [], [])).toEqual(box);
+  });
+
+  it("knows a box that grew, which is never filed as blank, from one that did not", () => {
+    const above = blob(0.2, 0.3, 0.3, 0.33); // ink above the box, nearer to it than to anything else
+    expect(grewToInk(box, fitToInk(box, [], [above], { shrink: false }))).toBe(true);
+    expect(grewToInk(box, fitToInk(box, [], [blob(0.2, 0.45, 0.3, 0.48)], { shrink: false }))).toBe(false);
+    expect(grewToInk(box, fitToInk(box, [], [], { shrink: false }))).toBe(false);
+    expect(grewToInk(box, { ...box, w: box.w + 0.01 })).toBe(true);
   });
 
   it("gives writing to the nearest box, so a neighbour's answer is never taken", () => {

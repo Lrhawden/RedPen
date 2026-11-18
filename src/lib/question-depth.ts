@@ -5,7 +5,7 @@
  * - simple: a tick box or a one-word answer. One marker on the cheapest model.
  * - ordinary: everything in between. Two markers with different briefs; the referee only if they disagree.
  * - extended: the long written answers. A stronger model marks them, three markers every time.
- * Reading is separate and nearly always single (see reader-policy.ts).
+ * Reading is separate: one reader, and a second who checks numbers and doubtful readings (see reader-policy.ts).
  */
 export type Depth = "simple" | "ordinary" | "extended";
 

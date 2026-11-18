@@ -140,6 +140,17 @@ export function fitToInk(target: Rect, others: Rect[], blobs: Blob[], { shrink =
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+/**
+ * Whether fitting made a box bigger: ink was found that belongs to it and runs outside it. Such an
+ * answer is never filed as blank. The blank check asks for more new ink the bigger the image is, so
+ * a two-digit answer written on its printed line, in a box that had grown to two and a half times its
+ * height, fell under the amount asked for and was scored 0 as "no ink" without being read.
+ */
+export function grewToInk(stored: Rect, fitted: Rect): boolean {
+  const eps = 1e-9;
+  return fitted.w > stored.w + eps || fitted.h > stored.h + eps;
+}
+
 /** Cells of a w×h grid that fall inside any of `rects` (page fractions), for leaving parts of a page out. */
 export function insideAny(rects: Rect[], w: number, h: number): (x: number, y: number) => boolean {
   return (x, y) => {

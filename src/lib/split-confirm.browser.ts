@@ -7,6 +7,9 @@ import { mergeQuestionRegions, tickBoxRect } from "./regions";
 import { orderPages } from "./upload-group";
 import { frontPages, strayInk } from "./anonymity";
 import { alignedRegion, autoBlankCrop, fittedRegion, pageInk, qualityFlags, renderAnswerCrop, wrongPrintedPage } from "./answer-crops.browser";
+import { allCropsBlank, newAnswerRow, noInkPass } from "./answer-rows";
+import { oneConfirmAtATime } from "./confirm-lock";
+import { grewToInk } from "./ink-fit";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
 
@@ -45,7 +48,12 @@ async function loadImage(path: string) {
   return createImageBitmap(data);
 }
 
-export async function confirmSplit({ assessment, paper, batch, pages, questions, regions, paperPages, enqueue, onProgress, reopenBlankKeys = new Set() }: Input) {
+/** Confirms a checked upload. Refuses if this test is already being confirmed in this tab (confirm-lock.ts). */
+export function confirmSplit(input: Input) {
+  return oneConfirmAtATime(input.assessment.id, () => confirmOnce(input));
+}
+
+async function confirmOnce({ assessment, paper, batch, pages, questions, regions, paperPages, enqueue, onProgress, reopenBlankKeys = new Set() }: Input) {
   const template = paper.layout_mode === "template";
   const byStudent = new Map<string, BatchPage[]>();
   for (const p of pages) if (p.student_id && p.kind && ANSWER_KINDS.has(p.kind)) byStudent.set(p.student_id, [...(byStudent.get(p.student_id) ?? []), p]);
@@ -121,7 +129,8 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
           const rect = alignedRegion(page, r, paper, aspect, ink?.alignment);
           const c = renderAnswerCrop(img, img.width, img.height, rect);
           let flags = qualityFlags(c, wrongPrintedPage(page));
-          if (blank && !flags.includes("wrong_page") && !reopenBlankKeys.has(`${studentId}:${q.id}`)) {
+          // A box that grew has ink of its own, so it is read whatever the blank check makes of the bigger image.
+          if (blank && !flags.includes("wrong_page") && !reopenBlankKeys.has(`${studentId}:${q.id}`) && !grewToInk(region, r)) {
             const blankCrop = renderAnswerCrop(blank, blank.width, blank.height, { x: r.x, y: r.y, w: r.w, h: r.h });
             if (autoBlankCrop(c, blankCrop)) flags = [...flags, "auto_blank"];
           }
@@ -140,8 +149,7 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
         if (cErr) throw new Error("Couldn't save the crops.");
       }
       for (const q of questions) {
-        const forQuestion = crops.filter((c) => c.question_id === q.id);
-        if (forQuestion.length > 0 && forQuestion.every((c) => c.flags.includes("auto_blank"))) autoBlank.add(q.id);
+        if (allCropsBlank(crops.filter((c) => c.question_id === q.id))) autoBlank.add(q.id);
       }
     }
 
@@ -194,14 +202,9 @@ export async function confirmSplit({ assessment, paper, batch, pages, questions,
 
     // Every row carries the same fields. Rows inserted together with different fields have the missing ones sent
     // as null, and a null transcription is refused, so one untouched answer stopped the whole class being confirmed.
-    const { data: insertedAnswers, error: aErr } = await supabase.from("answers").insert(questions.map((q) => ({
-      teacher_id: assessment.teacher_id, script_id: script.id, question_id: q.id, transcription: "",
-      ...(autoBlank.has(q.id)
-        ? { reading_status: "blank_auto", marks: 0, exam_marks: 0, verdict: "unattempted", reason: "No new ink compared with the blank paper.", agreement: "single" }
-        : { reading_status: "pending", marks: null, exam_marks: null, verdict: null, reason: null, agreement: null }),
-    }))).select("id, question_id");
+    const { data: insertedAnswers, error: aErr } = await supabase.from("answers").insert(questions.map((q) => newAnswerRow(assessment.teacher_id, script.id, q.id, autoBlank.has(q.id)))).select("id, question_id");
     if (aErr) throw new Error("Couldn't create the answers.");
-    const ruleRows = (insertedAnswers ?? []).filter((a) => autoBlank.has(a.question_id)).map((a) => ({ teacher_id: assessment.teacher_id, answer_id: a.id, pass_type: "mark", role: "Rule", model: "rule", marks: 0, exam_marks: 0, verdict: "unattempted", reason: "No new ink compared with the blank paper." }));
+    const ruleRows = (insertedAnswers ?? []).filter((a) => autoBlank.has(a.question_id)).map((a) => noInkPass(assessment.teacher_id, a.id));
     if (ruleRows.length) await supabase.from("passes").insert(ruleRows);
   }
 

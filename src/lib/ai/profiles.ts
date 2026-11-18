@@ -37,7 +37,11 @@ export type PaperJob = keyof typeof PAPER_MODELS;
 export const MARKING_MODELS = {
   /** First handwriting reader: transcribes every answer on every page. */
   reader: CLAUDE.haiku,
-  /** Second, independent reader. It re-reads calculations only (see ../reader-policy). */
+  /**
+   * Second reader: checks the first reading against the image for calculations, lone numbers and answers the
+   * first reader was unsure of (see ../reader-policy). Haiku was tried in this job and put right 2 of the 17
+   * misreadings it was shown, where Sonnet put right 12; Sonnet as the only reader costs about 20 times Haiku.
+   */
   secondReader: CLAUDE.sonnet,
   /** First marker ("Strict") on simple and ordinary answers: applies the mark scheme to the letter. */
   marker: CLAUDE.haiku,
