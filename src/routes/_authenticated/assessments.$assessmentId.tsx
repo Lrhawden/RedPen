@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState, PageHeader } from "@/components/AppShell";
@@ -25,9 +25,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useKeepWorking } from "@/hooks/use-keep-working";
+import { useTabTasks } from "@/hooks/use-tab-work";
+import { startTabWork, tabTask } from "@/lib/tab-work";
+import { BUSY_STATUSES } from "@/lib/marking-progress";
 import { openUpload } from "@/lib/upload-group";
-import { assessmentQuery, batchesQuery, pagesQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Batch } from "@/lib/data";
+import { assessmentQuery, batchesQuery, classJobsQuery, pagesQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Batch } from "@/lib/data";
+import { MarkingProgress } from "@/components/MarkingProgress";
 
 export const Route = createFileRoute("/_authenticated/assessments/$assessmentId")({
   head: () => ({ meta: [{ title: "Assessment — Test-Marking" }, { name: "description", content: "Print sheets, upload scans and check the split by student." }, { property: "og:title", content: "Assessment — Test-Marking" }, { property: "og:description", content: "Print sheets, upload scans and check the split by student." }] }),
@@ -66,11 +69,22 @@ function AssessmentPage() {
   const { data: regions } = useSuspenseQuery(regionsQuery(a!.paper_id));
   const { data: paperPages } = useSuspenseQuery(pagesQuery(a!.paper_id));
   const { data: batches } = useSuspenseQuery(batchesQuery(assessmentId));
-  const [progress, setProgress] = useState<Record<string, { done: number; total: number | null }>>({});
+  // While the server is reading and marking, the papers and their jobs are fetched again every few seconds, so
+  // the page is seen to move whether or not the live connection to the database is working.
+  const isBusy = (list: { status: string | null }[] | undefined) => (list ?? []).some((s) => BUSY_STATUSES.includes(s.status ?? "pending"));
+  const { data: scripts = [] } = useQuery({ ...scriptsQuery(assessmentId), refetchInterval: (q) => (isBusy(q.state.data) ? 5000 : false) });
+  const { data: classJobs = [] } = useQuery({ ...classJobsQuery(assessmentId), refetchInterval: isBusy(scripts) ? 5000 : false });
   const [open, setOpen] = useState<string | null>(null);
   useBatchesRealtime([["batches", assessmentId]]);
-  // Sorting runs in this tab: warn before it is closed, and keep the screen awake.
-  useKeepWorking(Object.keys(progress).length > 0, "Pages are still being sorted in this tab. If you leave now, sorting stops and has to be started again.");
+  // Sorting runs in this tab. Its progress is kept outside this page (tab-work.ts), so it is still here, and the
+  // same upload cannot be sorted twice at once, when the teacher goes to another page and comes back.
+  const tabWork = useTabTasks();
+  const sorting = (batchId: string) => tabWork.find((t) => t.id === `sort:${batchId}`) ?? null;
+  const marking = scripts.filter((s) => BUSY_STATUSES.includes(s.status ?? "pending")).length;
+  const refreshMarking = () => { void qc.invalidateQueries({ queryKey: ["scripts", assessmentId] }); void qc.invalidateQueries({ queryKey: ["class-jobs", assessmentId] }); };
+  // One last look at the jobs when the class stops being busy, so "finished at" is the real time.
+  const idle = marking === 0;
+  useEffect(() => { void qc.invalidateQueries({ queryKey: ["class-jobs", assessmentId] }); }, [idle, assessmentId, qc]);
   const started = useRef(false);
   useEffect(() => {
     if (started.current || !search.process) return;
@@ -78,19 +92,22 @@ function AssessmentPage() {
     if (b) { started.current = true; void process(b); }
   });
   if (!a || !a.papers || !a.classes) return null;
-  const emailed = batches.filter((b) => b.source === "email" && b.status === "received" && !progress[b.id]);
+  const emailed = batches.filter((b) => b.source === "email" && b.status === "received" && !sorting(b.id));
   const paper = a.papers;
 
   async function process(b: Batch, reprocess = resumeMustReprocess(b), append?: string[]) {
-    setProgress((p) => ({ ...p, [b.id]: { done: 0, total: null } }));
+    if (tabTask(`sort:${b.id}`)) return;
+    const task = startTabWork(`sort:${b.id}`, "Sorting pages", "Opening the files");
     if (reprocess && open === b.id) setOpen(null);
     try {
       const { processBatch } = await import("@/lib/scan-process.browser");
-      await processBatch(b, new Set(students.map((s) => s.id)), (done, total) => setProgress((p) => ({ ...p, [b.id]: { done, total } })), { reprocess, ...(append ? { append } : {}) });
+      // The number of pages is not known until every file has been opened, so there is a count but no total until the end.
+      await processBatch(b, new Set(students.map((s) => s.id)), (done, total) => task.report(total ? `Putting ${total} pages in order` : `Page ${done + 1}`, done, total), { reprocess, ...(append ? { append } : {}) });
       setOpen(b.id);
+      toast.success("Pages sorted. Check the split, then confirm to start marking.");
     } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't sort the pages."); }
     finally {
-      setProgress((p) => { const { [b.id]: _, ...rest } = p; return rest; });
+      task.end();
       qc.invalidateQueries({ queryKey: ["batches", assessmentId] });
       qc.invalidateQueries({ queryKey: ["batch_pages", b.id] });
     }
@@ -144,10 +161,10 @@ function AssessmentPage() {
           </AlertDialog>
         </div>
       </div>
-      <Tabs defaultValue={search.tab ?? "scans"} onValueChange={(t) => navigate({ search: { tab: t as "scans" | "mark" | "analysis" }, replace: true })}>
+      <Tabs value={search.tab ?? "scans"} onValueChange={(t) => navigate({ search: { tab: t as "scans" | "mark" | "analysis" }, replace: true })}>
         <TabsList className="mb-4">
           <TabsTrigger value="scans">Scans</TabsTrigger>
-          <TabsTrigger value="mark">Mark</TabsTrigger>
+          <TabsTrigger value="mark">Mark{marking > 0 && <><Loader2 className="ml-1.5 h-3 w-3 animate-spin" aria-hidden /><span className="sr-only">, marking in progress</span></>}</TabsTrigger>
           <TabsTrigger value="analysis">Analysis</TabsTrigger>
         </TabsList>
         <TabsContent value="scans" className="grid gap-6">
@@ -155,7 +172,7 @@ function AssessmentPage() {
           <section className="grid gap-3">
             <h2 className="text-lg font-medium">Upload scans</h2>
             {emailed.map((b) => <NewScanBanner key={b.id} onProcess={() => process(b)} />)}
-            <ScanUpload assessment={a} openBatch={openUpload(batches, (b) => !!progress[b.id])} onAppended={async (id, paths) => {
+            <ScanUpload assessment={a} openBatch={openUpload(batches, (b) => !!sorting(b.id))} onAppended={async (id, paths) => {
               const { data } = await qc.fetchQuery({ ...batchesQuery(assessmentId), staleTime: 0 }).then((d) => ({ data: d }));
               const b = data.find((x) => x.id === id);
               if (b) void process(b, false, paths);
@@ -167,7 +184,7 @@ function AssessmentPage() {
             <InboxAddress code={a.inbox_code} />
           </section>
           {batches.map((b) => {
-            const pr = progress[b.id];
+            const pr = sorting(b.id);
             const isOpen = open === b.id || (open === null && b.status === "awaiting_confirmation");
             return (
               <section key={b.id} className="rounded-lg border bg-card p-4">
@@ -185,14 +202,15 @@ function AssessmentPage() {
                 {b.error && <p className="mt-2 text-sm text-destructive">{b.error}</p>}
                 {pr && (
                   <div className="mt-3 grid gap-1">
-                    <Progress value={pr.total ? 100 : Math.min(95, pr.done * 3)} />
-                    <span className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Page {pr.done + 1}{pr.total ? ` of ${pr.total}` : ""}…</span>
+                    <Progress value={pr.total ? 100 : Math.min(95, (pr.done ?? 0) * 3)} />
+                    <span className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Sorting: {pr.detail.toLowerCase()}. This runs in your browser, so keep this tab open.</span>
                   </div>
                 )}
                 {b.status === "awaiting_confirmation" && isOpen && (
                   <div className="mt-4">
                     <Suspense fallback={<p className="text-sm text-muted-foreground">Loading pages…</p>}>
-                      <SplitCheck batch={b} assessment={a} paper={paper} students={students} questions={questions} regions={regions} paperPages={paperPages} />
+                      <SplitCheck batch={b} assessment={a} paper={paper} students={students} questions={questions} regions={regions} paperPages={paperPages}
+                        onStarted={() => void navigate({ search: { tab: "mark" }, replace: true })} />
                     </Suspense>
                   </div>
                 )}
@@ -200,7 +218,7 @@ function AssessmentPage() {
             );
           })}
         </TabsContent>
-        <TabsContent value="mark"><FeedbackSettings key={a.id} assessment={a} />{!a.pilot_mode && <FlaggedByQuestion assessmentId={a.id} questions={questions} students={students} />}<ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
+        <TabsContent value="mark"><MarkingProgress scripts={scripts} jobs={classJobs} onChanged={refreshMarking} /><FeedbackSettings key={a.id} assessment={a} />{!a.pilot_mode && <FlaggedByQuestion assessmentId={a.id} questions={questions} students={students} />}<ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
         <TabsContent value="analysis"><Analysis assessmentId={a.id} feedbackParts={a.feedback_parts} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} /></TabsContent>
       </Tabs>
     </>

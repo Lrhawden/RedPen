@@ -7,7 +7,8 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Assessment, Batch } from "@/lib/data";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { useKeepWorking } from "@/hooks/use-keep-working";
+import { useTabTask } from "@/hooks/use-tab-work";
+import { startTabWork } from "@/lib/tab-work";
 import { appendedPaths } from "@/lib/upload-group";
 import { sortFilesByName } from "@/lib/scan-analysis";
 import { cn } from "@/lib/utils";
@@ -27,22 +28,31 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
   const [join, setJoin] = useState(true);
-  useKeepWorking(!!busy, "Files are still uploading. If you leave now, the upload stops.");
+  // The upload's state is kept outside this component (tab-work.ts), so it is still shown, and a second
+  // upload still held off, if the teacher looks at another tab of the page and comes back.
+  const taskId = `upload:${assessment.id}`;
+  const busy = useTabTask(taskId)?.detail ?? null;
 
   async function upload(list: FileList | File[]) {
     const all = [...list];
     const files = sortFilesByName(all.filter((f) => OK.test(f.name)));
     if (files.length < all.length) toast.warning("Some files were skipped. Use PDF, JPG or PNG. On iPhone, set Camera → Formats to “Most Compatible”.");
-    if (!files.length) return;
-    if (openBatch && join && await addTo(openBatch, files)) return;
+    if (!files.length || busy) return;
+    const task = startTabWork(taskId, "Uploading scans", "Starting…");
+    try {
+      if (openBatch && join && await addTo(openBatch, files, task.report)) return;
+      await uploadNew(files, task.report);
+    } finally { task.end(); }
+  }
+
+  async function uploadNew(files: File[], report: (detail: string, done?: number, total?: number) => void) {
     const id = crypto.randomUUID();
     const paths: string[] = [];
     try {
       for (let i = 0; i < files.length; i++) {
         const f = files[i]!;
-        setBusy(`Uploading ${i + 1} of ${files.length}…`);
+        report(`File ${i + 1} of ${files.length}`, i, files.length);
         const path = appendedPaths(`${assessment.teacher_id}/${assessment.id}/${id}`, i, [f.name])[0]!;
         const { error } = await supabase.storage.from("scans").upload(path, f, { contentType: f.type || undefined });
         if (error) throw new Error("Upload failed. Please try again.");
@@ -53,11 +63,10 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
       qc.invalidateQueries({ queryKey: ["batches", assessment.id] });
       onUploaded(id);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Upload failed."); }
-    finally { setBusy(null); }
   }
 
   /** Adds the files to the open upload. False when it can no longer take them (a student's script already uses its pages). */
-  async function addTo(batch: Batch, files: File[]): Promise<boolean> {
+  async function addTo(batch: Batch, files: File[], report: (detail: string, done?: number, total?: number) => void): Promise<boolean> {
     const { data: used } = await supabase.from("script_pages").select("id, batch_pages!inner(batch_id)").eq("batch_pages.batch_id", batch.id).limit(1);
     if (used?.length) { toast.message("The open upload has already been partly confirmed, so these files start a new upload."); return false; }
     try {
@@ -65,7 +74,7 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
       const before = fresh?.file_paths ?? batch.file_paths;
       const paths = appendedPaths(`${assessment.teacher_id}/${assessment.id}/${batch.id}`, before.length, files.map((f) => f.name));
       for (let i = 0; i < files.length; i++) {
-        setBusy(`Uploading ${i + 1} of ${files.length}…`);
+        report(`File ${i + 1} of ${files.length}`, i, files.length);
         const { error } = await supabase.storage.from("scans").upload(paths[i]!, files[i]!, { contentType: files[i]!.type || undefined });
         if (error) throw new Error("Upload failed. Please try again.");
       }
@@ -74,7 +83,6 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
       qc.invalidateQueries({ queryKey: ["batches", assessment.id] });
       onAppended(batch.id, paths);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Upload failed."); }
-    finally { setBusy(null); }
     return true;
   }
 
@@ -84,7 +92,7 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
       onDrop={(e) => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files); }}
       className={cn("rounded-lg border-2 border-dashed p-6 text-center", over ? "border-primary bg-accent" : "border-border bg-card")}>
       <input ref={input} type="file" multiple accept="application/pdf,image/jpeg,image/png" className="hidden" onChange={(e) => e.target.files && upload(e.target.files)} />
-      {busy ? <p className="flex items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{busy}</p> : (
+      {busy ? <p className="flex items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Uploading: {busy.toLowerCase()}. Keep this tab open.</p> : (
         <>
           <p className="mb-3 text-sm">Drop scanned PDFs or photos here</p>
           <Button variant="outline" onClick={() => input.current?.click()}><Upload className="h-4 w-4" />Choose files</Button>

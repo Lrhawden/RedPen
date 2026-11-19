@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
 import { processPaperUpload } from "@/lib/paper-upload";
+import { useTabTask } from "@/hooks/use-tab-work";
+import { startTabWork } from "@/lib/tab-work";
 import type { Paper } from "@/lib/data";
 
 function FilePick({ label, hint, file, onFile, note }: { label: string; hint: string; file: File | null; onFile: (f: File | null) => void; note?: string | undefined }) {
@@ -30,10 +32,14 @@ export function PaperUpload({ paper, replacing = false, onDone }: { paper: Paper
   const kick = useServerFn(kickWorker);
   const [qp, setQp] = useState<File | null>(null);
   const [ms, setMs] = useState<File | null>(null);
-  const [progress, setProgress] = useState<string | null>(null);
+  // Reading the PDFs and uploading their pages runs in this tab; its state is kept outside this component (tab-work.ts).
+  const taskId = `paper:${paper.id}`;
+  const progress = useTabTask(taskId)?.detail ?? null;
 
   async function start() {
-    if (!ms && !(replacing && qp)) return;
+    if ((!ms && !(replacing && qp)) || progress) return;
+    const task = startTabWork(taskId, "Uploading the paper", "Starting…");
+    const setProgress = (message: string | null) => { if (message) task.report(message); };
     try {
       const payload = await processPaperUpload(paper, qp, ms, setProgress);
       setProgress("Queuing…");
@@ -54,7 +60,7 @@ export function PaperUpload({ paper, replacing = false, onDone }: { paper: Paper
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
-      setProgress(null);
+      task.end();
     }
   }
 
@@ -78,7 +84,7 @@ export function PaperUpload({ paper, replacing = false, onDone }: { paper: Paper
       </div>
       <div>
         <Button disabled={(!ms && !(replacing && qp)) || !!progress} onClick={start}>
-          {progress ? <><Loader2 className="h-4 w-4 animate-spin" />{progress}</> : replacing ? (ms ? "Upload and set the paper up again" : "Upload the new question paper") : "Upload and read questions"}
+          {progress ? <><Loader2 className="h-4 w-4 animate-spin" />{progress} Keep this tab open.</> : replacing ? (ms ? "Upload and set the paper up again" : "Upload the new question paper") : "Upload and read questions"}
         </Button>
       </div>
     </section>

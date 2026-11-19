@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState, PageHeader } from "@/components/AppShell";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { assessmentsQuery, classesQuery, papersQuery, profileQuery } from "@/lib/data";
+import { assessmentsQuery, classesQuery, papersQuery, profileQuery, scriptStatusesQuery } from "@/lib/data";
+import { BUSY_STATUSES, listStatus } from "@/lib/marking-progress";
 
 export const Route = createFileRoute("/_authenticated/assessments/")({
   head: () => ({ meta: [{ title: "Assessments — Test-Marking" }, { name: "description", content: "Link a class to a paper, print sheets and upload scans." }, { property: "og:title", content: "Assessments — Test-Marking" }, { property: "og:description", content: "Link a class to a paper, print sheets and upload scans." }] }),
@@ -26,6 +28,8 @@ export const Route = createFileRoute("/_authenticated/assessments/")({
 function AssessmentsPage() {
   const { data: list } = useSuspenseQuery(assessmentsQuery);
   const [open, setOpen] = useState(false);
+  // Where each assessment's marking has got to, refreshed every few seconds while any of them is being marked.
+  const { data: statuses = [] } = useQuery({ ...scriptStatusesQuery, refetchInterval: (q) => ((q.state.data ?? []).some((s) => BUSY_STATUSES.includes(s.status ?? "pending")) ? 8000 : false) });
   return (
     <>
       <PageHeader title="Assessments" description="Link a class to a paper, print sheets and upload scans." action={<Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" />New assessment</Button>} />
@@ -35,7 +39,14 @@ function AssessmentsPage() {
         <div className="grid gap-3">
           {list.map((a) => (
             <Link key={a.id} to="/assessments/$assessmentId" params={{ assessmentId: a.id }} className="rounded-lg border bg-card p-4 transition-colors hover:border-ring">
-              <div className="font-medium">{a.title || a.papers?.title}</div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-medium">{a.title || a.papers?.title}</span>
+                {(() => {
+                  const status = listStatus(statuses.filter((s) => s.assessment_id === a.id));
+                  if (!status) return null;
+                  return <Badge variant={status.tone === "problem" ? "destructive" : "secondary"} className="gap-1.5 font-normal">{status.tone === "working" && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}{status.text}</Badge>;
+                })()}
+              </div>
               <div className="text-sm text-muted-foreground">{a.classes?.name} · {a.papers?.title} · {new Date(a.created_at).toLocaleDateString("en-GB")}</div>
             </Link>
           ))}

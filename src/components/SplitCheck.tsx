@@ -23,20 +23,29 @@ import { budgetLevel } from "@/lib/budget";
 import type { StampCorner } from "@/lib/stamp";
 import type { BatchPage } from "@/lib/data";
 import { combinePages } from "@/lib/upload-group";
-import { useKeepWorking } from "@/hooks/use-keep-working";
+import { useTabTask } from "@/hooks/use-tab-work";
+import { Progress } from "@/components/ui/progress";
+import { startTabWork, withTabWork } from "@/lib/tab-work";
 
  type Page = Awaited<ReturnType<ReturnType<typeof batchPagesQuery>["queryFn"] & {}>>[number];
 const ANSWER = new Set(["personalised", "answer"]);
 
-interface Props { batch: Batch; assessment: Assessment; paper: Paper; students: Student[]; questions: Question[]; regions: Region[]; paperPages: PaperPage[] }
+interface Props { batch: Batch; assessment: Assessment; paper: Paper; students: Student[]; questions: Question[]; regions: Region[]; paperPages: PaperPage[]; /** Called once the scripts are queued for reading and marking. */ onStarted?: () => void }
 
-export function SplitCheck({ batch, assessment, paper, students, questions, regions, paperPages }: Props) {
+export function SplitCheck({ batch, assessment, paper, students, questions, regions, paperPages, onStarted }: Props) {
   const qc = useQueryClient();
   const { data } = useSuspenseQuery(batchPagesQuery(batch.id));
   const [pages, setPages] = useState<Page[]>(data);
   useEffect(() => setPages(data), [data]);
   const [zoom, setZoom] = useState<Page | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  // Confirming, and splitting or cleaning a page, run in this tab and are kept outside this component (tab-work.ts):
+  // it is taken off the screen when the teacher looks at the Mark tab, and must find its work still running when it
+  // comes back, not offer a live Confirm button. Only the quick cost check is this component's own.
+  const [checking, setChecking] = useState<string | null>(null);
+  const confirmTask = useTabTask(`confirm:${assessment.id}`);
+  const pageTask = useTabTask(`page:${batch.id}`);
+  const busy = checking ?? (confirmTask ? `Confirming: ${confirmTask.detail.toLowerCase()}` : null) ?? pageTask?.detail ?? null;
+  const setBusy = setChecking;
   const [assignAll, setAssignAll] = useState("");
   const [reopenBlankKeys, setReopenBlankKeys] = useState<Set<string>>(new Set());
   const { data: profile } = useSuspenseQuery(profileQuery);
@@ -48,7 +57,6 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const sorting: string | null = null;
   // Students who already have pages from an earlier upload: the teacher adds these pages to theirs, or replaces them.
   const [earlier, setEarlier] = useState<Map<string, BatchPage[]> | null>(null);
-  useKeepWorking(!!busy, "The split is still being confirmed in this tab. If you leave now, it stops and you will need to confirm again.");
   const [costCheck, setCostCheck] = useState<{ estimate: ReturnType<typeof estimateClassSet>; monthly: { spent: number; limit: number | null } } | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }));
   const expected = paper.layout_mode === "template" ? paperPages.length || null : null;
@@ -122,15 +130,16 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   }
 
   async function recover(p: Page, action: "split" | "cleanup") {
-    setBusy(action === "split" ? "Splitting…" : "Cleaning up…");
+    if (busy) return;
     try {
-      const m = await import("@/lib/page-cleanup.browser");
-      if (action === "split") await m.splitBatchPage(p);
-      else await m.cleanUpBatchPage(p, paper.stamp_corner as StampCorner);
-      await qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] });
+      await withTabWork(`page:${batch.id}`, action === "split" ? "Splitting a page" : "Cleaning up a page", async () => {
+        const m = await import("@/lib/page-cleanup.browser");
+        if (action === "split") await m.splitBatchPage(p);
+        else await m.cleanUpBatchPage(p, paper.stamp_corner as StampCorner);
+        await qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] });
+      }, action === "split" ? "Splitting…" : "Cleaning up…");
       toast.success(action === "split" ? "Split into left and right pages." : "Page cleaned up.");
     } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't fix this page."); }
-    finally { setBusy(null); }
   }
 
   async function confirm() {
@@ -173,7 +182,10 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
    * marked again.
    */
   async function startMarking(choice?: "add" | "replace") {
-    setBusy("Starting…");
+    if (confirmTask) return;
+    const task = startTabWork(`confirm:${assessment.id}`, "Confirming the split", "Starting");
+    // "Preparing script 3 of 22…" from the confirmation becomes a count the bar can show.
+    const report = (message: string) => { const n = /(\d+) of (\d+)/.exec(message); task.report(message.replace(/…$/, ""), n ? Number(n[1]) - 1 : null, n ? Number(n[2]) : null); };
     try {
       let list: BatchPage[] = pages;
       if (!choice) {
@@ -185,13 +197,14 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
       }
       setEarlier(null);
       const { confirmSplit } = await import("@/lib/split-confirm.browser");
-      const r = await confirmSplit({ assessment, paper, batch, pages: list, questions, regions, paperPages, reopenBlankKeys, enqueue: (jobs) => enqueue({ data: { assessmentId: assessment.id, jobs } }), onProgress: setBusy });
+      const r = await confirmSplit({ assessment, paper, batch, pages: list, questions, regions, paperPages, reopenBlankKeys, enqueue: (jobs) => enqueue({ data: { assessmentId: assessment.id, jobs } }), onProgress: report });
       void kick().catch(() => console.warn("Worker will start on the next scheduled check"));
-      toast.success(`${r.scripts} script${r.scripts === 1 ? " is" : "s are"} being read and marked. That runs on the server, so you can close this tab.`, { duration: 10000 });
+      toast.success(`${r.scripts} paper${r.scripts === 1 ? " is" : "s are"} now being read and marked. That runs on the server, so you can close this tab. Progress is on the Mark tab.`, { duration: 10000 });
       qc.invalidateQueries({ queryKey: ["batches", assessment.id] });
       qc.invalidateQueries({ queryKey: ["scripts", assessment.id] });
+      onStarted?.();
     } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't start marking."); }
-    finally { setBusy(null); }
+    finally { task.end(); }
   }
 
   const thumb = (p: Page, sid: string | null) => <Thumb key={p.id} p={p} sid={sid} students={students} onZoom={() => setZoom(p)} onNumber={(n) => patch([p.id], { template_page_number: n })}
@@ -204,6 +217,12 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
         <p className="text-sm text-muted-foreground">{groups.size} student{groups.size === 1 ? "" : "s"} · {pages.length} pages. Check each row and the answer crops, then confirm.</p>
         <Button onClick={confirm} disabled={!!busy || !!sorting || groups.size === 0 || blockers.length > 0}>{busy || sorting ? <><Loader2 className="h-4 w-4 animate-spin" />{busy ?? "Putting pages in order…"}</> : "Confirm and start marking"}</Button>
       </div>
+
+      {confirmTask && <div role="status" className="grid gap-2 rounded-lg border bg-accent p-4 text-sm">
+        <p className="flex items-center gap-2 font-medium"><Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />Confirming the split: {confirmTask.detail.toLowerCase()}</p>
+        {confirmTask.total != null && confirmTask.total > 0 && <Progress value={Math.round(((confirmTask.done ?? 0) / confirmTask.total) * 100)} aria-label="Papers prepared" />}
+        <p className="text-muted-foreground">This part runs in your browser: each paper's answers are cut out and uploaded. <strong className="font-medium text-foreground">Keep this tab open until it finishes.</strong> After that, reading and marking run on the server and you can close the tab.</p>
+      </div>}
 
       {blockers.length > 0 && <div role="alert" className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm">
         <h3 className="mb-2 font-medium">Resolve these page problems before marking</h3>

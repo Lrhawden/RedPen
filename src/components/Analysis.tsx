@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileText, Save } from "lucide-react";
+import { Download, FileText, Save, Loader2 } from "lucide-react";
+import { useTabTask } from "@/hooks/use-tab-work";
+import { startTabWork } from "@/lib/tab-work";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -119,9 +121,13 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
   const [perStudent, setPerStudent] = useState("combined");
   const [feedbackOnly, setFeedbackOnly] = useState(false);
   const [attach, setAttach] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
+  // The PDFs are built in this tab, a paper at a time; the state is kept outside this component (tab-work.ts).
+  const taskId = `download:${assessmentId}`;
+  const busy = useTabTask(taskId)?.detail ?? null;
   async function make() {
-    setBusy("Loading scripts…");
+    if (busy) return;
+    const task = startTabWork(taskId, version === "concise" ? "Making the student sheets" : "Making the marked papers", "Loading the papers…");
+    const setBusy = (message: string) => { const n = /(\d+) of (\d+)/.exec(message); task.report(message, n ? Number(n[1]) - 1 : null, n ? Number(n[2]) : null); };
     try {
       const m = await import("@/lib/marked-papers.browser");
       const { download, downloadZip } = await import("@/lib/printables.browser");
@@ -139,11 +145,12 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       if (out.combined) download(`${fname} marked papers.pdf`, out.combined);
       else await downloadZip(`${fname} marked papers.zip`, out.perStudent);
     } catch { toast.error("Couldn't make the marked papers."); }
-    finally { setBusy(null); }
+    finally { task.end(); }
   }
   // The class report takes its "what went wrong" and "teach" wording from the examiner report, when one has been written.
   async function classReport() {
-    setBusy("Making the class report…");
+    if (busy) return;
+    const task = startTabWork(taskId, "Making the class report", "Loading the papers…");
     try {
       const m = await import("@/lib/marked-papers.browser");
       const [{ conciseReport }, { download }, { readReport }] = await Promise.all([import("@/lib/concise.browser"), import("@/lib/printables.browser"), import("@/lib/examiner-report")]);
@@ -155,7 +162,7 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       const author = await m.loadAuthor().catch(() => "");
       download(`${fname} class report.pdf`, await conciseReport({ title, className, questions, author }, scripts, words, report?.next_steps ?? []));
     } catch { toast.error("Couldn't make the class report."); }
-    finally { setBusy(null); }
+    finally { task.end(); }
   }
   return (
     <section className="grid gap-3 rounded-lg border bg-card p-4">
@@ -177,7 +184,7 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button onClick={make} disabled={!!busy}><FileText className="h-4 w-4" />{busy ?? (version === "concise" ? "Download student sheets" : "Download marked papers")}</Button>
+        <Button onClick={make} disabled={!!busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}{busy ?? (version === "concise" ? "Download student sheets" : "Download marked papers")}</Button>
         <Button variant="outline" onClick={classReport} disabled={!!busy} title="The whole class on one grid, then the questions to go over and who lost marks on them. Names are worked out in your browser and are not sent anywhere.">Download class report</Button>
       </div>
     </section>
