@@ -52,8 +52,8 @@ function Landing() {
       <main>
         <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 pb-16 pt-8 sm:px-6 md:grid-cols-[1.1fr_1fr] md:pb-20 md:pt-16">
           <div>
-            <h1 className="font-display text-5xl font-medium leading-[1.08] tracking-tight sm:text-6xl lg:text-7xl">
-              Set the test.<br />Scan the pile.<br />Get it back <span className="text-mark italic">marked.</span>
+            <h1 className="font-display text-[2.6rem] font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.4rem]">
+              Set the test.<br />Scan the pile.<br />Get it back <span className="text-mark">marked.</span>
             </h1>
             <p className="mt-8 max-w-lg text-lg leading-relaxed text-muted-foreground">
               Then <span className="font-medium text-foreground">detailed feedback</span> that shows every student what to fix, and every teacher what to teach next.

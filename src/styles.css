@@ -70,8 +70,8 @@
 
 :root {
   --radius: 0.5rem;
-  --font-display-family: "Newsreader", Georgia, serif;
-  --font-sans-family: "IBM Plex Sans", system-ui, sans-serif;
+  --font-display-family: "Lexend", system-ui, sans-serif;
+  --font-sans-family: "Lexend", system-ui, sans-serif;
   --background: oklch(0.975 0.008 85);
   --foreground: oklch(0.24 0.03 230);
   --card: oklch(0.993 0.004 85);
