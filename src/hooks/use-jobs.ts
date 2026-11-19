@@ -13,12 +13,17 @@ export function useJobs({ paperId, scriptId }: { paperId?: string; scriptId?: st
     queryKey: key,
     queryFn: async () => {
       let q = supabase.from("ai_jobs").select("*").order("created_at", { ascending: false }).limit(20);
-      if (paperId) q = q.eq("paper_id", paperId);
+      // A paper's own jobs are the ones that set it up. Its scripts' reading and marking jobs carry its id too,
+      // and a class being marked would push the set-up jobs off the end of this short list.
+      if (paperId) q = scriptId ? q.eq("paper_id", paperId) : q.eq("paper_id", paperId).is("script_id", null);
       if (scriptId) q = q.eq("script_id", scriptId);
       const { data, error } = await q;
       if (error) throw error;
       return data;
     },
+    // Fetched again every few seconds while a job is waiting or running, so the page is seen to move
+    // whether or not the live connection to the database is working.
+    refetchInterval: (q) => ((q.state.data ?? []).some((j) => j.status === "queued" || j.status === "running") ? 4000 : false),
   });
 
   useEffect(() => {

@@ -7,6 +7,10 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { Logo } from "@/components/Logo";
 import { supabase } from "@/integrations/supabase/client";
 import type { Profile } from "@/lib/data";
+import { TabWorkBar } from "@/components/TabWorkBar";
+import { useKeepWorking } from "@/hooks/use-keep-working";
+import { useTabTasks } from "@/hooks/use-tab-work";
+import { leaveWarning } from "@/lib/tab-work";
 
 const NAV = [
   { to: "/dashboard", label: "Dashboard" },
@@ -24,8 +28,14 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const nav = profile.is_admin ? [...NAV, { to: "/admin", label: "Admin" } as const] : NAV;
+  // Work running in this tab (uploads, sorting, confirming, building PDFs): the browser warns before the tab is
+  // closed or refreshed for as long as any of it runs, wherever in the app the teacher is.
+  const working = useTabTasks();
+  useKeepWorking(working.length > 0);
 
   async function signOut() {
+    // Signing out ends the session the running work is using.
+    if (working.length && !window.confirm(`${leaveWarning(working)}\n\nSign out anyway?`)) return;
     await qc.cancelQueries();
     qc.clear();
     await supabase.auth.signOut();
@@ -62,7 +72,8 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
           </Sheet>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">{children}</main>
+      <main className={`mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10 ${working.length ? "pb-32 sm:pb-32" : ""}`}>{children}</main>
+      <TabWorkBar tasks={working} />
     </div>
   );
 }

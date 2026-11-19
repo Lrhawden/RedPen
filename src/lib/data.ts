@@ -225,18 +225,32 @@ export const scriptsQuery = (assessmentId: string) =>
     },
   });
 
-export const readingJobsQuery = (assessmentId: string) =>
+/** Every paper's status, for the line beside each assessment in the list (listStatus, marking-progress.ts). */
+export const scriptStatusesQuery = queryOptions({
+  queryKey: ["script-statuses"],
+  queryFn: async () => {
+    const { data, error } = await supabase.from("scripts").select("id, assessment_id, status, needs_review_count").limit(5000);
+    if (error) throw error;
+    return data;
+  },
+});
+
+/**
+ * Every reading and marking job of a class's papers, newest first: what the progress panel and the list of
+ * papers are worked out from (marking-progress.ts). Refreshed every few seconds only while the class is
+ * being worked on; whoever uses it says so with refetchInterval.
+ */
+export const classJobsQuery = (assessmentId: string) =>
   queryOptions({
-    queryKey: ["reading-jobs", assessmentId],
+    queryKey: ["class-jobs", assessmentId],
     queryFn: async () => {
       const { data: scripts, error: scriptError } = await supabase.from("scripts").select("id").eq("assessment_id", assessmentId);
       if (scriptError) throw scriptError;
       const ids = (scripts ?? []).map((s) => s.id);
       if (!ids.length) return [];
-      const { data, error } = await supabase.from("ai_jobs").select("script_id, status, updated_at, locked_at, run_after")
-        .eq("kind", "read_page").in("script_id", ids);
+      const { data, error } = await supabase.from("ai_jobs").select("script_id, kind, status, created_at, updated_at, locked_at, run_after, attempts")
+        .in("script_id", ids).order("updated_at", { ascending: false }).limit(3000);
       if (error) throw error;
       return data;
     },
-    refetchInterval: 15_000,
   });

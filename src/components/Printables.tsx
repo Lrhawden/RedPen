@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { studentCodes } from "@/lib/anonymity";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileDown, Loader2 } from "lucide-react";
+import { startTabWork } from "@/lib/tab-work";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -69,6 +70,8 @@ export function Printables({ assessmentId, title, className, paper, students, qu
   async function run(kind: "cover" | "papers" | "booklet" | "preview") {
     if (!students.length) { toast.error("This class has no students."); return; }
     setBusy(kind);
+    // A class's print file is built in this tab and can take a minute; the one-page preview is quick and is not announced.
+    const task = kind === "preview" ? null : startTabWork(`print:${assessmentId}`, "Making the print file", `${students.length} student${students.length === 1 ? "" : "s"}`);
     try {
       const m = await import("@/lib/printables.browser");
       const base = (title || "assessment").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_");
@@ -95,9 +98,10 @@ export function Printables({ assessmentId, title, className, paper, students, qu
         m.download(printRoomFileName(`${base}-${suffix}`, students.length, file.pages, opt), file.bytes);
         setLastInstructions(printInstructions(students.length, file.pages, opt));
       } else await m.downloadZip(`${base}-${suffix}.zip`, out.perStudent);
+      if (task) toast.success("The print file is in your downloads.");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't create the PDF.");
-    } finally { setBusy(null); }
+    } finally { setBusy(null); task?.end(); }
   }
 
   const btn = (k: "cover" | "papers" | "booklet", label: string) => (

@@ -2,19 +2,19 @@ import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ChevronRight, MoreHorizontal, Play, RotateCcw } from "lucide-react";
+import { ChevronRight, Loader2, MoreHorizontal, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { supabase } from "@/integrations/supabase/client";
-import { readingJobsQuery, RIGOUR_OPTIONS, scriptsQuery, type Student } from "@/lib/data";
+import { classJobsQuery, RIGOUR_OPTIONS, scriptsQuery, type Student } from "@/lib/data";
 import { readingProgress } from "@/lib/reading-progress";
 import { kickWorker, remarkScript, retryScript } from "@/lib/jobs.functions";
 import { estimateRequests } from "@/lib/resolveMarks";
 
-export const SCRIPT_LABEL: Record<string, string> = { pending: "Waiting", reading: "Reading handwriting", marking: "Marking", refereeing: "Settling disagreements", feedback: "Writing feedback", marked: "Marked", reviewed: "Reviewed", error: "Problem", stuck: "Stuck — contact admin" };
+export const SCRIPT_LABEL: Record<string, string> = { pending: "Waiting its turn", reading: "Reading handwriting", marking: "Marking", refereeing: "Settling disagreements", feedback: "Writing feedback", marked: "Marked", reviewed: "Reviewed", error: "Problem", stuck: "Stuck — contact admin" };
 const BUSY = ["pending", "reading", "marking", "refereeing", "feedback"];
 
 interface Props { assessmentId: string; classId: string; students: Student[]; rigour: string; board: string; maxMarks: number; pagesPerScript: number }
@@ -25,7 +25,7 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, max
   const kick = useServerFn(kickWorker);
   const remark = useServerFn(remarkScript);
   const { data: scripts = [] } = useQuery(scriptsQuery(assessmentId));
-  const { data: readingJobs = [] } = useQuery(readingJobsQuery(assessmentId));
+  const { data: classJobs = [] } = useQuery(classJobsQuery(assessmentId));
   const [shown, setShown] = useState(50);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -45,51 +45,35 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, max
     try { await remark({ data: { scriptId, mode } }); void kick().catch(() => {}); refresh(); toast.success("Re-marking started."); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't re-mark."); }
   };
-  const resume = async () => {
-    try {
-      await Promise.all(scripts.filter((s) => s.status === "error").map((s) => retry({ data: { scriptId: s.id } })));
-      void kick().catch(() => {}); refresh(); toast.success("Marking resumed.");
-    } catch { toast.error("Couldn't resume marking."); }
-  };
-
   if (!scripts.length) return <EmptyState title="No scripts yet" body="Upload scans and confirm the split to start." />;
   const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown student"; };
-  const counts = scripts.reduce<Record<string, number>>((m, s) => ({ ...m, [s.status ?? "pending"]: (m[s.status ?? "pending"] ?? 0) + 1 }), {});
-  const anyBusy = scripts.some((s) => BUSY.includes(s.status ?? ""));
-  const anyError = !!counts["error"];
   const rigourLabel = RIGOUR_OPTIONS.find((r) => r.value === rigour)?.label ?? rigour;
   const sorted = [...scripts].sort((a, b) => (b.needs_review_count ?? 0) - (a.needs_review_count ?? 0) || name(a.student_id).localeCompare(name(b.student_id)));
 
   return (
     <div className="grid gap-4">
-      <section className="grid gap-3 rounded-lg border bg-card p-4">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <span>{rigourLabel} · {board}</span>
-          <Link to="/classes/$classId" params={{ classId }} className="text-primary underline-offset-4 hover:underline">change</Link>
-          <span className="text-muted-foreground">About {estimateRequests(pagesPerScript, scripts.length)} AI requests for {scripts.length} scripts</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {Object.entries(counts).map(([k, n]) => <Badge key={k} variant={k === "error" || k === "stuck" ? "destructive" : "secondary"}>{SCRIPT_LABEL[k] ?? k}: {n}</Badge>)}
-          {(anyError || anyBusy) && (
-            <Button size="sm" className="ml-auto" onClick={resume}><Play className="h-4 w-4" />{anyError ? "Resume" : "Mark all"}</Button>
-          )}
-        </div>
+      <section className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-card p-4 text-sm">
+        <span>{rigourLabel} · {board}</span>
+        <Link to="/classes/$classId" params={{ classId }} className="text-primary underline-offset-4 hover:underline">change</Link>
+        <span className="text-muted-foreground">About {estimateRequests(pagesPerScript, scripts.length)} AI requests for {scripts.length} papers</span>
       </section>
       <div className="grid gap-2">
         {sorted.slice(0, shown).map((s) => {
           const done = s.status === "marked" || s.status === "reviewed";
-          const reading = s.status === "reading" ? readingProgress(readingJobs, s.id, now) : null;
+          // Only the pages of this paper's present run: one being read again keeps its earlier jobs.
+          const reading = s.status === "reading" ? readingProgress(classJobs.filter((j) => j.kind === "read_page" && Date.parse(j.created_at) >= Date.parse(s.run_started_at)), s.id, now) : null;
+          const busy = BUSY.includes(s.status ?? "pending");
           return (
             <div key={s.id} className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
               {done ? (
                 <Link to="/assessments/$assessmentId/scripts/$scriptId" params={{ assessmentId, scriptId: s.id }} className="flex items-center gap-1 font-medium hover:underline">{name(s.student_id)}<ChevronRight className="h-4 w-4" /></Link>
               ) : <span className="font-medium">{name(s.student_id)}</span>}
-              <Badge variant={s.status === "error" || s.status === "stuck" ? "destructive" : "secondary"}>{SCRIPT_LABEL[s.status ?? "pending"] ?? s.status}</Badge>
-              {reading && !reading.stalled && reading.total > 0 && <span className="text-sm text-muted-foreground">Reading page {reading.page} of {reading.total}</span>}
+              <Badge variant={s.status === "error" || s.status === "stuck" ? "destructive" : "secondary"} className="gap-1.5">{busy && s.status !== "pending" && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}{SCRIPT_LABEL[s.status ?? "pending"] ?? s.status}</Badge>
+              {reading && !reading.stalled && reading.total > 0 && <span className="text-sm text-muted-foreground">Page {reading.page} of {reading.total}</span>}
               {reading?.stalled && <>
-                <span className="text-sm text-muted-foreground">Waiting for the marking service</span>
+                <span className="text-sm text-muted-foreground">No page read for three minutes</span>
                 <Button size="sm" variant="outline" onClick={async () => {
-                  try { await kick(); toast.success("Nudge sent to the marking service."); }
+                  try { await kick(); toast.success("Nudge sent to the marking service. This paper should start moving within a minute."); }
                   catch { toast.error("Couldn't nudge the marking service."); }
                 }}>Nudge</Button>
               </>}
