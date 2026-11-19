@@ -45,7 +45,7 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, max
     try { await remark({ data: { scriptId, mode } }); void kick().catch(() => {}); refresh(); toast.success("Re-marking started."); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't re-mark."); }
   };
-  if (!scripts.length) return <EmptyState title="No scripts yet" body="Upload scans and confirm the split to start." />;
+  if (!scripts.length) return <EmptyState image="scan" title="No scripts yet" body="Upload scans and confirm the split to start." />;
   const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown student"; };
   const rigourLabel = RIGOUR_OPTIONS.find((r) => r.value === rigour)?.label ?? rigour;
   const sorted = [...scripts].sort((a, b) => (b.needs_review_count ?? 0) - (a.needs_review_count ?? 0) || name(a.student_id).localeCompare(name(b.student_id)));

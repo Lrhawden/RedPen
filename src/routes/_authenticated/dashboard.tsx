@@ -1,3 +1,4 @@
+import { ILLUSTRATIONS } from "@/lib/illustrations";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { NewScanBanner, useBatchesRealtime } from "@/components/EmailScans";
@@ -24,13 +25,16 @@ function Dashboard() {
   } });
   const first = profile.full_name?.split(" ")[0];
   const steps = [
-    { done: classes.length > 0, title: "Add a class", body: "Create a class and add your students.", to: "/classes" as const },
-    { done: false, title: "Add a paper", body: "Upload the question paper and mark scheme.", to: "/papers" as const },
-    { done: false, title: "Set an assessment", body: "Link a class to a paper and scan their scripts.", to: "/assessments" as const },
+    { done: classes.length > 0, title: "Add a class", body: "Create a class and add your students.", to: "/classes" as const, image: ILLUSTRATIONS.classList },
+    { done: false, title: "Add a paper", body: "Upload the question paper and mark scheme.", to: "/papers" as const, image: ILLUSTRATIONS.addTest },
+    { done: false, title: "Set an assessment", body: "Link a class to a paper and scan their scripts.", to: "/assessments" as const, image: ILLUSTRATIONS.print },
   ];
   return (
     <>
-      <PageHeader title={`Hello${first ? `, ${first}` : ""}`} description={profile.school_name ?? undefined} />
+      <div className="flex items-center gap-5">
+        <img src={ILLUSTRATIONS.welcome} alt="" className="hidden h-24 w-24 shrink-0 rounded-2xl sm:block" />
+        <div className="flex-1"><PageHeader title={`Hello${first ? `, ${first}` : ""}`} description={profile.school_name ?? undefined} /></div>
+      </div>
       {emailed.length > 0 && (
         <div className="mb-6 grid gap-2">
           {emailed.map((b) => (
@@ -46,6 +50,7 @@ function Dashboard() {
       <ol className="grid gap-3">
         {steps.map((s, i) => (
           <li key={s.title} className="paper flex items-center gap-4 p-4">
+            <img src={s.image} alt="" className="h-16 w-16 shrink-0 rounded-xl" />
             <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full font-display ${s.done ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>{s.done ? "✓" : i + 1}</span>
             <div className="flex-1"><p className="font-medium">{s.title}</p><p className="text-sm text-muted-foreground">{s.body}</p></div>
             {!s.done && <Button asChild variant="outline" size="sm"><Link to={s.to}>Open</Link></Button>}

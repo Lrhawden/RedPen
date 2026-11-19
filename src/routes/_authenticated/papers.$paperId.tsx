@@ -38,7 +38,7 @@ export const Route = createFileRoute("/_authenticated/papers/$paperId")({
       context.queryClient.ensureQueryData(pagesQuery(params.paperId)),
     ]);
   },
-  notFoundComponent: () => <EmptyState title="Paper not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/papers">Back to papers</Link></Button>} />,
+  notFoundComponent: () => <EmptyState image="notFound" title="Paper not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/papers">Back to papers</Link></Button>} />,
   component: PaperDetail,
 });
 

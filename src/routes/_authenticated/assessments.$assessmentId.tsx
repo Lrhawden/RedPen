@@ -50,7 +50,7 @@ export const Route = createFileRoute("/_authenticated/assessments/$assessmentId"
     ...(["scans", "mark", "analysis"].includes(s["tab"] as string) ? { tab: s["tab"] as "scans" | "mark" | "analysis" } : {}),
     ...(typeof s["process"] === "string" ? { process: s["process"] } : {}),
   }),
-  notFoundComponent: () => <EmptyState title="Assessment not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/assessments">Back to assessments</Link></Button>} />,
+  notFoundComponent: () => <EmptyState image="notFound" title="Assessment not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/assessments">Back to assessments</Link></Button>} />,
   component: AssessmentPage,
 });
 

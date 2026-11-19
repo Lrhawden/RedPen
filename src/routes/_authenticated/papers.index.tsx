@@ -50,7 +50,7 @@ function Papers() {
     <>
       <PageHeader title="Papers" action={papers.length ? add : undefined} />
       {papers.length === 0 ? (
-        <EmptyState title="No papers yet" body="Add a paper, upload its mark scheme (and ideally the question paper), and Test-Marking will list every question for you to check." action={add} />
+        <EmptyState image="addTest" title="No papers yet" body="Add a paper, upload its mark scheme (and ideally the question paper), and Test-Marking will list every question for you to check." action={add} />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {papers.map((p) => (

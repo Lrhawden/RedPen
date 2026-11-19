@@ -58,7 +58,7 @@ export function Analysis({ assessmentId, feedbackParts, title, className, rigour
   if (!marked.length) return (
     <div className="grid gap-6">
       {!pilotMode && hasPilot && <PilotReport assessmentId={assessmentId} answers={answers} students={students} questions={questions} />}
-      <EmptyState title="Nothing to analyse yet" body="Class analysis will appear once scripts are marked." />
+      <EmptyState image="feedback" title="Nothing to analyse yet" body="Class analysis will appear once scripts are marked." />
     </div>
   );
   const an = buildAnalysis(students, questions, marked, rigour, threshold);

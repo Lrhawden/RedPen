@@ -39,7 +39,7 @@ export const Route = createFileRoute("/_authenticated/assessments/$assessmentId_
     if (!r.script || r.script.assessment_id !== a.id) throw notFound();
   },
   validateSearch: (s: Record<string, unknown>): { q?: string } => (typeof s["q"] === "string" ? { q: s["q"] } : {}),
-  notFoundComponent: () => <EmptyState title="Script not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/assessments">Back to assessments</Link></Button>} />,
+  notFoundComponent: () => <EmptyState image="notFound" title="Script not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/assessments">Back to assessments</Link></Button>} />,
   component: ReviewPage,
 });
 
@@ -173,7 +173,7 @@ function ReviewPage() {
           onSave={saveAnswer} onMark={(n) => setMark(cur, n)}
           onPrev={idx > 0 ? () => step(-1) : undefined} onNext={idx < list.length - 1 ? () => step(1) : undefined} />
       ) : (
-        <EmptyState title="Nothing needs checking" body="Switch to All to look through every answer." />
+        <EmptyState image="done" title="Nothing needs checking" body="Switch to All to look through every answer." />
       )}
       {cur && lastSet?.answerId === cur.ans.id && <div className="mt-3"><SimilarAnswers answerId={lastSet.answerId} marks={lastSet.marks} maxMarks={cur.q.max_marks} /></div>}
 

@@ -34,7 +34,7 @@ function AssessmentsPage() {
     <>
       <PageHeader title="Assessments" description="Link a class to a paper, print sheets and upload scans." action={<Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" />New assessment</Button>} />
       {list.length === 0 ? (
-        <EmptyState title="No assessments yet" body="Choose a class and a ready paper to get started." action={<Button onClick={() => setOpen(true)}>New assessment</Button>} />
+        <EmptyState image="print" title="No assessments yet" body="Choose a class and a ready paper to get started." action={<Button onClick={() => setOpen(true)}>New assessment</Button>} />
       ) : (
         <div className="grid gap-3">
           {list.map((a) => (

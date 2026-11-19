@@ -21,7 +21,7 @@ function Classes() {
     <>
       <PageHeader title="Classes" action={classes.length > 0 ? add : undefined} />
       {classes.length === 0 ? (
-        <EmptyState title="No classes yet" body="Create your first class, then add students by typing them in or pasting a list from your MIS." action={add} />
+        <EmptyState image="classList" title="No classes yet" body="Create your first class, then add students by typing them in or pasting a list from your MIS." action={add} />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {classes.map((c) => (

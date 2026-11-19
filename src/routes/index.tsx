@@ -24,14 +24,14 @@ export const Route = createFileRoute("/")({
   component: Landing,
 });
 
-/** The six steps, told in pictures (made in Canva, public/landing) with a few words each. */
+/** The six steps, told in pictures (made in Canva, public/illustrations) with a few words each. */
 const STEPS = [
-  { img: "/landing/step-1.webp", label: "Add a test" },
-  { img: "/landing/step-2.webp", label: "Add the mark scheme" },
-  { img: "/landing/step-3.webp", label: "Add your class list" },
-  { img: "/landing/step-4.webp", label: "Print personalised papers" },
-  { img: "/landing/step-5.webp", label: "Do the test, scan the pile" },
-  { img: "/landing/step-6.webp", label: "Feedback for students and teacher" },
+  { img: "/illustrations/add-test.webp", label: "Add a test" },
+  { img: "/illustrations/mark-scheme.webp", label: "Add the mark scheme" },
+  { img: "/illustrations/class-list.webp", label: "Add your class list" },
+  { img: "/illustrations/print.webp", label: "Print personalised papers" },
+  { img: "/illustrations/scan.webp", label: "Do the test, scan the pile" },
+  { img: "/illustrations/feedback.webp", label: "Feedback for students and teacher" },
 ];
 
 const TRUST = [
@@ -63,7 +63,7 @@ function Landing() {
               <Button asChild size="lg" variant="outline"><a href="#feedback">See the feedback <ChevronRight className="h-4 w-4" /></a></Button>
             </div>
           </div>
-          <img src="/landing/step-6.webp" alt="A student holding a marked test beside a teacher reading a class report" className="mx-auto hidden w-full max-w-lg rounded-3xl md:block" />
+          <img src="/illustrations/feedback.webp" alt="A student holding a marked test beside a teacher reading a class report" className="mx-auto hidden w-full max-w-lg rounded-3xl md:block" />
         </section>
 
         <section id="how" className="mx-auto max-w-7xl scroll-mt-6 px-4 pb-20 sm:px-6">

@@ -23,7 +23,7 @@ export const Route = createFileRoute("/_authenticated/classes/$classId")({
     if (!c) throw notFound();
     await context.queryClient.ensureQueryData(studentsQuery(params.classId));
   },
-  notFoundComponent: () => <EmptyState title="Class not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/classes">Back to classes</Link></Button>} />,
+  notFoundComponent: () => <EmptyState image="notFound" title="Class not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/classes">Back to classes</Link></Button>} />,
   component: ClassDetail,
 });
 
@@ -88,6 +88,7 @@ function ClassDetail() {
       </div>
       {students.length === 0 ? (
         <EmptyState
+          image="classList"
           title="No students yet"
           body="Paste a list from your MIS or a spreadsheet, or add students one at a time."
           action={<div className="flex flex-wrap justify-center gap-2"><Button onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" />Paste or upload a list</Button><Button variant="outline" onClick={() => { setEditing(null); setStudentOpen(true); }}>Add one student</Button></div>}
