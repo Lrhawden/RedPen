@@ -9,6 +9,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useServerFn } from "@tanstack/react-start";
+import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
+import { SUPPORT_LEVELS, missingExplainers, type Support } from "@/lib/concise";
 import { supabase } from "@/integrations/supabase/client";
 import { analysisCsv, buildAnalysis, marksCsv, type AQuestion, type AStudent } from "@/lib/analysis";
 import { pilotRunStats, pilotStats, type PilotStats } from "@/lib/pilot";
@@ -117,6 +121,9 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
   const [version, setVersion] = useState("concise");
   const [classAverage, setClassAverage] = useState(true);
   const [tryAgain, setTryAgain] = useState(true);
+  const [support, setSupport] = useState<Support>("none");
+  const enqueue = useServerFn(enqueuePaperJob);
+  const kick = useServerFn(kickWorker);
   const [perStudent, setPerStudent] = useState("combined");
   const [feedbackOnly, setFeedbackOnly] = useState(false);
   const [attach, setAttach] = useState(false);
@@ -130,9 +137,18 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       if (!scripts.length) { toast.error("No marked scripts yet."); return; }
       const author = await m.loadAuthor().catch(() => "");
       if (version === "concise") {
-        const { conciseSheets, loadRetry } = await import("@/lib/concise.browser");
+        const { conciseSheets, loadRetry, tryAgainPlans } = await import("@/lib/concise.browser");
         const retry = tryAgain ? await loadRetry(questions) : undefined;
-        const sheets = await conciseSheets({ title, className, questions, author }, scripts, { showClassAverage: classAverage, tryAgain }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`), retry);
+        // The breakdowns as stored now: this page's copy may be from before the explainers were written.
+        const qs = retry ? questions.map((q) => ({ ...q, breakdown: retry.breakdown.get(q.id) ?? q.breakdown })) : questions;
+        const opt = { showClassAverage: classAverage, tryAgain, support };
+        if (retry?.paperId) {
+          // The explainers and sentence starters are written once for the paper, the first time they are needed.
+          const plans = await tryAgainPlans({ title, className, questions: qs, author }, scripts, opt);
+          const missing = missingExplainers([...plans.values()].flatMap((p) => [...p.items.map((i) => i.id), ...(p.test ? [p.test.id] : [])]), qs);
+          if (missing.length && await writeExplainers(retry.paperId)) return;
+        }
+        const sheets = await conciseSheets({ title, className, questions: qs, author }, scripts, opt, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`), retry);
         // The answer slips are their own file, printed and cut up separately; in a ZIP they go in with the sheets.
         if (sheets.combined) {
           download(`${fname} student sheets.pdf`, sheets.combined);
@@ -146,6 +162,24 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
     } catch { toast.error("Couldn't make the marked papers."); }
     finally { setBusy(null); }
   }
+  /**
+   * Queues the paper's explainers and returns true, so the download waits for them; returns false once a run
+   * has just finished without them (a question it missed), so the sheets are made with what there is.
+   */
+  async function writeExplainers(paperId: string): Promise<boolean> {
+    const { data: jobs } = await supabase.from("ai_jobs").select("status, updated_at").eq("paper_id", paperId).eq("kind", "write_breakdown").order("created_at", { ascending: false }).limit(1);
+    const last = jobs?.[0];
+    if (last && (last.status === "queued" || last.status === "running")) {
+      toast.info("The explainers for this paper are still being written. Download again in a minute.");
+      return true;
+    }
+    if (last?.status === "done" && Date.now() - new Date(last.updated_at).getTime() < 10 * 60_000) return false;
+    await enqueue({ data: { kind: "write_breakdown", paperId, payload: {} } });
+    void kick().catch(() => console.warn("Worker will start on the next scheduled check"));
+    toast.info("Writing the explainers and sentence starters for this paper, once. Download again in a minute or two.");
+    return true;
+  }
+
   // The class report takes its "what went wrong" and "teach" wording from the examiner report, when one has been written.
   async function classReport() {
     setBusy("Making the class report…");
@@ -176,7 +210,14 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       {version === "concise" ? (
         <div className="flex flex-wrap gap-4">
           <div className="flex items-center gap-2"><Checkbox id="mp-avg" checked={classAverage} onCheckedChange={(v) => setClassAverage(!!v)} /><Label htmlFor="mp-avg">Show the class average beside each student's marks</Label></div>
-          <div className="flex items-center gap-2"><Checkbox id="mp-try" checked={tryAgain} onCheckedChange={(v) => setTryAgain(!!v)} /><Label htmlFor="mp-try" title="A second side with the questions to fix cut from the question paper, to answer again, and a separate file of answer slips, one per student, for marking in class.">Add a "Try it again" side and answer slips</Label></div>
+          <div className="flex items-center gap-2"><Checkbox id="mp-try" checked={tryAgain} onCheckedChange={(v) => setTryAgain(!!v)} /><Label htmlFor="mp-try" title="A second side with three short questions and explainers, leading into one question from the test printed word for word, and a separate file of answer slips, one per student, for marking in class.">Add a "Try it again" side and answer slips</Label></div>
+          {tryAgain && (
+            <div className="flex items-center gap-2"><Label htmlFor="mp-support">Support</Label>
+              <Select value={support} onValueChange={(v) => setSupport(v as Support)}>
+                <SelectTrigger id="mp-support" className="h-8 w-64" title="For lower sets: key words under the test question; then its sentence starter too; full support adds starters on the short questions and a box of key words to tick off."><SelectValue /></SelectTrigger>
+                <SelectContent>{SUPPORT_LEVELS.map((l) => <SelectItem key={l.value} value={l.value}>{l.label}</SelectItem>)}</SelectContent>
+              </Select></div>
+          )}
         </div>
       ) : (
         <div className="flex flex-wrap gap-4">

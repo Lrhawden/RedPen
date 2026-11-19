@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classSummary, clipped, rag, share, skillOf, studentSummary, type CAnswer, type CQuestion, type CScript } from "./concise";
+import { classSummary, clipped, missingExplainers, rag, share, skillOf, studentSummary, tryAgainPlan, type CAnswer, type CQuestion, type CScript } from "./concise";
 
 const q = (number: string, max_marks: number, topic: string, question_text = "State the answer.", type = "short", breakdown?: unknown): CQuestion => ({ id: number, number, max_marks, topic, type, question_text, breakdown });
 const a = (question_id: string, marks: number, extra: Partial<CAnswer> = {}): CAnswer => ({ question_id, marks, teacher_marks: null, feedback: "", keyword: "", ...extra });
@@ -113,5 +113,49 @@ describe("clipped", () => {
   });
   it("cuts a single long word", () => {
     expect(clipped("Photosynthesis", 6, w)).toBe("Photo…");
+  });
+});
+
+describe("tryAgainPlan", () => {
+  const bd = (n: string, extra: Record<string, unknown> = {}) => ({ steps: [], model_answer: "", mistake: "", practice_question: `Practise ${n}`, practice_answer: `Answer ${n}`, explainer: `Short ${n}`, explainer_deep: `Deep ${n}`, practice_starter: `Start ${n}...`, question_starter: `Begin ${n}...`, key_words: [`kw${n}`], ...extra });
+  const qs = [
+    q("1", 2, "A", "x", "short", bd("1")),
+    q("2", 3, "B", "x", "short", bd("2")),
+    q("3", 6, "C", "x", "extended", bd("3")),
+    q("4", 1, "D", "x", "short", bd("4")),
+    q("5", 2, "E", "x", "short"),
+  ];
+  const fb = { feedback: "Do this." };
+  const amy: CScript = { name: "Amy", answers: [a("1", 1, fb), a("2", 1, fb), a("3", 2, fb), a("4", 1), a("5", 2)] };
+  const bo: CScript = { name: "Bo", answers: [a("1", 2), a("2", 3), a("3", 6), a("4", 0, fb), a("5", 2)] };
+  const cy: CScript = { name: "Cy", answers: [a("1", 2), a("2", 3), a("3", 6), a("4", 1), a("5", 2)] };
+  const all = [amy, bo, cy];
+  const plan = (s: CScript) => tryAgainPlan(s, qs, all, studentSummary(s, qs, all).fixes);
+
+  it("reprints the fix with most marks lost, its practice question last with the deep explainer", () => {
+    const p = plan(amy);
+    expect(p.test).toMatchObject({ id: "3", mark: 2, max: 6, starter: "Begin 3...", keyWords: ["kw3"] });
+    expect(p.items.map((i) => [i.number, i.deep, i.stretch])).toEqual([["1", false, false], ["2", false, false], ["3", true, false]]);
+    expect(p.items[2]!.explainer).toBe("Deep 3");
+    expect(p.items[0]!.explainer).toBe("Short 1");
+  });
+  it("tops up with the questions the class found hardest", () => {
+    const p = plan(bo);
+    expect(p.test!.id).toBe("4");
+    expect(p.items.map((i) => [i.number, i.stretch])).toEqual([["3", true], ["2", true], ["4", false]]);
+  });
+  it("gives a full-marks student stretch questions and the hardest question", () => {
+    const p = plan(cy);
+    expect(p.items).toHaveLength(3);
+    expect(p.items.every((i) => i.stretch)).toBe(true);
+    expect(p.test!.id).toBe(p.items[2]!.id);
+  });
+  it("skips questions with no practice question and collects a key word bank", () => {
+    expect(plan(amy).items.some((i) => i.id === "5")).toBe(false);
+    expect(plan(amy).keyWords).toEqual(["kw3", "kw1", "kw2"]);
+  });
+  it("names the questions still missing explainers", () => {
+    const old = [...qs.slice(0, 4), q("5", 2, "E", "x", "short", { steps: [], model_answer: "", mistake: "", practice_question: "P", practice_answer: "" })];
+    expect(missingExplainers(["1", "5"], old)).toEqual(["5"]);
   });
 });

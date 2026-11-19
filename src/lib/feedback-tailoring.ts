@@ -99,6 +99,14 @@ export const breakdownSchema = z.object({
   mistake: z.string().default(""),
   practice_question: z.string().default(""),
   practice_answer: z.string().default(""),
+  /** For the "Try it again" side: the idea behind the question in two or three sentences, and in more depth. */
+  explainer: z.string().default(""),
+  explainer_deep: z.string().default(""),
+  /** Sentence starters, for classes given support: one for the practice question and one for the question itself. */
+  practice_starter: z.string().default(""),
+  question_starter: z.string().default(""),
+  /** Key words a full-mark answer uses. */
+  key_words: z.array(z.string()).default([]),
   /** Set once the teacher changes it, so writing the breakdowns again leaves it alone. */
   edited: z.boolean().default(false),
 });
@@ -110,6 +118,9 @@ export function readBreakdown(value: unknown): Breakdown | null {
   const parsed = breakdownSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
+
+/** Whether a breakdown has the "Try it again" explainers (breakdowns written before them do not). */
+export const hasExplainers = (b: Breakdown | null): boolean => !!b?.explainer.trim();
 
 /** Whether a question still needs a breakdown written for the parts asked for. */
 export function needsBreakdown(value: unknown, parts: readonly FeedbackPart[]): boolean {
