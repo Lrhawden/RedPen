@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BODY_PT, BOTTOM, CONTENT_W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_Y, LINE_H, MARGIN, PAGE_H, TOP, fitHandwriting, fitImage, flowGroups, handwritingLineHeight, HANDWRITING_LINE_MM, rowInk, isExtendedAnswer, keywordLine, needsNewPage, printedQuestionText, questionGroups } from "./marked-papers-layout";
+import { actOnFeedbackRows, dottedLine, EBI_TARGET, BODY_PT, BOTTOM, CONTENT_W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_Y, LINE_H, MARGIN, PAGE_H, TOP, fitHandwriting, fitImage, flowGroups, handwritingLineHeight, HANDWRITING_LINE_MM, rowInk, isExtendedAnswer, keywordLine, needsNewPage, printedQuestionText, questionGroups } from "./marked-papers-layout";
 
 describe("which answers are extended", () => {
   it("counts a question typed as extended, whatever its marks", () => expect(isExtendedAnswer({ type: "extended", max_marks: 4 })).toBe(true));
@@ -158,5 +158,24 @@ describe("handwriting printed at the size of the typed feedback", () => {
     const rgba = new Uint8Array(4 * 4 * 2).fill(255);
     rgba.set([0, 0, 0, 255], 0);
     expect(rowInk(rgba, 4, 2)).toEqual([0.25, 0]);
+  });
+});
+
+describe("the Act on your feedback block", () => {
+  it("is left out when there is no retry and no Even better if", () => {
+    expect(actOnFeedbackRows([], false)).toEqual([]);
+  });
+  it("lists each retry with its answer lines, then the target line", () => {
+    const rows = actOnFeedbackRows([{ number: "3(b)", text: "A 12 N force acts 2 m from a pivot. Calculate the moment.", type: "calculation" }, { number: "5", text: "Explain why ice floats.", type: "short" }], true);
+    expect(rows.map((r) => r.kind)).toEqual(["heading", "text", "line", "line", "line", "line", "text", "line", "line", "line", "text", "line"]);
+    expect(rows[1]!.text).toBe("Question 3(b), try this: A 12 N force acts 2 m from a pivot. Calculate the moment.");
+    expect(rows.at(-2)!.text).toBe(EBI_TARGET);
+  });
+  it("still asks for a target when there is no retry", () => {
+    expect(actOnFeedbackRows([{ number: "1", text: "  " }], true).map((r) => r.kind)).toEqual(["heading", "text", "line"]);
+  });
+  it("fills a line with dots", () => {
+    expect(dottedLine(10, 2)).toBe(". . . . .");
+    expect(dottedLine(0, 2)).toBe("");
   });
 });

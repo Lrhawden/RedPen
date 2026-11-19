@@ -19,7 +19,7 @@ Return:
   - check_question: one quick question to ask afterwards that shows whether the misconception has gone (a hinge question: a wrong answer reveals the misconception).
   - check_answer: its answer, briefly.
 - misconceptions: up to six, most widespread first. Each: belief, what students wrongly think, starting "Students think" or "Students believe"; correct, the right idea in one sentence; questions, the numbers where it showed; example, one short typical student answer quoted exactly from the sample answers, or "".
-- exam_technique: up to three points on how marks were thrown away rather than not known (units missed, reading the wrong axis, ticking two boxes, not answering the question asked), only where the reasons or answers show it. [] if none.
+- exam_technique: up to three points on how marks were thrown away rather than not known (units missed, reading the wrong axis, ticking two boxes, not answering the question asked). Where questions have feedback_levels (how many students' feedback was about a knowledge error, "task"; a method error such as a missing unit or step, "process"; or not meeting the command word, "exam_technique"), base these points on the questions with the most process and exam_technique counts and give the number of students, such as "9 students described instead of explaining in 3 and 6". Elsewhere use the reasons and answers, only where they show it. [] if none.
 - questions: for every question, errors: the main reason marks were lost, in at most 15 words, or "" if few were lost; teaching: what to do about it, in at most 15 words, or "".
 Where a question has national_notes (what exam board examiners have reported about students nationally on this topic), mention it only if this class shows the same pattern.
 Write in plain British English for a teacher: short, specific and practical, no padding, no praise words such as "excellent", no markdown. Never invent figures or student answers. Never mention or guess any student's identity.
@@ -46,7 +46,7 @@ export async function examinerReport({ admin, job }: JobContext) {
   // Only marks, readings and markers' reasons are loaded, with the script id to count students: never a name.
   const answers: ReportAnswer[] = [];
   for (let i = 0; i < ids.length; i += 50) {
-    const { data, error } = await admin.from("answers").select("script_id, question_id, marks, exam_marks, teacher_marks, teacher_marks_status, reading_status, transcription, reason").in("script_id", ids.slice(i, i + 50));
+    const { data, error } = await admin.from("answers").select("script_id, question_id, marks, exam_marks, teacher_marks, teacher_marks_status, reading_status, transcription, reason, feedback_level").in("script_id", ids.slice(i, i + 50));
     if (error) throw new Error("Couldn't load the class's answers");
     answers.push(...(data ?? []));
   }

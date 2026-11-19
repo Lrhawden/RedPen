@@ -58,6 +58,10 @@ describe("studentSummary", () => {
     expect(ben.fixes[1]!.practice).toContain("30 N");
     expect(ben.fixes[1]).toMatchObject({ id: "3", practiceAnswer: "15 Nm" });
   });
+  it("prints the student's own retry question in place of the paper's practice question", () => {
+    const ben2 = { ...scripts[1]!, answers: scripts[1]!.answers.map((a) => (a.question_id === "3" ? { ...a, retry: "A 12 N force acts 2 m from a pivot. Calculate the moment." } : a)) };
+    expect(studentSummary(ben2, questions, scripts).fixes[1]!.practice).toBe("A 12 N force acts 2 m from a pivot. Calculate the moment.");
+  });
   it("gives no fix for a question the teacher gave full marks", () => {
     expect(studentSummary(scripts[2]!, questions, scripts).fixes.map((f) => f.number)).toEqual(["1"]);
   });
