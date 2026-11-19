@@ -52,8 +52,12 @@ function stampPage(page: PDFPage, font: PDFFont, corner: StampCorner, text: stri
   page.drawText(label, { x: tx, y: y + size / 2 - 1.5, size: STAMP.nameFontPt, font, color: rgb(0, 0, 0) });
 }
 
-/** `combinedFile` false skips the all-students file, for when the print-room file is built from the per-student ones. */
-export async function coverSheets(ctx: PrintCtx, combinedFile = true): Promise<{ combined: Uint8Array; perStudent: { name: string; bytes: Uint8Array }[] }> {
+/**
+ * `combinedFile` false skips the all-students file, for when the print-room file is built from the per-student ones.
+ * `attached`: the sheet is printed as the front of the student's own set (withCovers), so it says to hand it in
+ * as it is rather than to staple it on.
+ */
+export async function coverSheets(ctx: PrintCtx, combinedFile = true, attached = false): Promise<{ combined: Uint8Array; perStudent: { name: string; bytes: Uint8Array }[] }> {
   const { jsPDF } = await import("jspdf");
   const make = async (list: PrintStudent[]) => {
     const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
@@ -71,7 +75,10 @@ export async function coverSheets(ctx: PrintCtx, combinedFile = true): Promise<{
       const url = await QRCode.toDataURL(coverPayload(ctx.assessmentId, s.id), { errorCorrectionLevel: "M", margin: 4, width: 600 });
       doc.addImage(url, "PNG", 65, 85, 80, 80); // 80 mm incl. quiet zone ≈ 72 mm of modules
       doc.setFontSize(13);
-      doc.text(doc.splitTextToSize("Put this sheet on top of your paper and staple them together. Don't write on the QR code.", 150), 105, 190, { align: "center" });
+      const keep = attached
+        ? "Keep this sheet on the front of your paper and hand them in together. Don't write on the QR code."
+        : "Put this sheet on top of your paper and staple them together. Don't write on the QR code.";
+      doc.text(doc.splitTextToSize(keep, 150), 105, 190, { align: "center" });
       doc.setFont("helvetica", "bold");
       doc.text(doc.splitTextToSize("Do not write your name anywhere on your paper. Your code is printed on every page.", 150), 105, 205, { align: "center" });
       doc.setFont("helvetica", "normal");
@@ -99,6 +106,24 @@ export async function personalisedPapers(ctx: PrintCtx, questionPdf: ArrayBuffer
   const combined = combinedFile ? await build(ctx.students) : new Uint8Array();
   const perStudent = perStudentFiles ? await Promise.all(ctx.students.map(async (s) => ({ name: `${fileSafe(fullName(s))}.pdf`, bytes: await build([s]) }))) : [];
   return { combined, perStudent };
+}
+
+/**
+ * Each student's set with their named cover sheet in front, so a set can be handed out by name and nothing has to be
+ * matched up. The cover is filed as a cover when scanned and never read, so the name never reaches the AI; the
+ * pages behind it carry only the code. `blankBack` leaves the back of the cover empty when printing double-sided,
+ * so page 1 starts on its own sheet. `covers` and `papers` are in the same student order.
+ */
+export async function withCovers(covers: Uint8Array[], papers: Uint8Array[], blankBack: boolean): Promise<Uint8Array[]> {
+  return Promise.all(papers.map(async (paper, i) => {
+    const out = await PDFDocument.create();
+    const cover = await PDFDocument.load(covers[i]!), body = await PDFDocument.load(paper);
+    const [front] = await out.copyPages(cover, [0]);
+    out.addPage(front!);
+    if (blankBack) out.addPage([front!.getWidth(), front!.getHeight()]);
+    (await out.copyPages(body, body.getPageIndices())).forEach((p) => out.addPage(p));
+    return out.save();
+  }));
 }
 
 export interface BookletQuestion { number: string; max_marks: number }
