@@ -12,7 +12,7 @@
  * papers print, so a student's two sheets never disagree.
  */
 import { effectiveMark } from "./analysis";
-import { readBreakdown } from "./feedback-tailoring";
+import { hasExplainers, readBreakdown } from "./feedback-tailoring";
 import { parseOptions } from "./mcq-options";
 
 export interface CQuestion { id: string; number: string; max_marks: number; topic: string | null; type: string | null; question_text: string; breakdown?: unknown }
@@ -80,7 +80,13 @@ function grouped(figures: QuestionFigure[], key: "topic" | "skill", student: CSc
   return key === "skill" ? out.sort((a, b) => SKILLS.indexOf(a.name as Skill) - SKILLS.indexOf(b.name as Skill)) : out;
 }
 
-export interface Fix { number: string; mark: number; max: number; todo: string; keywords: string; practice: string }
+export interface Fix {
+  id: string; number: string; mark: number; max: number; todo: string; keywords: string;
+  /** The paper's practice question ("Now try"), and its answer, which is printed only on the answer slips. */
+  practice: string; practiceAnswer: string;
+  /** The paper's model answer for the question itself, for the answer slip when the mark scheme is not to hand. */
+  modelAnswer: string;
+}
 export interface StudentSummary {
   name: string;
   total: number; max: number; pct: number;
@@ -108,7 +114,10 @@ export function studentSummary(student: CScript, questions: CQuestion[], scripts
     .sort((x, y) => Number(!!y.a.feedback_selected) - Number(!!x.a.feedback_selected) || (y.q.max_marks - effectiveMark(y.a)) - (x.q.max_marks - effectiveMark(x.a)) || x.order - y.order)
     .slice(0, FIXES)
     .sort((x, y) => x.order - y.order)
-    .map(({ q, a }) => ({ number: q.number, mark: effectiveMark(a), max: q.max_marks, todo: a.feedback.trim(), keywords: a.keyword.trim(), practice: readBreakdown(q.breakdown)?.practice_question.trim() ?? "" }));
+    .map(({ q, a }) => {
+      const b = readBreakdown(q.breakdown);
+      return { id: q.id, number: q.number, mark: effectiveMark(a), max: q.max_marks, todo: a.feedback.trim(), keywords: a.keyword.trim(), practice: b?.practice_question.trim() ?? "", practiceAnswer: b?.practice_answer.trim() ?? "", modelAnswer: b?.model_answer.trim() ?? "" };
+    });
   return {
     name: student.name, total, max, pct: pct(total, max), classMean, classPct: pct(classMean, max),
     topics, skills: grouped(figures, "skill", student),
@@ -119,6 +128,99 @@ export function studentSummary(student: CScript, questions: CQuestion[], scripts
 }
 
 /** What the class report says about one question, from the examiner report if one has been written. */
+/**
+ * How much help a class is given on the "Try it again" side, chosen on the download for lower sets:
+ * key words under the test question; then its sentence starter too; then starters on the short questions
+ * as well and a bank of key words to tick off at the top of the side.
+ */
+export type Support = "none" | "keywords" | "starters" | "full";
+export const SUPPORT_LEVELS: { value: Support; label: string }[] = [
+  { value: "none", label: "No support" },
+  { value: "keywords", label: "Key words" },
+  { value: "starters", label: "Key words and sentence starters" },
+  { value: "full", label: "Full support" },
+];
+
+/** The short questions on the "Try it again" side. */
+export const SHORT_QUESTIONS = 3;
+/** At most this many words in the key word bank. */
+export const KEY_WORD_BANK = 12;
+
+export interface TryItem {
+  id: string; number: string;
+  /** The explainer: short, or in more depth for the one that leads into the test question. */
+  explainer: string; deep: boolean;
+  practice: string; practiceAnswer: string; starter: string;
+  /** A question the student did not lose marks on, added from those the class found hardest. */
+  stretch: boolean;
+}
+export interface TryPlan {
+  /** The short questions, the one linked to the test question last. */
+  items: TryItem[];
+  /** The test question printed again word for word: the student's fix with most marks lost. */
+  test: { id: string; number: string; mark: number | null; max: number; starter: string; keyWords: string[] } | null;
+  /** Every key word on the side, for the bank (full support). */
+  keyWords: string[];
+}
+
+const splitWords = (s: string) => s.split(/[,;\n]/).map((w) => w.trim()).filter(Boolean);
+
+/**
+ * The "Try it again" side (owner's design): three short questions, each with a short explainer, and one
+ * question from the test word for word. The test question is the fix with the most marks lost (on a tie,
+ * the one worth more, then paper order); its practice question comes last, with the explainer in more
+ * depth, leading straight into it. The other two are the student's other fixes, topped up with questions
+ * the class found hardest (stretch); a student with full marks gets three stretch questions and the
+ * hardest question on the paper. Only a question whose breakdown has a practice question can be a short one.
+ */
+export function tryAgainPlan(student: CScript, questions: CQuestion[], scripts: CScript[], fixes: Fix[]): TryPlan {
+  const byId = new Map(questions.map((q, order) => [q.id, { q, order, b: readBreakdown(q.breakdown) }]));
+  const practised = (id: string) => !!byId.get(id)?.b?.practice_question.trim();
+  const hardest = classFigures(questions, scripts)
+    .filter((f) => f.answered > 0 && f.question.max_marks > 0)
+    .sort((a, b) => a.avg / a.question.max_marks - b.avg / b.question.max_marks || b.question.max_marks - a.question.max_marks || byId.get(a.question.id)!.order - byId.get(b.question.id)!.order)
+    .map((f) => f.question.id);
+
+  const lost = (f: Fix) => f.max - f.mark;
+  const ranked = [...fixes].sort((a, b) => lost(b) - lost(a) || b.max - a.max || byId.get(a.id)!.order - byId.get(b.id)!.order);
+  const testId = (ranked.find((f) => practised(f.id)) ?? ranked[0])?.id ?? hardest.find(practised) ?? hardest[0] ?? null;
+
+  const item = (id: string, deep: boolean, stretch: boolean): TryItem => {
+    const { q, b } = byId.get(id)!;
+    return { id, number: q.number, deep, stretch, explainer: (deep ? b?.explainer_deep || b?.explainer : b?.explainer)?.trim() ?? "", practice: b?.practice_question.trim() ?? "", practiceAnswer: b?.practice_answer.trim() ?? "", starter: b?.practice_starter.trim() ?? "" };
+  };
+  const others = fixes.filter((f) => f.id !== testId && practised(f.id)).map((f) => f.id);
+  const fixIds = new Set(fixes.map((f) => f.id));
+  const want = SHORT_QUESTIONS - (testId && practised(testId) ? 1 : 0);
+  for (const id of hardest) {
+    if (others.length >= want) break;
+    if (id !== testId && !others.includes(id) && practised(id)) others.push(id);
+  }
+  const items = [
+    ...others.slice(0, want).map((id) => item(id, false, !fixIds.has(id))),
+    ...(testId && practised(testId) ? [item(testId, true, !fixIds.has(testId))] : []),
+  ];
+
+  let test: TryPlan["test"] = null;
+  if (testId) {
+    const { q, b } = byId.get(testId)!;
+    const own = answerOf(student, testId);
+    const keyWords = b?.key_words.length ? b.key_words : splitWords(own?.keyword ?? "");
+    test = { id: testId, number: q.number, mark: markOf(student, testId), max: q.max_marks, starter: b?.question_starter.trim() ?? "", keyWords };
+  }
+  const bank: string[] = [];
+  for (const w of [...(test?.keyWords ?? []), ...items.flatMap((i) => byId.get(i.id)?.b?.key_words ?? [])]) {
+    if (bank.length < KEY_WORD_BANK && !bank.some((x) => x.toLowerCase() === w.toLowerCase())) bank.push(w);
+  }
+  return { items, test, keyWords: bank };
+}
+
+/** Which of these questions still need the "Try it again" explainers written (breakdowns from before them, or none). */
+export function missingExplainers(ids: Iterable<string>, questions: CQuestion[]): string[] {
+  const want = new Set(ids);
+  return questions.filter((q) => want.has(q.id) && !hasExplainers(readBreakdown(q.breakdown))).map((q) => q.id);
+}
+
 export interface QuestionWords { errors: string; teaching: string }
 export interface ClassSummary {
   scripts: number; max: number;

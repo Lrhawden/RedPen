@@ -117,6 +117,11 @@ export const writeBreakdownSchema = z.object({
     mistake: z.string().nullable().optional().transform((v) => v ?? ""),
     practice_question: z.string().nullable().optional().transform((v) => v ?? ""),
     practice_answer: z.string().nullable().optional().transform((v) => v ?? ""),
+    explainer: z.string().nullable().optional().transform((v) => v ?? ""),
+    explainer_deep: z.string().nullable().optional().transform((v) => v ?? ""),
+    practice_starter: z.string().nullable().optional().transform((v) => v ?? ""),
+    question_starter: z.string().nullable().optional().transform((v) => v ?? ""),
+    key_words: strList,
   })).default([]),
 });
 

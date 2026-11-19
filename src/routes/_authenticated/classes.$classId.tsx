@@ -1,3 +1,4 @@
+import { NextStep } from "@/components/NextStep";
 import { useServerFn } from "@tanstack/react-start";
 import { purgeDeletedFiles } from "@/lib/jobs.functions";
 import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
@@ -23,7 +24,7 @@ export const Route = createFileRoute("/_authenticated/classes/$classId")({
     if (!c) throw notFound();
     await context.queryClient.ensureQueryData(studentsQuery(params.classId));
   },
-  notFoundComponent: () => <EmptyState title="Class not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/classes">Back to classes</Link></Button>} />,
+  notFoundComponent: () => <EmptyState image="notFound" title="Class not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/classes">Back to classes</Link></Button>} />,
   component: ClassDetail,
 });
 
@@ -86,8 +87,10 @@ function ClassDetail() {
           </div>
         )}
       </div>
+      {students.length > 0 && <NextStep step={{ image: "print", title: "Set an assessment for this class", body: "Choose a ready paper, then print a personalised paper for every student.", to: "/assessments", action: "Go to assessments" }} />}
       {students.length === 0 ? (
         <EmptyState
+          image="classList"
           title="No students yet"
           body="Paste a list from your MIS or a spreadsheet, or add students one at a time."
           action={<div className="flex flex-wrap justify-center gap-2"><Button onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" />Paste or upload a list</Button><Button variant="outline" onClick={() => { setEditing(null); setStudentOpen(true); }}>Add one student</Button></div>}

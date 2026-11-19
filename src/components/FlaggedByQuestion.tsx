@@ -1,3 +1,4 @@
+import { ILLUSTRATIONS } from "@/lib/illustrations";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -118,7 +119,10 @@ export function FlaggedByQuestion({ assessmentId, questions, students }: { asses
   return (
     <details className="mb-4 rounded-lg border bg-card p-4" open>
       <summary className="cursor-pointer font-medium">Check flagged answers by question <span className="font-normal text-muted-foreground">· {flagged.length} flagged, {decisions} decision{decisions === 1 ? "" : "s"}</span></summary>
-      <p className="mt-2 text-sm text-muted-foreground">Answers that say the same thing are grouped: one mark settles the whole group. Open a student to see their handwriting. Severity is how many marks could change; uncertainty is how sure the app is of the mark. Routine checks (extended answers, diagrams) are usually fine.</p>
+      <div className="mt-2 flex items-start gap-4">
+        <img src={ILLUSTRATIONS.review} alt="" className="hidden h-20 w-20 shrink-0 rounded-xl sm:block" />
+        <p className="text-sm text-muted-foreground">Answers that say the same thing are grouped: one mark settles the whole group. Open a student to see their handwriting. Severity is how many marks could change; uncertainty is how sure the app is of the mark. Routine checks (extended answers, diagrams) are usually fine.</p>
+      </div>
       <label className="mt-2 flex items-center gap-2 text-sm"><Checkbox checked={saveGuidance} onCheckedChange={(v) => setSaveGuidance(v === true)} />Save each decision to the mark scheme guidance, so future marking agrees</label>
       <div className="mt-3 grid gap-2 rounded-md border p-3 text-sm">
         <ChipRow label="Type" options={(["reading", "marking", "routine"] as ReviewType[]).map((x) => [x, `${TYPE_LABEL[x]} (${count((t) => t.types.includes(x))})`])} value={filter.types} onChange={(types) => setFilter({ ...filter, types })} />

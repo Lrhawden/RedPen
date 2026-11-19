@@ -1,3 +1,4 @@
+import { ILLUSTRATIONS } from "@/lib/illustrations";
 import { useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { AlertTriangle, CheckCircle2, Clock, Loader2, RotateCcw } from "lucide-react";
@@ -91,7 +92,9 @@ export function MarkingProgress({ scripts, jobs, onChanged }: Props) {
   if (p.state === "done" || p.state === "problem") {
     const done = p.state === "done";
     return (
-      <section aria-label="Marking progress" className={`mb-4 grid gap-2 rounded-lg border p-4 ${done ? "bg-card" : "border-mark bg-mark-soft"}`}>
+      <section aria-label="Marking progress" className={`mb-4 flex gap-4 rounded-lg border p-4 ${done ? "bg-card" : "border-mark bg-mark-soft"}`}>
+        {done && <img src={ILLUSTRATIONS.done} alt="" className="hidden h-20 w-20 shrink-0 rounded-xl sm:block" />}
+        <div className="grid flex-1 content-start gap-2">
         <div className="flex flex-wrap items-center gap-3">
           {done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-primary" aria-hidden /> : <AlertTriangle className="h-5 w-5 shrink-0 text-mark" aria-hidden />}
           <h2 className="text-lg font-medium">{done ? `All ${papers(p.total)} are marked` : `${papers(p.problems)} stopped with a problem`}</h2>
@@ -102,13 +105,16 @@ export function MarkingProgress({ scripts, jobs, onChanged }: Props) {
           {done ? "Nothing is running now." : `${p.finished} of ${p.total} are marked. Nothing is running now: the papers with a problem wait until you try them again. Each one says what went wrong in the list below.`}
           {toCheck > 0 && ` ${toCheck} answer${toCheck === 1 ? " is" : "s are"} flagged for you to check.`}
         </p>
+        </div>
       </section>
     );
   }
 
   const stalled = p.state === "stalled";
   return (
-    <section aria-label="Marking progress" aria-live="polite" className={`mb-4 grid gap-3 rounded-lg border p-4 ${stalled ? "border-mark bg-mark-soft" : "bg-card"}`}>
+    <section aria-label="Marking progress" aria-live="polite" className={`mb-4 flex gap-4 rounded-lg border p-4 ${stalled ? "border-mark bg-mark-soft" : "bg-card"}`}>
+      <img src={ILLUSTRATIONS.marking} alt="" className="hidden h-24 w-24 shrink-0 self-center rounded-xl sm:block" />
+      <div className="grid min-w-0 flex-1 gap-3">
       <div className="flex flex-wrap items-center gap-3">
         {stalled ? <AlertTriangle className="h-5 w-5 shrink-0 text-mark" aria-hidden /> : p.state === "retrying" ? <Clock className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden /> : <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" aria-hidden />}
         <h2 className="text-lg font-medium">{stalled ? `Nothing has moved for ${Math.floor(p.quietFor / 60_000)} minutes` : `Reading and marking ${papers(p.total)}`}</h2>
@@ -133,6 +139,7 @@ export function MarkingProgress({ scripts, jobs, onChanged }: Props) {
       <div className="flex flex-wrap items-center gap-3">
         <p className="text-xs text-muted-foreground">This runs on Test-Marking's servers, not in your browser. You can close this page or shut your laptop: it carries on, and this page catches up when you come back.</p>
         {retryButton && <div className="ml-auto">{retryButton}</div>}
+      </div>
       </div>
     </section>
   );
