@@ -5,6 +5,7 @@ import { AlertTriangle, FileDown, Loader2 } from "lucide-react";
 import { startTabWork } from "@/lib/tab-work";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -25,6 +26,8 @@ export function Printables({ assessmentId, title, className, paper, students, qu
   const [split, setSplit] = useState<"combined" | "each">("combined");
   const [finish, setFinish] = useState<PrintFinish>("staple");
   const [doubleSided, setDoubleSided] = useState(true);
+  // On by default: each set is handed out by the name on its front sheet, with nothing to match up.
+  const [named, setNamed] = useState(true);
   const [lastInstructions, setLastInstructions] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -90,6 +93,13 @@ export function Printables({ assessmentId, title, className, paper, students, qu
         }
         out = await m.personalisedPapers(ctx, buf, corner, true, false);
       }
+      if (named && kind !== "cover") {
+        // The back of the cover is left blank whenever the set is printed on both sides (a booklet always is).
+        const covers = await m.coverSheets(ctx, false, true);
+        const blankBack = finish === "booklet" || doubleSided;
+        const sets = await m.withCovers(covers.perStudent.map((f) => f.bytes), out.perStudent.map((f) => f.bytes), blankBack);
+        out = { combined: out.combined, perStudent: out.perStudent.map((f, i) => ({ ...f, bytes: sets[i]! })) };
+      }
       const suffix = kind === "cover" ? "cover-sheets" : kind === "booklet" ? "answer-booklets" : "papers";
       if (roomFile) {
         // Cover sheets are single sheets: they are never stapled or folded, only kept apart when double-sided.
@@ -133,10 +143,19 @@ export function Printables({ assessmentId, title, className, paper, students, qu
           <p className="text-muted-foreground">Every student's set comes out the same length, padded with blank pages where needed, so the print room sets their copier to staple (or fold and staple) every so many sheets. The file name says exactly what to set. Remove staples before scanning; blank pages are ignored and the QR codes put everything back in order.</p>
         </div>
       )}
+      {(template || paper.layout_mode === "whole_page") && (
+        <div className="mb-4 flex items-start gap-2 text-sm">
+          <Checkbox id="pr-named" checked={named} onCheckedChange={(v) => setNamed(v === true)} className="mt-0.5" />
+          <Label htmlFor="pr-named" className="font-normal leading-snug">
+            Put a front sheet with the student's name on each set
+            <span className="block text-muted-foreground">Hand the sets out by name and collect them in as they are. The front sheet is never sent to the AI; the pages behind it carry only the student's code.</span>
+          </Label>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
-        {btn("cover", "Cover sheets")}
         {template && btn("papers", "Personalised papers")}
         {paper.layout_mode === "whole_page" && btn("booklet", "Answer booklets")}
+        {btn("cover", (template || paper.layout_mode === "whole_page") ? "Cover sheets only" : "Cover sheets")}
       </div>
       {(template || paper.layout_mode === "whole_page") && (
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
