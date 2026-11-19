@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleReport, beliefText, commonReasons, examinerReportSchema, lossByScript, questionStats, reach, readReport, reportInput, sampleAnswers, statsLine, type ReportAnswer, type ReportQuestion } from "./examiner-report";
+import { assembleReport, levelCounts, beliefText, commonReasons, examinerReportSchema, lossByScript, questionStats, reach, readReport, reportInput, sampleAnswers, statsLine, type ReportAnswer, type ReportQuestion } from "./examiner-report";
 
 const q: ReportQuestion = { id: "q1", number: "3(b)", max_marks: 2, type: "short", question_text: "Name the products.", mark_scheme: "copper chloride (1) water (1)" };
 const ans = (marks: number, text = `answer ${marks}`, extra: Partial<ReportAnswer> = {}): ReportAnswer => ({
@@ -118,5 +118,20 @@ describe("beliefText", () => {
     expect(beliefText("Students think coloured light mixes like paint.")).toBe("Coloured light mixes like paint.");
     expect(beliefText("Students believe that O is oxygen gas.")).toBe("O is oxygen gas.");
     expect(beliefText("White has no colour.")).toBe("White has no colour.");
+  });
+});
+
+describe("feedback level counts in the report input", () => {
+  const q: ReportQuestion = { id: "q1", number: "1", max_marks: 3, question_text: "Explain.", mark_scheme: "x" };
+  const a = (level: string | null): ReportAnswer => ({ question_id: "q1", marks: 1, exam_marks: 1, teacher_marks: null, reading_status: "single", transcription: "t", reason: "r", feedback_level: level });
+  it("counts each level", () => {
+    expect(levelCounts([a("task"), a("process"), a("process"), a("exam_technique"), a(null), a("other")])).toEqual({ task: 1, process: 2, exam_technique: 1 });
+  });
+  it("is left out when no answer was labelled", () => {
+    expect(levelCounts([a(null)])).toBeNull();
+    expect(reportInput([q], [a(null)], "standard")[0]!.feedback_levels).toBeUndefined();
+  });
+  it("goes into the question's input", () => {
+    expect(reportInput([q], [a("exam_technique"), a("exam_technique")], "standard")[0]!.feedback_levels).toEqual({ task: 0, process: 0, exam_technique: 2 });
   });
 });

@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { isExtendedAnswer } from "./question-depth";
 
-export const FEEDBACK_PARTS = ["missed", "keyword", "steps", "model_answer", "mistake", "practice"] as const;
+export const FEEDBACK_PARTS = ["missed", "keyword", "steps", "model_answer", "mistake", "practice", "hint"] as const;
 export type FeedbackPart = (typeof FEEDBACK_PARTS)[number];
 
 export const FEEDBACK_PART_LABELS: Record<FeedbackPart, string> = {
@@ -19,6 +19,7 @@ export const FEEDBACK_PART_LABELS: Record<FeedbackPart, string> = {
   model_answer: "Model answer",
   mistake: "Common mistake",
   practice: "Try this question",
+  hint: "Give hints instead of answers on near misses",
 };
 
 /** Ticked when an assessment is made. Matches the column default in migration 0020. */
@@ -77,20 +78,51 @@ export function feedbackTier(q: { max_marks: number; type?: string | null }): nu
 
 const lost = (c: FeedbackCandidate) => Math.max(0, c.max_marks - c.marks);
 
+const byOrder = (a: FeedbackCandidate, b: FeedbackCandidate) => a.order - b.order;
+
 /**
- * The questions that get feedback, returned in paper order. A question at full marks never does.
- * Ties are broken by marks lost and then by paper order, so the choice is the same every time.
+ * The questions the student lost marks on, most worth feedback first, in the teacher's order of
+ * priority. Ties are broken by marks lost and then by paper order, so the order is the same every time.
  */
-export function chooseFeedbackQuestions<T extends FeedbackCandidate>(candidates: T[], limit: number | null, priority: FeedbackPriority): T[] {
-  const wrong = candidates.filter((c) => lost(c) > 0);
-  const byOrder = (a: T, b: T) => a.order - b.order;
-  const ranked = [...wrong].sort((a, b) => {
+export function rankFeedbackQuestions<T extends FeedbackCandidate>(candidates: T[], priority: FeedbackPriority): T[] {
+  return candidates.filter((c) => lost(c) > 0).sort((a, b) => {
     if (priority === "paper_order") return byOrder(a, b);
     if (priority === "most_lost") return lost(b) - lost(a) || feedbackTier(a) - feedbackTier(b) || byOrder(a, b);
     return feedbackTier(a) - feedbackTier(b) || lost(b) - lost(a) || byOrder(a, b);
   });
+}
+
+/** The questions that get feedback, returned in paper order. A question at full marks never does. */
+export function chooseFeedbackQuestions<T extends FeedbackCandidate>(candidates: T[], limit: number | null, priority: FeedbackPriority): T[] {
+  const ranked = rankFeedbackQuestions(candidates, priority);
   const kept = limit == null ? ranked : ranked.slice(0, Math.max(0, limit));
   return kept.sort(byOrder);
+}
+
+/** At most this many chosen questions get a retry question written for this student. */
+export const MAX_RETRIES = 2;
+
+/**
+ * The chosen questions that get a retry question: the first MAX_RETRIES in the teacher's order of
+ * priority (most lost or highest tier first), so only one or two short questions are written.
+ * Returned in the same priority order.
+ */
+export function retryTargets<T extends FeedbackCandidate>(chosen: T[], priority: FeedbackPriority, max = MAX_RETRIES): T[] {
+  return rankFeedbackQuestions(chosen, priority).slice(0, Math.max(0, max));
+}
+
+export type FeedbackStyle = "hint" | "fix";
+
+/**
+ * Whether a question's feedback points to the error (hint) or gives the fix. With hints on, a near
+ * miss gets a hint: an answer that lost exactly one mark (a 1-mark question scored 0 included, the
+ * owner's decision), or lost less than half the marks. Every other answer keeps the fix.
+ */
+export function feedbackStyle(marks: number, max: number, hintsOn: boolean): FeedbackStyle {
+  if (!hintsOn || !(max > 0)) return "fix";
+  const lostMarks = Math.max(0, max - marks);
+  if (lostMarks <= 0) return "fix";
+  return lostMarks === 1 || lostMarks < max / 2 ? "hint" : "fix";
 }
 
 export const breakdownSchema = z.object({
@@ -131,4 +163,12 @@ export function breakdownLines(value: unknown, parts: readonly FeedbackPart[]): 
     has("mistake") && b.mistake.trim() ? `Common mistake: ${b.mistake.trim()}` : "",
     has("practice") && b.practice_question.trim() ? `Try this: ${b.practice_question.trim()}` : "",
   ].filter(Boolean);
+}
+
+/**
+ * The practice question a student is given for one answer: the retry written for their own error
+ * when there is one, else the paper's breakdown practice question, else "".
+ */
+export function practiceFor(retry: string | null | undefined, breakdown: unknown): string {
+  return retry?.trim() || readBreakdown(breakdown)?.practice_question.trim() || "";
 }

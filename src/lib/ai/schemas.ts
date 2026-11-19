@@ -89,11 +89,18 @@ export const refereeSchema = z.object({
     reason: z.string().nullable().optional().transform((v) => v ?? ""),
   })).default([]),
 });
+/** Matches answers_feedback_level_check in migration 0025. */
+export const FEEDBACK_LEVELS = ["task", "process", "exam_technique"] as const;
+export type FeedbackLevel = (typeof FEEDBACK_LEVELS)[number];
 export const feedbackSchema = z.object({
   questions: z.array(z.object({
     number: z.union([z.string(), z.number()]).transform((v) => String(v).trim()),
+    /** task: one knowledge error; process: a method error; exam_technique: the command word was not met. */
+    level: z.enum(FEEDBACK_LEVELS).nullable().optional().catch(null).transform((v) => v ?? null),
     feedback: z.string().nullable().optional().transform((v) => v ?? ""),
     keyword: z.string().nullable().optional().transform((v) => v ?? ""),
+    retry: z.string().nullable().optional().transform((v) => v ?? ""),
+    retry_answer: z.string().nullable().optional().transform((v) => v ?? ""),
   })).default([]),
   www: strList, ebi: strList,
 });

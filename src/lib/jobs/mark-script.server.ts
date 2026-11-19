@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { callModel, callModelMeta, type Part } from "../ai/call-model.server";
 import { markingOutputTokens } from "../ai/output-limits";
 import { guidanceForFeedback, markerRolePart, scopedMarkingSuffix, sharedMarkingPrefix, studentMarkingPart } from "../marking-prompt";
@@ -7,9 +8,9 @@ import { isExtendedAnswer, markersFor, markingDepth, type Depth } from "../quest
 import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
 import { boardRulesText, classNote, GUIDANCE_NOTE, IMAGE_ANSWER_NOTE, PRECEDENCE, RIGOUR, rigourOf, ROLES, TEACHER_RULING_NOTE, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
 import { guidanceWordings } from "../answer-similarity";
-import { maxSentences, maxWords } from "../ai/retry";
-import { feedbackWritingText, tidyFeedback } from "../feedback-style";
-import { chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority } from "../feedback-tailoring";
+import { maxWords } from "../ai/retry";
+import { answerStrings, feedbackWritingText, guardFeedback, tidyFeedback } from "../feedback-style";
+import { chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority, feedbackStyle, retryTargets } from "../feedback-tailoring";
 import { effectiveReadingAge, readingAgeGuidance } from "../reading-age";
 import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
@@ -364,64 +365,98 @@ export async function feedback({ admin, job }: JobContext) {
   const c = await load(admin, job.script_id);
   const settings = await feedbackSettings(admin, c.scriptId);
   const wantMissed = settings.parts.includes("missed"), wantKeyword = settings.parts.includes("keyword");
+  const hintsOn = wantMissed && settings.parts.includes("hint"), wantRetry = settings.parts.includes("practice");
   const qs = c.qs.filter((q) => c.ans.has(q.id));
   const auto = autoDecisions(qs, c.ans);
   // Only questions the student lost marks on, and only as many as the teacher allows, in their order of priority.
   const answered = qs.filter((q) => !["not_found", "blank_auto"].includes(c.ans.get(q.id)!.reading_status));
-  const chosen = new Set(chooseFeedbackQuestions(
-    answered.map((q) => ({ q, number: q.number, max_marks: q.max_marks, type: q.type, order: c.qs.indexOf(q), marks: effectiveMarks(c.ans.get(q.id)!, c.rigour).exam_marks })),
-    settings.limit, settings.priority,
-  ).map((x) => x.q.id));
+  const candidates = answered.map((q) => ({ q, number: q.number, max_marks: q.max_marks, type: q.type, order: c.qs.indexOf(q), marks: effectiveMarks(c.ans.get(q.id)!, c.rigour).exam_marks }));
+  const chosenList = chooseFeedbackQuestions(candidates, settings.limit, settings.priority);
+  const chosen = new Set(chosenList.map((x) => x.q.id));
   const markable = answered.filter((q) => !auto.has(q.id));
+  // A retry question is written only for the top one or two chosen questions the AI writes feedback on, to keep the reply short.
+  const retryFor = new Set(wantRetry ? retryTargets(chosenList.filter((x) => !auto.has(x.q.id)), settings.priority).map((x) => x.q.id) : []);
+  const styleOf = new Map(candidates.map((x) => [x.q.id, feedbackStyle(x.marks, x.max_marks, hintsOn)]));
   const items = markable.filter((q) => chosen.has(q.id)).map((q) => {
     const a = c.ans.get(q.id)!;
-    return { number: q.number, student_answer: a.transcription, ...effectiveMarks(a, c.rigour), max_marks: q.max_marks, examiner_reason: a.reason ?? "", ...(markedOnPaper(c, q) ? { marks_from_teacher: true } : {}) };
+    return {
+      number: q.number, student_answer: a.transcription, ...effectiveMarks(a, c.rigour), max_marks: q.max_marks, examiner_reason: a.reason ?? "",
+      ...(markedOnPaper(c, q) ? { marks_from_teacher: true } : {}),
+      ...(styleOf.get(q.id) === "hint" ? { style: "hint" } : {}),
+      ...(retryFor.has(q.id) ? { retry: true } : {}),
+    };
   });
   const perQuestion = [
+    '- level: "task" where one piece of knowledge was wrong or missing; "process" where the method went wrong (no equation, no unit, a wrong conversion, a skipped step); "exam_technique" where the command word was not met (described when asked to explain, one point where two were asked for, no comparison when asked to compare).',
     wantMissed ? "- feedback: at most two sentences in direct 'you' voice saying what was missing or wrong and exactly how to fix it. For calculations, show the missed step. Don't just repeat the mark scheme." : '- feedback: always "".',
+    ...(hintsOn ? ['  Where a question has "style": "hint", the student nearly had it: say where the error is and what to check, and do not state the answer, the missing word or the correct number. For example: "Your second step has an error in the units. Find it and correct it."'] : []),
     wantKeyword ? '- keyword: if the wording was imprecise, the precise scientific term(s) to use; otherwise "".' : '- keyword: always "".',
+    ...(wantRetry ? [
+      '- retry: only where a question has "retry": true, one short new question the student can answer in a line or two that tests the exact error they made, with different numbers or a different context from the original. Otherwise "".',
+      '- retry_answer: the answer to the retry, for the teacher. Otherwise "".',
+    ] : []),
   ].join("\n");
+  const shape = `{"questions":[{"number":"","level":"","feedback":"","keyword":""${wantRetry ? ',"retry":"","retry_answer":""' : ""}}],"www":["",""],"ebi":["",""]}`;
   const shared = `FEEDBACK STYLE: ${RIGOUR[c.rigour].feedback}
 For each supplied question return:
 ${perQuestion}
 Where an answer has marks_from_teacher, its marks are the teacher's own and are final. Its examiner_reason is an AI marker's view and may not match: keep the feedback consistent with the teacher's marks.
-Also return www (2 points) and ebi (2 points). Each point is one full sentence of at most 20 words with the question number inside the sentence, such as "In 6(b) you explained that chlorine kills bacteria." Do not start a point with a label and a colon. www points say only what the student got right. Each ebi point names one thing to do differently and the science idea it rests on.
+Also return www (2 points) and ebi (2 points). Each point is one full sentence of at most 20 words with the question number inside the sentence, such as "In 6(b) you explained that chlorine kills bacteria." Do not start a point with a label and a colon. www points say only what the student got right.
+For ebi, look first at the levels you gave. Where two or more questions share the same process or exam_technique problem, the first ebi point names that pattern and every question it showed in, such as "In 3(b) and 5(a) you gave the number without its unit. Write the unit every time." Only where there is no such pattern, an ebi point names the single biggest knowledge gap. Each ebi point names one thing to do differently and the science idea it rests on.
 HOW TO WRITE (the feedback is printed and handed to the student, so it must read as a note their own teacher wrote)
 ${feedbackWritingText()}
 FULL QUESTIONS, MARK SCHEME AND GUIDANCE
 ${JSON.stringify(guidance(c, guidanceForFeedback(markable, items)))}
-Return only JSON: {"questions":[{"number":"","feedback":"","keyword":""}],"www":["",""],"ebi":["",""]}`;
+Return only JSON: ${shape}`;
   // The reading age belongs to this student, so it goes after the shared part, never into it.
   const reading = readingAgeGuidance(settings.readingAge);
   const prompt = `${shared}\nYOUR ROLE: SCIENCE TEACHER WRITING SHORT, KIND, PRECISE PRINTED FEEDBACK.${reading ? `\n${reading}` : ""}\nTHIS STUDENT'S ANSWERS BELOW FULL EXAM MARKS\n${JSON.stringify(items)}`;
-  let out: { questions: { number: string; feedback: string; keyword: string }[]; www: string[]; ebi: string[] } = { questions: [], www: [], ebi: [] };
+  let out: z.infer<typeof feedbackSchema> = { questions: [], www: [], ebi: [] };
   if (items.length) out = await callModel({ teacherId: c.teacherId, jobId: job.id, kind: "feedback", role: "Feedback", model: MARKING_MODELS.feedback,
     system: "You write short, kind, precise feedback for students. Reply with JSON only.", parts: [{ type: "text", text: prompt }], schema: feedbackSchema,
-    maxTokens: Math.min(4000, 2 * (200 + items.length * 100)) });
+    maxTokens: Math.min(4000, 2 * (200 + items.length * 100 + retryFor.size * 80)) });
   const byNum = new Map(out.questions.map((x) => [norm(x.number), x]));
+  // The quality guard (feedback-style.ts) never calls the model again: it drops what fails and the sheet falls back.
+  const issues: Record<string, number> = {};
+  const count = (found: string[]) => { for (const f of found) issues[f] = (issues[f] ?? 0) + 1; };
+  const cleared = { feedback: "", keyword: "", feedback_selected: false, feedback_level: null, retry: "", retry_answer: "" };
   for (const q of qs) {
     const a = c.ans.get(q.id)!; const x = byNum.get(norm(q.number));
     if (!chosen.has(q.id)) {
-      await admin.from("answers").update({ feedback: "", keyword: "", feedback_selected: false }).eq("id", a.id);
+      await admin.from("answers").update(cleared).eq("id", a.id);
       continue;
     }
     const d = auto.get(q.id);
     if (d) {
-      await admin.from("answers").update({ feedback: wantMissed ? `The correct answer is ${d.correct}.` : "", keyword: "", feedback_selected: true }).eq("id", a.id);
+      // A tick box has no working to hint at, so it keeps the correct option even in hint mode.
+      await admin.from("answers").update({ ...cleared, feedback: wantMissed ? `The correct answer is ${d.correct}.` : "", feedback_selected: true, feedback_level: "task" }).eq("id", a.id);
       continue;
     }
+    const style = styleOf.get(q.id) ?? "fix";
+    const g = c.guide.get(q.id);
+    const answers = style === "hint" ? answerStrings(q.mark_scheme, { accept: guidanceWordings(g?.accept), question: q.question_text, studentAnswer: a.transcription }) : [];
+    const comment = guardFeedback(tidyFeedback(x?.feedback ?? ""), { field: "comment", style, answers });
+    count(comment.issues);
+    const retry = retryFor.has(q.id) ? guardFeedback(x?.retry ?? "", { field: "retry", original: q.question_text }) : { text: "", issues: [] };
+    count(retry.issues);
     await admin.from("answers").update({
-      feedback: wantMissed ? maxSentences(tidyFeedback(x?.feedback ?? ""), 2) : "",
+      feedback: wantMissed ? comment.text : "",
       keyword: wantKeyword ? x?.keyword ?? "" : "",
       feedback_selected: true,
+      feedback_level: x?.level ?? null,
+      retry: retry.text,
+      retry_answer: retry.text ? (x?.retry_answer ?? "").trim() : "",
     }).eq("id", a.id);
   }
   // With nothing below full marks there is nothing specific to say, so the sheet prints no stock line in its place.
-  const points = (list: string[]) => list.map(tidyFeedback).filter(Boolean).slice(0, 2).map((x) => maxWords(x, 20)).join("\n");
+  const points = (list: string[]) => list.map(tidyFeedback).map((p) => { const r = guardFeedback(p, { field: "point" }); count(r.issues); return r.text; })
+    .filter(Boolean).slice(0, 2).map((p) => maxWords(p, 20)).join("\n");
   const www = points(out.www), ebi = points(out.ebi);
+  // Counts only, never content.
+  if (Object.keys(issues).length) console.warn(`[feedback] quality guard: ${JSON.stringify(issues)}`);
   await admin.from("script_feedback").upsert({ script_id: c.scriptId, teacher_id: c.teacherId, www, ebi });
   await finishScript(admin, c.scriptId, c.rigour);
-  return { questions: qs.length, chosen: chosen.size };
+  return { questions: qs.length, chosen: chosen.size, retries: retryFor.size, guard: issues };
 }
 
 export async function finishScript(admin: Admin, scriptId: string, rigour: string) {

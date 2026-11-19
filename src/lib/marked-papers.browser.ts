@@ -6,7 +6,7 @@
 import type { jsPDF as JsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
 import { effectiveMark } from "./analysis";
-import { ANSWER_INDENT, BASELINE, BODY_PT, CONTENT_W as W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_PT, FOOTER_Y, IMAGE_GAP, LINE_H, MARGIN as M, NAME_PT, ORIGINAL_MARGIN, PAGE_H, PARA_GAP, QUESTION_GAP, TOP, fitHandwriting, fitImage, flowGroups, handwritingLineHeight, isExtendedAnswer, keywordLine, printedQuestionText, questionGroups, rowInk } from "./marked-papers-layout";
+import { ANSWER_INDENT, BASELINE, BODY_PT, CONTENT_W as W, CROP_MAX_H, EXTENDED_MAX_H, FOOTER_PT, FOOTER_Y, IMAGE_GAP, LINE_H, MARGIN as M, NAME_PT, ORIGINAL_MARGIN, PAGE_H, PARA_GAP, QUESTION_GAP, TOP, EBI_TARGET, WRITING_LINE_H, actOnFeedbackRows, dottedLine, fitHandwriting, fitImage, flowGroups, handwritingLineHeight, isExtendedAnswer, keywordLine, printedQuestionText, questionGroups, rowInk } from "./marked-papers-layout";
 import { PAPER_FONT, PDF_FONT } from "./pdf-fonts";
 import { addPaperFonts } from "./pdf-fonts.browser";
 import { fontRuns, setPdfProducer, wrapText } from "./pdf-text";
@@ -18,7 +18,7 @@ interface Q { id: string; number: string; max_marks: number; question_text: stri
 interface Ctx { title: string; className: string; questions: Q[]; maxMarks: number; author?: string; feedbackParts?: string[] }
 interface StudentScript {
   name: string;
-  answers: { question_id: string; transcription: string; reading_status: string; marks: number | null; exam_marks: number | null; teacher_marks: number | null; feedback: string; keyword: string; feedback_selected?: boolean }[];
+  answers: { question_id: string; transcription: string; reading_status: string; marks: number | null; exam_marks: number | null; teacher_marks: number | null; feedback: string; keyword: string; feedback_selected?: boolean; retry?: string; retry_answer?: string }[];
   crops: { question_id: string; region_index: number | null; path: string }[];
   pages: string[];
   www: string; ebi: string;
@@ -118,6 +118,7 @@ async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperO
     for (const l of lines) { t.text(l, M, y + BASELINE); y += LINE_H; }
     y += QUESTION_GAP / 2;
   }
+  y = actOnFeedback(doc, t, ctx, s, y);
   y += QUESTION_GAP / 2;
 
   for (const q of ctx.questions) {
@@ -136,7 +137,9 @@ async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperO
     const indent = !notFound && !imgs.length && typed ? ANSWER_INDENT : 0;
     const answerLines = t.wrap(answerText, W - indent);
     // The paper's breakdown is printed only under the questions chosen for this student's feedback.
-    const extra = a.feedback_selected ? breakdownLines(q.breakdown, feedbackParts(ctx.feedbackParts)) : [];
+    // A retry written for this student is printed in "Act on your feedback", so the paper's practice question is not printed as well.
+    const parts = feedbackParts(ctx.feedbackParts).filter((p) => p !== "practice" || !a.retry?.trim());
+    const extra = a.feedback_selected ? breakdownLines(q.breakdown, parts) : [];
     const fbLines = [a.feedback.trim(), keywordLine(a.keyword), ...extra].flatMap((p) => t.wrap(p, W));
     const fbGap = answerLines.length ? PARA_GAP : 0;
 
@@ -180,6 +183,63 @@ async function renderStudent(doc: JsPDF, ctx: Ctx, s: StudentScript, opt: PaperO
   }
 }
 
+/**
+ * The "Act on your feedback" block (marked-papers-layout.ts): the student's retry questions with dotted
+ * lines to answer on, then a line for their own target. Kept whole on one page. Returns the new y.
+ */
+function actOnFeedback(doc: JsPDF, t: ReturnType<typeof pen>, ctx: Ctx, s: StudentScript, y: number): number {
+  const retries = ctx.questions.flatMap((q) => {
+    const a = s.answers.find((x) => x.question_id === q.id);
+    return a?.retry?.trim() ? [{ number: q.number, text: a.retry, type: q.type }] : [];
+  });
+  const rows = actOnFeedbackRows(retries, !!s.ebi.trim());
+  if (!rows.length) return y;
+  const dots = dottedLine(W, t.width(". "));
+  const pieces = rows.map((r) => {
+    if (r.kind === "line") return { h: WRITING_LINE_H, draw: (top: number) => t.text(dots, M, top + WRITING_LINE_H - 1.5) };
+    const lines = t.wrap(r.text, W);
+    const style = r.kind === "heading" || r.text === EBI_TARGET ? "bold" as const : "normal" as const;
+    return { h: lines.length * LINE_H, draw: (top: number) => { for (const [i, l] of lines.entries()) t.text(l, M, top + i * LINE_H + BASELINE, style); } };
+  });
+  const { placed, end } = flowGroups([pieces.map((p) => p.h)], y);
+  for (const [i, p] of placed.entries()) { if (p.newPage) doc.addPage(); pieces[i]!.draw(p.y); }
+  return end + QUESTION_GAP / 2;
+}
+
+/**
+ * For the teacher: each student's retry questions with their answers, by name, for quick checking
+ * once students have tried them. Laid out like the marked papers. Null when no student has a retry.
+ */
+export async function retryAnswers(ctx: Ctx, scripts: StudentScript[]): Promise<Uint8Array | null> {
+  const withRetries = scripts.map((s) => ({ s, rows: ctx.questions.flatMap((q) => {
+    const a = s.answers.find((x) => x.question_id === q.id);
+    return a?.retry?.trim() ? [{ q, retry: a.retry.trim(), answer: a.retry_answer?.trim() || "No answer was written." }] : [];
+  }) })).filter((x) => x.rows.length);
+  if (!withRetries.length) return null;
+  const doc = await newDoc();
+  const t = pen(doc);
+  const paper = [ctx.className, ctx.title].filter(Boolean).join(", ");
+  t.size(NAME_PT);
+  t.text("Retry answers", M, TOP + 6, "bold");
+  t.size(BODY_PT);
+  const sub = t.wrap(paper, W);
+  for (const [i, l] of sub.entries()) t.text(l, M, TOP + 9 + i * LINE_H + BASELINE);
+  let y = TOP + 9 + sub.length * LINE_H + QUESTION_GAP;
+  for (const { s, rows } of withRetries) {
+    const lines: { text: string; bold: boolean; indent: number }[] = [{ text: s.name, bold: true, indent: 0 }];
+    for (const r of rows) {
+      lines.push(...t.wrap(`${/^\d/.test(r.q.number) ? `Question ${r.q.number}` : r.q.number}: ${r.retry}`, W).map((text) => ({ text, bold: false, indent: 0 })));
+      // The answer is indented under its question, as a typed-up answer is on the marked papers.
+      lines.push(...t.wrap(`Answer: ${r.answer}`, W - ANSWER_INDENT).map((text) => ({ text, bold: false, indent: ANSWER_INDENT })));
+    }
+    const { placed, end } = flowGroups([[lines.length * LINE_H]], y);
+    if (placed[0]!.newPage) doc.addPage();
+    for (const [i, l] of lines.entries()) t.text(l.text, M + l.indent, placed[0]!.y + i * LINE_H + BASELINE, l.bold ? "bold" : "normal");
+    y = end + QUESTION_GAP;
+  }
+  return finish(doc, `${paper} retry answers`.trim(), ctx.author);
+}
+
 /** The teacher's name, for the file's author field. Empty if it cannot be read. */
 export async function loadAuthor(): Promise<string> {
   const { data: { session } } = await supabase.auth.getSession();
@@ -196,7 +256,7 @@ export function finish(doc: JsPDF, title: string, author: string | undefined): U
 
 /** Loads everything needed for the marked papers. */
 export async function loadScripts(assessmentId: string, students: { id: string; first_name: string; last_name: string }[]) {
-  const { data: scripts } = await supabase.from("scripts").select("id, student_id, status, answers(question_id, transcription, reading_status, marks, exam_marks, teacher_marks, feedback, keyword, feedback_selected), answer_crops(question_id, region_index, image_path), script_pages(image_path, template_page_number, created_at), script_feedback(www, ebi)").eq("assessment_id", assessmentId).in("status", ["marked", "reviewed"]);
+  const { data: scripts } = await supabase.from("scripts").select("id, student_id, status, answers(question_id, transcription, reading_status, marks, exam_marks, teacher_marks, feedback, keyword, feedback_selected, retry, retry_answer), answer_crops(question_id, region_index, image_path), script_pages(image_path, template_page_number, created_at), script_feedback(www, ebi)").eq("assessment_id", assessmentId).in("status", ["marked", "reviewed"]);
   return (scripts ?? []).map((s) => {
     const st = students.find((x) => x.id === s.student_id);
     const fb = (Array.isArray(s.script_feedback) ? s.script_feedback[0] : s.script_feedback) as { www: string; ebi: string } | null;

@@ -12,11 +12,11 @@
  * papers print, so a student's two sheets never disagree.
  */
 import { effectiveMark } from "./analysis";
-import { readBreakdown } from "./feedback-tailoring";
+import { practiceFor } from "./feedback-tailoring";
 import { parseOptions } from "./mcq-options";
 
 export interface CQuestion { id: string; number: string; max_marks: number; topic: string | null; type: string | null; question_text: string; breakdown?: unknown }
-export interface CAnswer { question_id: string; marks: number | null; teacher_marks: number | null; feedback: string; keyword: string; feedback_selected?: boolean }
+export interface CAnswer { question_id: string; marks: number | null; teacher_marks: number | null; feedback: string; keyword: string; feedback_selected?: boolean; retry?: string }
 export interface CScript { name: string; answers: CAnswer[] }
 
 /** How many questions a student is given to put right. */
@@ -108,7 +108,7 @@ export function studentSummary(student: CScript, questions: CQuestion[], scripts
     .sort((x, y) => Number(!!y.a.feedback_selected) - Number(!!x.a.feedback_selected) || (y.q.max_marks - effectiveMark(y.a)) - (x.q.max_marks - effectiveMark(x.a)) || x.order - y.order)
     .slice(0, FIXES)
     .sort((x, y) => x.order - y.order)
-    .map(({ q, a }) => ({ number: q.number, mark: effectiveMark(a), max: q.max_marks, todo: a.feedback.trim(), keywords: a.keyword.trim(), practice: readBreakdown(q.breakdown)?.practice_question.trim() ?? "" }));
+    .map(({ q, a }) => ({ number: q.number, mark: effectiveMark(a), max: q.max_marks, todo: a.feedback.trim(), keywords: a.keyword.trim(), practice: practiceFor(a.retry, q.breakdown) }));
   return {
     name: student.name, total, max, pct: pct(total, max), classMean, classPct: pct(classMean, max),
     topics, skills: grouped(figures, "skill", student),

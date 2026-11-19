@@ -27,6 +27,21 @@ export interface ReportAnswer {
   reading_status: string;
   transcription: string;
   reason: string | null;
+  /** The kind of error the student's feedback was about (migration 0025), on answers chosen for feedback. */
+  feedback_level?: string | null;
+}
+
+export type LevelCounts = { task: number; process: number; exam_technique: number };
+
+/** How many answers' feedback was about each kind of error. Null when none was labelled. */
+export function levelCounts(answers: ReportAnswer[]): LevelCounts | null {
+  const out: LevelCounts = { task: 0, process: 0, exam_technique: 0 };
+  let any = false;
+  for (const a of answers) {
+    const l = a.feedback_level;
+    if (l === "task" || l === "process" || l === "exam_technique") { out[l]++; any = true; }
+  }
+  return any ? out : null;
 }
 
 export interface QuestionStats {
@@ -54,6 +69,11 @@ export interface ReportInputQuestion {
   students_losing_marks: number;
   /** What exam board examiners report students nationally getting wrong on this topic (examiner-notes.ts; AQA physics papers only). */
   national_notes?: string[];
+  /**
+   * How many students' feedback on this question was about a knowledge error (task), a method error
+   * (process) or not meeting the command word (exam_technique). Only answers chosen for feedback are labelled.
+   */
+  feedback_levels?: LevelCounts;
 }
 
 const clip = (t: string, n: number) => { const s = t.replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
@@ -143,6 +163,7 @@ export function reportInput(questions: ReportQuestion[], answers: ReportAnswer[]
       sample_answers: sampleAnswers(q, mine, rigour),
       ...lossOf(q, mine, rigour),
       ...((n) => (n.length ? { national_notes: n } : {}))(examinerNotesFor(q, paper)),
+      ...((l) => (l ? { feedback_levels: l } : {}))(levelCounts(mine)),
     };
   });
 }

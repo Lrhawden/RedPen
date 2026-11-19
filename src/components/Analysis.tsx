@@ -164,6 +164,22 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
     } catch { toast.error("Couldn't make the class report."); }
     finally { task.end(); }
   }
+  // Each student's retry questions with the answers, by name, for checking the "Act on your feedback" work.
+  async function retrySheet() {
+    if (busy) return;
+    const task = startTabWork(taskId, "Making the retry answers", "Loading the papers…");
+    try {
+      const m = await import("@/lib/marked-papers.browser");
+      const { download } = await import("@/lib/printables.browser");
+      const scripts = await m.loadScripts(assessmentId, students);
+      if (!scripts.length) { toast.error("No marked scripts yet."); return; }
+      const author = await m.loadAuthor().catch(() => "");
+      const file = await m.retryAnswers({ title, className, questions, maxMarks, author, feedbackParts }, scripts);
+      if (!file) { toast.error("No student has a retry question. Retries are written when Try this question is ticked in the feedback settings."); return; }
+      download(`${fname} retry answers.pdf`, file);
+    } catch { toast.error("Couldn't make the retry answers."); }
+    finally { task.end(); }
+  }
   return (
     <section className="grid gap-3 rounded-lg border bg-card p-4">
       <h2 className="text-lg font-medium">Marked papers</h2>
@@ -186,6 +202,7 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       <div className="flex flex-wrap gap-2">
         <Button onClick={make} disabled={!!busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}{busy ?? (version === "concise" ? "Download student sheets" : "Download marked papers")}</Button>
         <Button variant="outline" onClick={classReport} disabled={!!busy} title="The whole class on one grid, then the questions to go over and who lost marks on them. Names are worked out in your browser and are not sent anywhere.">Download class report</Button>
+        <Button variant="outline" onClick={retrySheet} disabled={!!busy} title="Each student's retry questions from Act on your feedback, with the answers, by name, for checking.">Download retry answers</Button>
       </div>
     </section>
   );

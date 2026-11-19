@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireAppAdmin } from "./admin-access";
+import { FEEDBACK_PARTS } from "./feedback-tailoring";
 
 /** Enqueue a database-held worker request so closing the browser cannot kill it. */
 export const kickWorker = createServerFn({ method: "POST" })
@@ -222,7 +223,7 @@ async function breakdownForAssessment(admin: ServiceClient, teacherId: string, a
 
 const feedbackSettingsInput = z.object({
   assessmentId: z.string().uuid(),
-  parts: z.array(z.enum(["missed", "keyword", "steps", "model_answer", "mistake", "practice"])),
+  parts: z.array(z.enum(FEEDBACK_PARTS)),
   limit: z.number().int().min(1).max(50).nullable(),
   priority: z.enum(["long_first", "most_lost", "paper_order"]),
 });

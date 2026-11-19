@@ -229,6 +229,7 @@ export type Database = {
           exam_marks: number | null
           feedback: string
           feedback_selected: boolean
+          feedback_level: string | null
           id: string
           keyword: string
           marks: number | null
@@ -238,6 +239,8 @@ export type Database = {
           reading_flags: string[]
           reading_status: string
           reason: string | null
+          retry: string
+          retry_answer: string
           review_reasons: string[]
           script_id: string
           teacher_id: string
@@ -258,6 +261,7 @@ export type Database = {
           exam_marks?: number | null
           feedback?: string
           feedback_selected?: boolean
+          feedback_level?: string | null
           id?: string
           keyword?: string
           marks?: number | null
@@ -267,6 +271,8 @@ export type Database = {
           reading_flags?: string[]
           reading_status?: string
           reason?: string | null
+          retry?: string
+          retry_answer?: string
           review_reasons?: string[]
           script_id: string
           teacher_id: string
@@ -287,6 +293,7 @@ export type Database = {
           exam_marks?: number | null
           feedback?: string
           feedback_selected?: boolean
+          feedback_level?: string | null
           id?: string
           keyword?: string
           marks?: number | null
@@ -296,6 +303,8 @@ export type Database = {
           reading_flags?: string[]
           reading_status?: string
           reason?: string | null
+          retry?: string
+          retry_answer?: string
           review_reasons?: string[]
           script_id?: string
           teacher_id?: string

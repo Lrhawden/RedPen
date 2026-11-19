@@ -138,3 +138,42 @@ export function keywordLine(keyword: string): string {
   const k = keyword.trim().replace(/[.;,\s]+$/, "");
   return k ? `${/[,;/]| and /.test(k) ? "Key words" : "Key word"}: ${k}` : "";
 }
+
+/**
+ * "Act on your feedback": printed after What went well and Even better if, so the student acts on the
+ * feedback at once. It lists the student's retry questions, each with lines to answer on, then one line
+ * for the student's own target. The answer lines are dotted text, as on a typed worksheet, because the
+ * sheet has no drawn rules or boxes. The whole block stays on one page.
+ */
+export const ACT_HEADING = "Act on your feedback";
+export const EBI_TARGET = "My EBI target next time:";
+/** Space for one handwritten line, wider than a line of type so a student can write on it. */
+export const WRITING_LINE_H = 8;
+
+/** Lines to answer a retry on: a calculation needs room for its working. */
+export const answerLineCount = (type?: string | null) => (type === "calculation" ? 4 : 3);
+
+export interface ActRow { kind: "heading" | "text" | "line"; text: string }
+export interface Retry { number: string; text: string; type?: string | null | undefined }
+
+/** The rows of the block, in order, or none when the student has no retry and no Even better if. */
+export function actOnFeedbackRows(retries: Retry[], hasEbi: boolean): ActRow[] {
+  const shown = retries.filter((r) => r.text.trim());
+  if (!shown.length && !hasEbi) return [];
+  const line: ActRow = { kind: "line", text: "" };
+  return [
+    { kind: "heading", text: ACT_HEADING },
+    ...shown.flatMap((r) => [
+      { kind: "text" as const, text: `${/^\d/.test(r.number) ? `Question ${r.number}` : r.number}, try this: ${r.text.trim()}` },
+      ...Array.from({ length: answerLineCount(r.type) }, () => line),
+    ]),
+    { kind: "text", text: EBI_TARGET },
+    line,
+  ];
+}
+
+/** A row of spaced dots that fills `width`, given the width of one ". " pair in the font. */
+export function dottedLine(width: number, pairWidth: number): string {
+  if (!(width > 0) || !(pairWidth > 0)) return "";
+  return ". ".repeat(Math.floor(width / pairWidth)).trimEnd();
+}

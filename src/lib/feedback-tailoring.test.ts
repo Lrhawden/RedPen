@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breakdownLines, chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority, feedbackTier, needsBreakdown, readBreakdown } from "./feedback-tailoring";
+import { breakdownLines, chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority, feedbackStyle, feedbackTier, needsBreakdown, practiceFor, rankFeedbackQuestions, readBreakdown, retryTargets } from "./feedback-tailoring";
 
 const q = (number: string, max_marks: number, marks: number, type: string | null, order: number) => ({ number, max_marks, marks, type, order });
 
@@ -90,5 +90,52 @@ describe("question breakdown", () => {
     expect(needsBreakdown(null, ["missed", "keyword"])).toBe(false);
     expect(needsBreakdown(null, ["model_answer"])).toBe(true);
     expect(needsBreakdown(stored, ["model_answer"])).toBe(false);
+  });
+});
+
+describe("hint or fix", () => {
+  it("is always fix with hints off", () => {
+    expect(feedbackStyle(3, 4, false)).toBe("fix");
+  });
+  it("hints when exactly one mark was lost, a 1-mark question scored 0 included", () => {
+    expect(feedbackStyle(3, 4, true)).toBe("hint");
+    expect(feedbackStyle(0, 1, true)).toBe("hint");
+    expect(feedbackStyle(1, 2, true)).toBe("hint");
+  });
+  it("hints when less than half the marks were lost", () => {
+    expect(feedbackStyle(4, 6, true)).toBe("hint");
+  });
+  it("fixes when half or more were lost", () => {
+    expect(feedbackStyle(3, 6, true)).toBe("fix");
+    expect(feedbackStyle(0, 3, true)).toBe("fix");
+  });
+  it("has nothing to hint at full marks", () => {
+    expect(feedbackStyle(2, 2, true)).toBe("fix");
+  });
+  it("keeps hint out of the default parts", () => {
+    expect(feedbackParts(null)).not.toContain("hint");
+    expect(feedbackParts(["missed", "hint"])).toEqual(["missed", "hint"]);
+  });
+});
+
+describe("retry questions", () => {
+  it("go to the top two chosen questions in the teacher's priority", () => {
+    const chosen = chooseFeedbackQuestions(paper, 4, "long_first");
+    expect(numbers(retryTargets(chosen, "long_first"))).toEqual(["5", "3"]);
+    expect(numbers(retryTargets(chosen, "most_lost"))).toEqual(["5", "3"]);
+    expect(numbers(retryTargets(chosen, "paper_order"))).toEqual(["2", "3"]);
+  });
+  it("can be capped", () => {
+    expect(retryTargets(paper, "most_lost", 1)).toHaveLength(1);
+    expect(retryTargets(paper, "most_lost", 0)).toEqual([]);
+  });
+  it("ranking keeps only questions that lost marks", () => {
+    expect(numbers(rankFeedbackQuestions(paper, "paper_order"))).not.toContain("4");
+  });
+  it("prefer the student's own retry over the paper's practice question", () => {
+    const b = { steps: [], model_answer: "", mistake: "", practice_question: "Paper practice?", practice_answer: "x" };
+    expect(practiceFor("Your own retry?", b)).toBe("Your own retry?");
+    expect(practiceFor("  ", b)).toBe("Paper practice?");
+    expect(practiceFor(null, null)).toBe("");
   });
 });
