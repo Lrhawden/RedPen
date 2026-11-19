@@ -24,14 +24,14 @@ export const Route = createFileRoute("/")({
   component: Landing,
 });
 
-/** The six steps, told in pictures (made in Canva, public/illustrations) with a few words each. */
+/** The six steps, told in pictures (unDraw, public/illustrations) with a few words each. */
 const STEPS = [
-  { img: "/illustrations/add-test.webp", label: "Add a test" },
-  { img: "/illustrations/mark-scheme.webp", label: "Add the mark scheme" },
-  { img: "/illustrations/class-list.webp", label: "Add your class list" },
-  { img: "/illustrations/print.webp", label: "Print personalised papers" },
-  { img: "/illustrations/scan.webp", label: "Do the test, scan the pile" },
-  { img: "/illustrations/feedback.webp", label: "Feedback for students and teacher" },
+  { img: "/illustrations/add-test.svg", label: "Add a test" },
+  { img: "/illustrations/mark-scheme.svg", label: "Add the mark scheme" },
+  { img: "/illustrations/class-list.svg", label: "Add your class list" },
+  { img: "/illustrations/print.svg", label: "Print personalised papers" },
+  { img: "/illustrations/scan.svg", label: "Do the test, scan the pile" },
+  { img: "/illustrations/feedback.svg", label: "Feedback for students and teacher" },
 ];
 
 const TRUST = [
@@ -63,7 +63,7 @@ function Landing() {
               <Button asChild size="lg" variant="outline"><a href="#feedback">See the feedback <ChevronRight className="h-4 w-4" /></a></Button>
             </div>
           </div>
-          <img src="/illustrations/feedback.webp" alt="A student holding a marked test beside a teacher reading a class report" className="mx-auto hidden w-full max-w-lg rounded-3xl md:block" />
+          <img src="/illustrations/feedback.svg" alt="A teacher going through results with the class" className="mx-auto hidden w-full max-w-lg md:block" />
         </section>
 
         <section id="how" className="mx-auto max-w-7xl scroll-mt-6 px-4 pb-20 sm:px-6">
@@ -75,7 +75,7 @@ function Landing() {
                 <li key={s.label} className="relative flex flex-col items-center text-center">
                   <span className={`z-10 -mb-5 grid h-10 w-10 place-items-center rounded-full text-lg font-semibold text-primary-foreground shadow ${last ? "bg-mark" : "bg-primary"}`}>{i + 1}</span>
                   <div className={`w-full overflow-hidden rounded-2xl border bg-card shadow-sm ${last ? "ring-2 ring-mark ring-offset-2 ring-offset-background" : ""}`}>
-                    <img src={s.img} alt="" className="aspect-square w-full object-cover" loading="lazy" />
+                    <img src={s.img} alt="" className="aspect-square w-full object-contain p-5" loading="lazy" />
                   </div>
                   <p className={`mt-4 text-base font-semibold leading-snug ${last ? "text-mark" : ""}`}>{s.label}</p>
                   {!last && <ChevronRight className="absolute -right-5 top-[45%] hidden h-5 w-5 text-muted-foreground xl:block" aria-hidden />}

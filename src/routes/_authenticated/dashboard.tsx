@@ -37,7 +37,7 @@ function Dashboard() {
   return (
     <>
       <div className="flex items-center gap-5">
-        <img src={ILLUSTRATIONS.welcome} alt="" className="hidden h-24 w-24 shrink-0 rounded-2xl sm:block" />
+        <img src={ILLUSTRATIONS.welcome} alt="" className="hidden h-24 w-24 shrink-0 object-contain sm:block" />
         <div className="flex-1"><PageHeader title={`Hello${first ? `, ${first}` : ""}`} description={profile.school_name ?? undefined} /></div>
       </div>
       {papersLoaded && assessmentsLoaded && <NextStep step={dashboardNextStep({ classes: classes.length, students, papers: papers.length, readyPapers, assessments: assessments.length })} />}
@@ -57,7 +57,7 @@ function Dashboard() {
       <ol className="grid gap-3">
         {steps.map((s, i) => (
           <li key={s.title} className="paper flex items-center gap-4 p-4">
-            <img src={s.image} alt="" className="h-16 w-16 shrink-0 rounded-xl" />
+            <img src={s.image} alt="" className="h-16 w-16 shrink-0 object-contain" />
             <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full font-display ${s.done ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"}`}>{s.done ? "✓" : i + 1}</span>
             <div className="flex-1"><p className="font-medium">{s.title}</p><p className="text-sm text-muted-foreground">{s.body}</p></div>
             {!s.done && <Button asChild variant="outline" size="sm"><Link to={s.to}>Open</Link></Button>}

@@ -1,19 +1,20 @@
 /**
- * The illustration pack: flat pictures in the site's teal, red and cream, made with Canva's image generator
- * (no words in them), served from public/illustrations. The front page shows the six steps; inside the app
+ * The illustration pack: unDraw illustrations (drawn by Katerina Limpitsouni, MIT licence, notice in
+ * public/illustrations/UNDRAW_LICENSE.txt), one consistent hand-drawn style, with unDraw's accent colour
+ * changed to the site's teal, served from public/illustrations as SVG. The front page shows the six steps; inside the app
  * they head empty and waiting screens so a teacher can see at a glance what to do next.
  */
 export const ILLUSTRATIONS = {
-  addTest: "/illustrations/add-test.webp",
-  markScheme: "/illustrations/mark-scheme.webp",
-  classList: "/illustrations/class-list.webp",
-  print: "/illustrations/print.webp",
-  scan: "/illustrations/scan.webp",
-  feedback: "/illustrations/feedback.webp",
-  welcome: "/illustrations/welcome.webp",
-  marking: "/illustrations/marking.webp",
-  review: "/illustrations/review.webp",
-  done: "/illustrations/done.webp",
-  notFound: "/illustrations/not-found.webp",
+  addTest: "/illustrations/add-test.svg",
+  markScheme: "/illustrations/mark-scheme.svg",
+  classList: "/illustrations/class-list.svg",
+  print: "/illustrations/print.svg",
+  scan: "/illustrations/scan.svg",
+  feedback: "/illustrations/feedback.svg",
+  welcome: "/illustrations/welcome.svg",
+  marking: "/illustrations/marking.svg",
+  review: "/illustrations/review.svg",
+  done: "/illustrations/done.svg",
+  notFound: "/illustrations/not-found.svg",
 } as const;
 export type Illustration = keyof typeof ILLUSTRATIONS;

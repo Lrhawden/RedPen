@@ -94,7 +94,7 @@ export function PageHeader({ title, description, action }: { title: string; desc
 export function EmptyState({ title, body, action, image }: { title: string; body: string; action?: ReactNode | undefined; image?: Illustration }) {
   return (
     <div className="paper flex flex-col items-center px-6 py-14 text-center">
-      {image && <img src={ILLUSTRATIONS[image]} alt="" className="mb-6 h-40 w-40 rounded-2xl" />}
+      {image && <img src={ILLUSTRATIONS[image]} alt="" className="mb-6 h-36 w-60 max-w-full object-contain" />}
       <h2 className="text-xl font-medium">{title}</h2>
       <p className="mt-2 max-w-sm text-sm text-muted-foreground">{body}</p>
       {action && <div className="mt-6">{action}</div>}
