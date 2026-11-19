@@ -1,3 +1,5 @@
+import { NextStep } from "@/components/NextStep";
+import { assessmentNextStep } from "@/lib/next-step";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -161,6 +163,8 @@ function AssessmentPage() {
           </AlertDialog>
         </div>
       </div>
+      <NextStep step={assessmentNextStep({ students: students.length, batches, scripts, sorting: batches.some((b) => !!sorting(b.id)) })}
+        currentTab={search.tab ?? "scans"} onTab={(t) => navigate({ search: { tab: t }, replace: true })} />
       <Tabs value={search.tab ?? "scans"} onValueChange={(t) => navigate({ search: { tab: t as "scans" | "mark" | "analysis" }, replace: true })}>
         <TabsList className="mb-4">
           <TabsTrigger value="scans">Scans</TabsTrigger>

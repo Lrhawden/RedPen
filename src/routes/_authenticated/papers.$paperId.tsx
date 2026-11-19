@@ -1,3 +1,5 @@
+import { NextStep } from "@/components/NextStep";
+import { paperNextStep } from "@/lib/next-step";
 import { useEffect, useRef } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -206,6 +208,7 @@ function PaperDetail() {
         ) : undefined}
       />
       <JobsPanel paperId={paperId} />
+      {(() => { const step = paperNextStep({ questions: questions.length, extracting, status: paper.status, ready, openQueries: keyOpen }); return step && <NextStep step={step} />; })()}
       {paper.stated_total != null && questions.length > 0 && paper.stated_total !== total && (
         <div className="mb-6 flex items-start gap-3 rounded-lg border border-mark bg-mark-soft p-4 text-sm">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-mark" />

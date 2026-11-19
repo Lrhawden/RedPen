@@ -1,3 +1,4 @@
+import { NextStep } from "@/components/NextStep";
 import { useServerFn } from "@tanstack/react-start";
 import { purgeDeletedFiles } from "@/lib/jobs.functions";
 import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-router";
@@ -86,6 +87,7 @@ function ClassDetail() {
           </div>
         )}
       </div>
+      {students.length > 0 && <NextStep step={{ image: "print", title: "Set an assessment for this class", body: "Choose a ready paper, then print a personalised paper for every student.", to: "/assessments", action: "Go to assessments" }} />}
       {students.length === 0 ? (
         <EmptyState
           image="classList"
