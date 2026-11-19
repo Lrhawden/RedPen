@@ -246,7 +246,9 @@ export async function loadRetry(questions: CQuestion[]): Promise<RetrySource> {
 }
 
 /** Pieces are printed at the paper's own size where they fit, and no smaller than this share of it. */
-const MIN_SNIP_SCALE = 0.7;
+const MIN_SNIP_SCALE = 0.7, LAST_SNIP_SCALE = 0.6;
+/** Space inside the question's frame, above and below the piece of paper. */
+const SNIP_FRAME_PAD = 1.5;
 const TRY_STYLE = { pt: 9.5, rowH: 5 };
 const TRY_COLS: Col[] = [{ w: 24 }, { w: 156 }];
 
@@ -292,15 +294,18 @@ async function tryAgainPage(doc: JsPDF, ctx: Ctx, name: string, plan: TryPlan, s
 
   // Room the test question needs besides its picture, and the picture at the paper's own size.
   const measure = (rows: CellIn[][], cols: Col[]) => (rows.length ? table(doc, M, 0, cols, rows, TRY_STYLE, false) : 0);
-  const titleH = test ? 7 : 0;
-  const testFixed = titleH + measure(testHead, testCols) + 1 + measure(supportRows, supportCols) + (imgs.length ? imgs.length : measure(textRows, testCols));
+  const titleH = test ? 9 : 0;
+  // Each piece sits in a frame as wide as the tables, SNIP_FRAME_PAD above and below it.
+  const testFixed = titleH + measure(testHead, testCols) + measure(supportRows, supportCols) + (imgs.length ? imgs.length * 2 * SNIP_FRAME_PAD : measure(textRows, testCols));
   const natural = imgs.reduce((n, i) => n + i.h * Math.min(1, W / i.w), 0);
 
   // Answer boxes shrink before the test question does; the question is then shrunk, to a limit.
   const itemsH = (box: number) => plan.items.reduce((n, it, i) => n + measure(itemRows(it, i, box), TRY_COLS) + 3, 0);
   const room = PAGE_BOTTOM - y;
-  const box = itemsH(16) + testFixed + natural <= room ? 16 : 11;
-  const scale = natural > 0 ? Math.max(MIN_SNIP_SCALE, Math.min(1, (room - itemsH(box) - testFixed) / natural)) : 1;
+  const fits = (box: number, k: number) => itemsH(box) + testFixed + natural * k <= room;
+  const box = [16, 12].find((b) => fits(b, 1)) ?? [12, 9].find((b) => fits(b, MIN_SNIP_SCALE)) ?? 9;
+  // Below MIN_SNIP_SCALE only as far as LAST_SNIP_SCALE, to keep the side to one page; past that it goes overleaf.
+  const scale = natural > 0 ? Math.max(LAST_SNIP_SCALE, Math.min(1, (room - itemsH(box) - testFixed) / natural)) : 1;
 
   for (const [i, it] of plan.items.entries()) {
     const rows = itemRows(it, i, box);
@@ -315,20 +320,19 @@ async function tryAgainPage(doc: JsPDF, ctx: Ctx, name: string, plan: TryPlan, s
     return { w: i.w * k * fit, h: i.h * k * fit };
   });
   const firstH = sizes[0]?.h ?? measure(textRows, testCols);
-  if (y + testFixed + firstH - (imgs.length ? imgs.length : measure(textRows, testCols)) > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
-  y += 2;
-  t.size(11); doc.setTextColor(...INK); t.text("Now the real one", M, y + 3, "bold");
+  if (y + testFixed + firstH - (imgs.length ? (imgs.length - 1) * 2 * SNIP_FRAME_PAD : measure(textRows, testCols)) > PAGE_BOTTOM + 0.5) { doc.addPage("a4", "portrait"); y = M + 4; }
+  t.size(11); doc.setTextColor(...INK); t.text("Now the real one", M, y + 5, "bold");
   y += titleH - 2;
   y = table(doc, M, y, testCols, testHead, TRY_STYLE);
   if (supportRows.length) y = table(doc, M, y, supportCols, supportRows, TRY_STYLE);
-  y += 1;
   if (!imgs.length) { table(doc, M, y, testCols, textRows, TRY_STYLE); return; }
+  // The question hangs from the rows above in a frame the width of the tables, centred in it when it is shrunk.
   for (const [i, img] of imgs.entries()) {
-    const z = sizes[i]!;
-    if (y + z.h > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
-    doc.addImage(img.data, "JPEG", M, y, z.w, z.h, undefined, "NONE");
-    doc.setLineWidth(0.12); doc.setDrawColor(...GRID); doc.rect(M, y, z.w, z.h, "S");
-    y += z.h + 1;
+    const z = sizes[i]!, h = z.h + 2 * SNIP_FRAME_PAD;
+    if (y + h > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
+    doc.addImage(img.data, "JPEG", M + (W - z.w) / 2, y + SNIP_FRAME_PAD, z.w, z.h, undefined, "NONE");
+    doc.setLineWidth(0.12); doc.setDrawColor(...GRID); doc.rect(M, y, W, h, "S");
+    y += h;
   }
 }
 
