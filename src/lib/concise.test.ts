@@ -56,6 +56,7 @@ describe("studentSummary", () => {
     expect(ben.fixes.map((f) => f.number)).toEqual(["1", "3"]);
     expect(ben.fixes[0]).toMatchObject({ mark: 0, max: 2, todo: "Say white reflects all colours.", keywords: "reflects", practice: "" });
     expect(ben.fixes[1]!.practice).toContain("30 N");
+    expect(ben.fixes[1]).toMatchObject({ id: "3", practiceAnswer: "15 Nm" });
   });
   it("gives no fix for a question the teacher gave full marks", () => {
     expect(studentSummary(scripts[2]!, questions, scripts).fixes.map((f) => f.number)).toEqual(["1"]);

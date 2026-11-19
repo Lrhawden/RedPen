@@ -2,15 +2,19 @@
  * Browser-only: the "concise" downloads as PDFs. Import dynamically.
  *
  * Each student's sheet is one side of A4 (the questions to fix go overleaf only on a very long paper),
- * and the class report is a landscape grid followed by one page on what to teach next. Both are laid
+ * with, when asked for, a "Try it again" side behind it: the questions to fix cut from the blank question
+ * paper, to answer again. The answers to the "Now try" questions and the mark scheme for those questions
+ * go on slips, one per student, in a file of their own for marking in class. The class report is a landscape grid followed by one page on what to teach next. Both are laid
  * out as tables cut from a spreadsheet, at the owner's request: the Calibri-like paper font, thin grey
  * gridlines, a grey bold header row, numbers to the right, and the pale red, amber and green fills of
  * conditional formatting. The figures come from concise.ts.
  */
 import type { jsPDF as JsPDF } from "jspdf";
+import { supabase } from "@/integrations/supabase/client";
 import { addPaperFonts } from "./pdf-fonts.browser";
+import { questionSnips, slipScheme, type SnipRegion } from "./retry-snip";
 import { finish, pen } from "./marked-papers.browser";
-import { clipped, classSummary, oneDp, pct, rag, share, studentSummary, type CQuestion, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type StudentSummary } from "./concise";
+import { clipped, classSummary, oneDp, pct, rag, share, shortQuestion, studentSummary, type CQuestion, type Fix, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type StudentSummary } from "./concise";
 
 type RGB = [number, number, number];
 export const INK: RGB = [0, 0, 0], GRID: RGB = [128, 128, 128], HEAD: RGB = [217, 217, 217];
@@ -88,10 +92,15 @@ export function heading(doc: JsPDF, x: number, y: number, w: number, title: stri
   return y + 17;
 }
 
-export interface ConciseOptions { showClassAverage: boolean }
+export interface ConciseOptions {
+  showClassAverage: boolean;
+  /** A "Try it again" side behind each sheet, and a file of answer slips for marking it in class. */
+  tryAgain?: boolean;
+}
 interface Ctx { title: string; className: string; questions: CQuestion[]; author?: string }
 
-function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptions) {
+/** Draws one student's sheet and returns the questions to fix it shows (fewer than chosen when they would not fit). */
+function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptions): Fix[] {
   const t = pen(doc);
   measure = (x, pt) => { t.size(pt); return t.width(x); };
   const cls = opt.showClassAverage;
@@ -138,7 +147,7 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
   }
   y = end + 6;
 
-  if (!s.fixes.length) return;
+  if (!s.fixes.length) return [];
   const fixCols: Col[] = [{ w: 14 }, { w: 16 }, { w: 118 }, { w: 32 }];
   const rowsFor = (fixes: StudentSummary["fixes"], box: number): CellIn[][] => [[H("Q"), H("Your mark", { align: "right" }), H("What to do"), H("Key words")],
     ...fixes.flatMap((f): CellIn[][] => [
@@ -156,6 +165,7 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
   const title = fixes.length === 1 ? "One to fix" : fixes.length === 2 ? "Two to fix" : "Three to fix";
   t.size(11); t.text(title, M, y, "bold");
   table(doc, M, y + 2, fixCols, fixRows, style);
+  return fixes;
 }
 
 export async function newDoc(orientation: "portrait" | "landscape"): Promise<JsPDF> {
@@ -166,24 +176,186 @@ export async function newDoc(orientation: "portrait" | "landscape"): Promise<JsP
   return doc;
 }
 
-/** One sheet per student, in one file or one file each. */
-export async function conciseSheets(ctx: Ctx, scripts: CScript[], opt: ConciseOptions, perStudent: boolean, onProgress?: (n: number) => void) {
+/** A piece of the blank question paper, cut and ready to place. */
+interface SnipImg { data: Uint8Array; w: number; h: number }
+/** What the "Try it again" side and the answer slips need from the paper: its blank pages, answer boxes and mark scheme. */
+export interface RetrySource { snips: (questionId: string) => Promise<SnipImg[]>; scheme: Map<string, string> }
+
+/** Cut pieces are at most this many pixels wide: sharp enough to print, small enough for a class in one file. */
+const SNIP_PX = 1400;
+
+/**
+ * Loads the paper behind these questions, read through the teacher's own session. Each question's pieces are
+ * cut once and shared by every student. Nothing here comes from a student's script, so no name or writing
+ * can appear on the "Try it again" side.
+ */
+export async function loadRetry(questions: CQuestion[]): Promise<RetrySource> {
+  const ids = questions.map((q) => q.id);
+  const { data: rows } = await supabase.from("questions").select("id, paper_id, mark_scheme").in("id", ids);
+  const scheme = new Map((rows ?? []).map((r) => [r.id, slipScheme(r.mark_scheme ?? "")]));
+  const paperId = rows?.[0]?.paper_id;
+  const [{ data: regions }, { data: pages }] = paperId ? await Promise.all([
+    supabase.from("question_regions").select("question_id, page_number, x, y, w, h").in("question_id", ids),
+    supabase.from("paper_pages").select("page_number, image_path").eq("paper_id", paperId),
+  ]) : [{ data: [] }, { data: [] }];
+  const pagePath = new Map((pages ?? []).filter((p) => p.image_path).map((p) => [p.page_number, p.image_path!]));
+  const bitmaps = new Map<number, Promise<ImageBitmap | null>>();
+  const page = (n: number) => {
+    if (!bitmaps.has(n)) bitmaps.set(n, (async () => {
+      const path = pagePath.get(n);
+      if (!path) return null;
+      const { data } = await supabase.storage.from("papers").download(path);
+      return data ? createImageBitmap(data) : null;
+    })().catch(() => null));
+    return bitmaps.get(n)!;
+  };
+  const cut = new Map<string, Promise<SnipImg[]>>();
+  const snips = (questionId: string) => {
+    if (!cut.has(questionId)) cut.set(questionId, (async () => {
+      const out: SnipImg[] = [];
+      for (const s of questionSnips(questionId, ids, (regions ?? []) as SnipRegion[])) {
+        const bmp = await page(s.page_number);
+        if (!bmp) return [];
+        const sx = s.rect.x * bmp.width, sy = s.rect.y * bmp.height, sw = s.rect.w * bmp.width, sh = s.rect.h * bmp.height;
+        const k = Math.min(1, SNIP_PX / sw);
+        const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+        const c = new OffscreenCanvas(w, h);
+        const g = c.getContext("2d");
+        if (!g) return [];
+        g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+        g.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
+        const blob = await c.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+        // The piece's size in millimetres on the page it was cut from, so it can be printed at the paper's own size.
+        out.push({ data: new Uint8Array(await blob.arrayBuffer()), w: s.rect.w * 210, h: s.rect.w * 210 * (sh / sw) });
+      }
+      return out;
+    })().catch(() => []));
+    return cut.get(questionId)!;
+  };
+  return { snips, scheme };
+}
+
+/** Pieces are printed at the paper's own size where they fit, and no smaller than this share of it. */
+const MIN_SNIP_SCALE = 0.7;
+
+/**
+ * The "Try it again" side: each question the student is to fix, as printed on the paper with its empty answer
+ * space, under a line with last time's mark and a space for this time's. Without the question paper the
+ * question's words are printed with a box to answer in.
+ */
+async function tryAgainPage(doc: JsPDF, ctx: Ctx, name: string, fixes: Fix[], retry: RetrySource) {
+  const t = pen(doc);
+  doc.addPage("a4", "portrait");
+  let y = heading(doc, M, M, W, name, "Try it again", [ctx.className, ctx.title].filter(Boolean).join(", "), "");
+  t.size(10);
+  for (const l of t.wrap("Answer these questions again, using what to do on the other side. Then swap with a partner and mark each other's with the answer slip.", W)) { t.text(l, M, y); y += 4.4; }
+  y += 2;
+  const headCols: Col[] = [{ w: 110 }, { w: 35, align: "right" }, { w: 35, align: "right" }];
+  const head = (f: Fix): CellIn[][] => [[H(`Question ${f.number}`), H(`Last time ${f.mark}/${f.max}`, { align: "right" }), H(`This time ____/${f.max}`, { align: "right" })]];
+  const headH = table(doc, M, 0, headCols, head(fixes[0]!), { pt: 9.5, rowH: 5 }, false);
+  const blocks = await Promise.all(fixes.map(async (f) => {
+    const q = ctx.questions.find((x) => x.id === f.id);
+    return { f, imgs: await retry.snips(f.id), text: q ? shortQuestion(q) : "" };
+  }));
+  // Without the question paper: the question's words, and room to answer that grows with its marks.
+  const boxH = (f: Fix) => Math.min(70, 14 + 7 * f.max);
+  const textRows = (b: (typeof blocks)[number]): CellIn[][] => [[{ t: b.text || `Question ${b.f.number}`, wrap: true, span: 3 }], [{ t: "", span: 3, minH: boxH(b.f) }]];
+  const fixedH = (b: (typeof blocks)[number]) => headH + 5 + (b.imgs.length ? 0 : table(doc, M, 0, headCols, textRows(b), { pt: 9.5, rowH: 5 }, false));
+  // One scale for every piece on the side: the paper's own size if the side holds them, else smaller, to a limit.
+  const natural = blocks.reduce((n, b) => n + b.imgs.reduce((m, i) => m + i.h * Math.min(1, W / i.w), 0), 0);
+  const fixed = blocks.reduce((n, b) => n + fixedH(b), 0);
+  const scale = natural > 0 ? Math.max(MIN_SNIP_SCALE, Math.min(1, (PAGE_BOTTOM - y - fixed) / natural)) : 1;
+  for (const b of blocks) {
+    const sizes = b.imgs.map((i) => {
+      const k = Math.min(1, W / i.w) * scale;
+      // A piece taller than a whole side is fitted to one.
+      const fit = Math.min(1, (PAGE_BOTTOM - M - 4 - headH - 2) / (i.h * k));
+      return { w: i.w * k * fit, h: i.h * k * fit };
+    });
+    const first = sizes[0]?.h ?? table(doc, M, 0, headCols, textRows(b), { pt: 9.5, rowH: 5 }, false);
+    if (y + headH + 1 + first > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
+    y = table(doc, M, y, headCols, head(b.f), { pt: 9.5, rowH: 5 }) + 1;
+    if (!b.imgs.length) { y = table(doc, M, y, headCols, textRows(b), { pt: 9.5, rowH: 5 }) + 5; continue; }
+    for (const [i, img] of b.imgs.entries()) {
+      const z = sizes[i]!;
+      if (y + z.h > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
+      doc.addImage(img.data, "JPEG", M, y, z.w, z.h, undefined, "NONE");
+      doc.setLineWidth(0.12); doc.setDrawColor(...GRID); doc.rect(M, y, z.w, z.h, "S");
+      y += z.h + 1;
+    }
+    y += 4;
+  }
+}
+
+/** One answer slip: the student's name, then for each question to fix the "Now try" answer and the mark scheme. */
+function slipRows(ctx: Ctx, name: string, fixes: Fix[], scheme: Map<string, string>): CellIn[][] {
+  const paper = [ctx.className, ctx.title].filter(Boolean).join(", ");
+  return [
+    [H(name, { span: 2 }), H(paper, { align: "right" })],
+    ...fixes.flatMap((f): CellIn[][] => [
+      ...(f.practice ? [[{ t: f.number, bold: true }, { t: "Now try", bold: true }, { t: f.practiceAnswer || "No answer was written for this one: ask your teacher.", wrap: true }]] : []),
+      [{ t: f.practice ? "" : f.number, bold: true }, { t: `Question again (${f.max} mark${f.max === 1 ? "" : "s"})`, bold: true, wrap: true }, { t: scheme.get(f.id) || f.modelAnswer || "Ask your teacher.", wrap: true }],
+    ]),
+  ];
+}
+
+/** Answer slips for the class, stacked down A4 with a dashed line to cut along between them. A slip is never split. */
+async function answerSlips(ctx: Ctx, slips: { name: string; fixes: Fix[] }[], scheme: Map<string, string>): Promise<JsPDF> {
+  const doc = await newDoc("portrait");
+  const t = pen(doc);
+  const cols: Col[] = [{ w: 14 }, { w: 40 }, { w: 126 }];
+  const style = { pt: 9, rowH: 4.8 };
+  let y = heading(doc, M, M, W, "Answer slips", "", [ctx.className, ctx.title].filter(Boolean).join(", "), "Cut along the dashed lines");
+  t.size(9.5); t.text("Give each slip to the partner marking that student's \"Try it again\" side.", M, y); y += 5;
+  for (const s of slips) {
+    const rows = slipRows(ctx, s.name, s.fixes, scheme);
+    const h = table(doc, M, 0, cols, rows, style, false);
+    if (y + h > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M; }
+    table(doc, M, y, cols, rows, style);
+    y += h + 4;
+    if (y < PAGE_BOTTOM) {
+      doc.setLineWidth(0.2); doc.setDrawColor(...GRID); doc.setLineDashPattern([2, 1.5], 0);
+      doc.line(0, y, 210, y);
+      doc.setLineDashPattern([], 0);
+    }
+    y += 4;
+  }
+  return doc;
+}
+
+/**
+ * One sheet per student, in one file or one file each, with the "Try it again" side and the answer slips when
+ * asked for. In the one file each student's pages are made even, so printed double-sided no student starts on
+ * the back of another's sheet.
+ */
+export async function conciseSheets(ctx: Ctx, scripts: CScript[], opt: ConciseOptions, perStudent: boolean, onProgress?: (n: number) => void, retry?: RetrySource) {
   const paper = [ctx.className, ctx.title].filter(Boolean).join(" ");
   const files: { name: string; bytes: Uint8Array }[] = [];
+  const slips: { name: string; fixes: Fix[] }[] = [];
   const doc = perStudent ? null : await newDoc("portrait");
+  const draw = async (d: JsPDF, s: CScript) => {
+    const start = d.getNumberOfPages();
+    const fixes = studentSheet(d, ctx, studentSummary(s, ctx.questions, scripts), opt);
+    if (!opt.tryAgain || !retry) return;
+    if (fixes.length) {
+      await tryAgainPage(d, ctx, s.name, fixes, retry);
+      slips.push({ name: s.name, fixes });
+    }
+    if (!perStudent && (d.getNumberOfPages() - start + 1) % 2) d.addPage("a4", "portrait");
+  };
   for (const [i, s] of scripts.entries()) {
-    const summary = studentSummary(s, ctx.questions, scripts);
     if (perStudent) {
       const one = await newDoc("portrait");
-      studentSheet(one, ctx, summary, opt);
+      await draw(one, s);
       files.push({ name: `${s.name.replace(/[^\w\- ]+/g, "")}.pdf`, bytes: finish(one, [s.name, paper].filter(Boolean).join(", "), ctx.author) });
     } else {
       if (i > 0) doc!.addPage("a4", "portrait");
-      studentSheet(doc!, ctx, summary, opt);
+      await draw(doc!, s);
     }
     onProgress?.(i + 1);
   }
-  return { combined: doc ? finish(doc, `${paper} student sheets`.trim(), ctx.author) : null, perStudent: files };
+  const slipFile = slips.length && retry ? finish(await answerSlips(ctx, slips, retry.scheme), `${paper} answer slips`.trim(), ctx.author) : null;
+  return { combined: doc ? finish(doc, `${paper} student sheets`.trim(), ctx.author) : null, perStudent: files, slips: slipFile };
 }
 
 /** A mark as a score out of the maximum: "1/3". */

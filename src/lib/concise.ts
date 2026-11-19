@@ -80,7 +80,13 @@ function grouped(figures: QuestionFigure[], key: "topic" | "skill", student: CSc
   return key === "skill" ? out.sort((a, b) => SKILLS.indexOf(a.name as Skill) - SKILLS.indexOf(b.name as Skill)) : out;
 }
 
-export interface Fix { number: string; mark: number; max: number; todo: string; keywords: string; practice: string }
+export interface Fix {
+  id: string; number: string; mark: number; max: number; todo: string; keywords: string;
+  /** The paper's practice question ("Now try"), and its answer, which is printed only on the answer slips. */
+  practice: string; practiceAnswer: string;
+  /** The paper's model answer for the question itself, for the answer slip when the mark scheme is not to hand. */
+  modelAnswer: string;
+}
 export interface StudentSummary {
   name: string;
   total: number; max: number; pct: number;
@@ -108,7 +114,10 @@ export function studentSummary(student: CScript, questions: CQuestion[], scripts
     .sort((x, y) => Number(!!y.a.feedback_selected) - Number(!!x.a.feedback_selected) || (y.q.max_marks - effectiveMark(y.a)) - (x.q.max_marks - effectiveMark(x.a)) || x.order - y.order)
     .slice(0, FIXES)
     .sort((x, y) => x.order - y.order)
-    .map(({ q, a }) => ({ number: q.number, mark: effectiveMark(a), max: q.max_marks, todo: a.feedback.trim(), keywords: a.keyword.trim(), practice: readBreakdown(q.breakdown)?.practice_question.trim() ?? "" }));
+    .map(({ q, a }) => {
+      const b = readBreakdown(q.breakdown);
+      return { id: q.id, number: q.number, mark: effectiveMark(a), max: q.max_marks, todo: a.feedback.trim(), keywords: a.keyword.trim(), practice: b?.practice_question.trim() ?? "", practiceAnswer: b?.practice_answer.trim() ?? "", modelAnswer: b?.model_answer.trim() ?? "" };
+    });
   return {
     name: student.name, total, max, pct: pct(total, max), classMean, classPct: pct(classMean, max),
     topics, skills: grouped(figures, "skill", student),

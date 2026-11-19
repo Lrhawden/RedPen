@@ -116,6 +116,7 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
   // "Concise" is one page per student (concise.ts); "full" is every question with the student's answer.
   const [version, setVersion] = useState("concise");
   const [classAverage, setClassAverage] = useState(true);
+  const [tryAgain, setTryAgain] = useState(true);
   const [perStudent, setPerStudent] = useState("combined");
   const [feedbackOnly, setFeedbackOnly] = useState(false);
   const [attach, setAttach] = useState(false);
@@ -129,10 +130,14 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       if (!scripts.length) { toast.error("No marked scripts yet."); return; }
       const author = await m.loadAuthor().catch(() => "");
       if (version === "concise") {
-        const { conciseSheets } = await import("@/lib/concise.browser");
-        const sheets = await conciseSheets({ title, className, questions, author }, scripts, { showClassAverage: classAverage }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
-        if (sheets.combined) download(`${fname} student sheets.pdf`, sheets.combined);
-        else await downloadZip(`${fname} student sheets.zip`, sheets.perStudent);
+        const { conciseSheets, loadRetry } = await import("@/lib/concise.browser");
+        const retry = tryAgain ? await loadRetry(questions) : undefined;
+        const sheets = await conciseSheets({ title, className, questions, author }, scripts, { showClassAverage: classAverage, tryAgain }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`), retry);
+        // The answer slips are their own file, printed and cut up separately; in a ZIP they go in with the sheets.
+        if (sheets.combined) {
+          download(`${fname} student sheets.pdf`, sheets.combined);
+          if (sheets.slips) download(`${fname} answer slips.pdf`, sheets.slips);
+        } else await downloadZip(`${fname} student sheets.zip`, [...sheets.perStudent, ...(sheets.slips ? [{ name: "Answer slips.pdf", bytes: sheets.slips }] : [])]);
         return;
       }
       const out = await m.markedPapers({ title, className, questions, maxMarks, author, feedbackParts }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
@@ -169,7 +174,10 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
         <div className="flex items-center gap-2"><RadioGroupItem value="zip" id="mp-z" /><Label htmlFor="mp-z">ZIP, one PDF per student</Label></div>
       </RadioGroup>
       {version === "concise" ? (
-        <div className="flex items-center gap-2"><Checkbox id="mp-avg" checked={classAverage} onCheckedChange={(v) => setClassAverage(!!v)} /><Label htmlFor="mp-avg">Show the class average beside each student's marks</Label></div>
+        <div className="flex flex-wrap gap-4">
+          <div className="flex items-center gap-2"><Checkbox id="mp-avg" checked={classAverage} onCheckedChange={(v) => setClassAverage(!!v)} /><Label htmlFor="mp-avg">Show the class average beside each student's marks</Label></div>
+          <div className="flex items-center gap-2"><Checkbox id="mp-try" checked={tryAgain} onCheckedChange={(v) => setTryAgain(!!v)} /><Label htmlFor="mp-try" title="A second side with the questions to fix cut from the question paper, to answer again, and a separate file of answer slips, one per student, for marking in class.">Add a "Try it again" side and answer slips</Label></div>
+        </div>
       ) : (
         <div className="flex flex-wrap gap-4">
           <div className="flex items-center gap-2"><Checkbox id="mp-f" checked={feedbackOnly} onCheckedChange={(v) => setFeedbackOnly(!!v)} /><Label htmlFor="mp-f">Feedback only (hide marks)</Label></div>
