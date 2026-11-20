@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireAppAdmin } from "./admin-access";
-import { assertAdmin, groupUsage, qualityStats, type CallRow } from "./admin-stats";
+import { assertAdmin, groupUsage, qualityStats, type AccountActivity, type CallRow, type MonthlySpend } from "./admin-stats";
 
 type Ctx = { supabase: { rpc: (f: "has_role", a: { _user_id: string; _role: "admin" }) => PromiseLike<{ data: boolean | null }> }; userId: string };
 async function requireAdmin(context: Ctx) {
@@ -33,6 +33,22 @@ export const adminUsage = createServerFn({ method: "GET" })
       byTeacher: groupUsage(rows, (r) => teacher.get(r.teacher_id) ?? "Unknown teacher"),
       byAssessment: groupUsage(rows, (r) => (r.assessment ? asmt.get(r.assessment) ?? "Deleted" : "Papers (not an assessment)")),
       failed: (failed ?? []).map((j) => ({ id: j.id, kind: j.kind, status: j.status, error: j.error, attempts: j.attempts, updated_at: j.updated_at, teacher: teacher.get(j.teacher_id) ?? "Unknown", script_id: j.script_id })),
+    };
+  });
+
+/** Each account's sign-ins and estimated AI spend, summed in the database (migration 0025). */
+export const adminAccounts = createServerFn({ method: "GET" })
+  .middleware([requireAppAdmin])
+  .handler(async ({ context }) => {
+    const admin = await requireAdmin(context as unknown as Ctx);
+    // These functions are newer than the generated types.
+    const rpc = admin.rpc.bind(admin) as unknown as (f: string) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+    const [accounts, months] = await Promise.all([rpc("admin_account_activity"), rpc("admin_monthly_spend")]);
+    if (accounts.error || months.error) throw new Error("Couldn't load accounts. Has migration 0025 been run?");
+    const num = (v: unknown) => Number(v ?? 0);
+    return {
+      accounts: ((accounts.data ?? []) as AccountActivity[]).map((a) => ({ ...a, sign_ins_30d: num(a.sign_ins_30d), sign_ins_total: num(a.sign_ins_total), spend_this_month: num(a.spend_this_month), spend_last_month: num(a.spend_last_month), spend_total: num(a.spend_total), ai_calls_total: num(a.ai_calls_total) })),
+      months: ((months.data ?? []) as MonthlySpend[]).map((m) => ({ ...m, ai_calls: num(m.ai_calls), spend_usd: num(m.spend_usd) })),
     };
   });
 

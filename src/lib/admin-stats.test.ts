@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { assertAdmin, groupUsage, NotAdminError, qualityStats } from "./admin-stats";
+import { assertAdmin, groupUsage, monthlySpendCsv, NotAdminError, qualityStats } from "./admin-stats";
 import { safeEqual } from "./inbound";
+
+describe("monthly spend CSV", () => {
+  it("names each account and quotes awkward cells", () => {
+    const csv = monthlySpendCsv(
+      [{ user_id: "u1", email: "a@school.uk", full_name: "Smith, Jo", school_name: 'High "School"', joined_at: "", last_sign_in_at: null, sign_ins_30d: 0, sign_ins_total: 0, spend_this_month: 0, spend_last_month: 0, spend_total: 0, ai_calls_total: 0 }],
+      [{ user_id: "u1", month: "2026-11-01", ai_calls: 3, spend_usd: 0.12345 }, { user_id: "gone", month: "2026-10-01", ai_calls: 1, spend_usd: 0.5 }],
+    );
+    expect(csv).toBe('Month,Name,School,Email,AI calls,Estimated spend (US$)\r\n2026-11,"Smith, Jo","High ""School""",a@school.uk,3,0.1235\r\n2026-10,Deleted account,,,1,0.5000\r\n');
+  });
+});
 
 describe("auth checks", () => {
   it("non-admins are refused", () => {
