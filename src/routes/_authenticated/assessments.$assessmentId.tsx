@@ -33,6 +33,7 @@ import { BUSY_STATUSES } from "@/lib/marking-progress";
 import { openUpload } from "@/lib/upload-group";
 import { assessmentQuery, batchesQuery, classJobsQuery, pagesQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Batch } from "@/lib/data";
 import { MarkingProgress } from "@/components/MarkingProgress";
+import { readScale } from "@/lib/grades";
 
 export const Route = createFileRoute("/_authenticated/assessments/$assessmentId")({
   head: () => ({ meta: [{ title: "Assessment — Test-Marking" }, { name: "description", content: "Print sheets, upload scans and check the split by student." }, { property: "og:title", content: "Assessment — Test-Marking" }, { property: "og:description", content: "Print sheets, upload scans and check the split by student." }] }),
@@ -222,8 +223,8 @@ function AssessmentPage() {
             );
           })}
         </TabsContent>
-        <TabsContent value="mark"><MarkingProgress scripts={scripts} jobs={classJobs} onChanged={refreshMarking} /><FeedbackSettings key={a.id} assessment={a} />{!a.pilot_mode && <FlaggedByQuestion assessmentId={a.id} questions={questions} students={students} />}<ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
-        <TabsContent value="analysis"><Analysis assessmentId={a.id} feedbackParts={a.feedback_parts} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} /></TabsContent>
+        <TabsContent value="mark"><MarkingProgress scripts={scripts} jobs={classJobs} onChanged={refreshMarking} /><FeedbackSettings key={a.id} assessment={a} />{!a.pilot_mode && <FlaggedByQuestion assessmentId={a.id} questions={questions} students={students} />}<ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} grades={readScale(paper.grade_boundaries)} /></TabsContent>
+        <TabsContent value="analysis"><Analysis assessmentId={a.id} feedbackParts={a.feedback_parts} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} paper={paper} /></TabsContent>
       </Tabs>
     </>
   );

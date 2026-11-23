@@ -13,13 +13,15 @@ import { classJobsQuery, RIGOUR_OPTIONS, scriptsQuery, type Student } from "@/li
 import { readingProgress } from "@/lib/reading-progress";
 import { kickWorker, remarkScript, retryScript } from "@/lib/jobs.functions";
 import { estimateRequests } from "@/lib/resolveMarks";
+import { gradeFor, gradeText, type GradeScale } from "@/lib/grades";
 
 export const SCRIPT_LABEL: Record<string, string> = { pending: "Waiting its turn", reading: "Reading handwriting", marking: "Marking", refereeing: "Settling disagreements", feedback: "Writing feedback", marked: "Marked", reviewed: "Reviewed", error: "Problem", stuck: "Stuck — contact admin" };
 const BUSY = ["pending", "reading", "marking", "refereeing", "feedback"];
 
-interface Props { assessmentId: string; classId: string; students: Student[]; rigour: string; board: string; maxMarks: number; pagesPerScript: number }
+/** grades: the paper's grade boundaries; each marked total is shown with its grade. */
+interface Props { assessmentId: string; classId: string; students: Student[]; rigour: string; board: string; maxMarks: number; pagesPerScript: number; grades?: GradeScale | null }
 
-export function ScriptList({ assessmentId, classId, students, rigour, board, maxMarks, pagesPerScript }: Props) {
+export function ScriptList({ assessmentId, classId, students, rigour, board, maxMarks, pagesPerScript, grades = null }: Props) {
   const qc = useQueryClient();
   const retry = useServerFn(retryScript);
   const kick = useServerFn(kickWorker);
@@ -78,6 +80,7 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, max
                 }}>Nudge</Button>
               </>}
               {done && <span className="text-sm tabular-nums">{s.total_marks ?? 0} / {maxMarks}</span>}
+              {done && (() => { const g = gradeFor(grades, s.total_marks ?? 0, maxMarks); return g != null && <Badge variant="outline" className="tabular-nums">{gradeText(g)}</Badge>; })()}
               {done && rigour !== "exam" && <span className="text-sm text-muted-foreground tabular-nums">Exam standard {s.exam_total ?? 0} / {maxMarks}</span>}
               {done && !!s.needs_review_count && <Badge className="bg-mark-soft text-foreground hover:bg-mark-soft">{s.needs_review_count} to check</Badge>}
               {s.error && <span className="text-sm text-destructive">{s.error}</span>}

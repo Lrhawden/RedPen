@@ -15,6 +15,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { addPaperFonts } from "./pdf-fonts.browser";
 import { questionSnips, slipScheme, type SnipRegion } from "./retry-snip";
 import { finish, pen } from "./marked-papers.browser";
+import { gradeCounts, gradeFor, gradeText, type GradeScale } from "./grades";
 import { clipped, classSummary, oneDp, pct, rag, share, shortQuestion, studentSummary, tryAgainPlan, type CQuestion, type Fix, type Support, type TryPlan, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type StudentSummary } from "./concise";
 
 type RGB = [number, number, number];
@@ -100,14 +101,16 @@ export interface ConciseOptions {
   /** Key words and sentence starters on the "Try it again" side, for lower sets. */
   support?: Support;
 }
-interface Ctx { title: string; className: string; questions: CQuestion[]; author?: string }
+/** grades: the paper's grade boundaries (grades.ts), when it has any; every total is then shown with its grade. */
+interface Ctx { title: string; className: string; questions: CQuestion[]; author?: string; grades?: GradeScale | null }
 
 /** Draws one student's sheet and returns the questions to fix it shows (fewer than chosen when they would not fit). */
 function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptions): Fix[] {
   const t = pen(doc);
   measure = (x, pt) => { t.size(pt); return t.width(x); };
   const cls = opt.showClassAverage;
-  let y = heading(doc, M, M, W, s.name, `${s.total} / ${s.max}`, [ctx.className, ctx.title].filter(Boolean).join(", "), `${s.pct}%${cls ? `   Class average ${s.classPct}%` : ""}`);
+  const grade = gradeFor(ctx.grades ?? null, s.total, s.max);
+  let y = heading(doc, M, M, W, s.name, `${grade != null ? `${gradeText(grade)}     ` : ""}${s.total} / ${s.max}`, [ctx.className, ctx.title].filter(Boolean).join(", "), `${s.pct}%${cls ? `   Class average ${s.classPct}%` : ""}`);
 
   // Marks by topic and by skill, side by side. A paper set up with many small topics (one Year 8 paper had
   // 21) gets its topics in two columns across the page and the skills beneath, so the sheet still fits one side.
@@ -424,6 +427,7 @@ const GRID_ROWS = 32, GRID_COLS = 40, LM = 12, LW = 297 - 2 * LM;
 
 function gridPage(doc: JsPDF, ctx: Ctx, c: ClassSummary, from: number, to: number, rowsFrom: number, rowsTo: number, first: boolean) {
   const t = pen(doc);
+  measure = (x, pt) => { t.size(pt); return t.width(x); };
   let y = heading(doc, LM, LM, LW, [ctx.className, ctx.title].filter(Boolean).join(", "), "", "Class report", "");
   // The headline figures sit beside the title, so a class of 32 still fits on the page beneath them.
   if (first) {
@@ -431,8 +435,12 @@ function gridPage(doc: JsPDF, ctx: Ctx, c: ClassSummary, from: number, to: numbe
       [["Scripts", "Mean", "Mean %", "Median", "Highest", "Lowest"].map((x) => H(x, { align: "right" })), [c.scripts, oneDp(c.mean), `${c.meanPct}%`, c.median, c.highest, c.lowest]], { pt: 10, rowH: 5.4 });
   }
   const figs = c.figures.slice(from, to);
-  const nameW = 34, endW = 11, qW = Math.min(6.3, (LW - nameW - 2 * endW) / figs.length);
-  const cols: Col[] = [{ w: nameW }, ...figs.map(() => ({ w: qW, align: "center" as const })), { w: endW, align: "right" }, { w: endW, align: "right" }];
+  // A grade column after the percentage when the paper has grade boundaries; a long grade name is cut to fit.
+  const graded = !!ctx.grades;
+  const nameW = 34, endW = 11, gradeW = graded ? 14 : 0, qW = Math.min(6.3, (LW - nameW - 2 * endW - gradeW) / figs.length);
+  const cols: Col[] = [{ w: nameW }, ...figs.map(() => ({ w: qW, align: "center" as const })), { w: endW, align: "right" }, { w: endW, align: "right" }, ...(graded ? [{ w: gradeW, align: "center" as const }] : [])];
+  const gradeCell = (total: number): Cell[] => (graded ? [{ t: clip(gradeFor(ctx.grades!, total, c.max) ?? "", gradeW - 1.2, 7.5), bold: true }] : []);
+  const end = (cell: Cell): Cell[] => (graded ? [cell] : []);
   // One merged cell over each run of questions on the same topic; a name too long for its cell is cut to its first word.
   t.size(7.5);
   const topics: Cell[] = [];
@@ -447,13 +455,13 @@ function gridPage(doc: JsPDF, ctx: Ctx, c: ClassSummary, from: number, to: numbe
   t.size(7.5);
   const cellScore = (m: number, max: number) => (t.width(score(m, max)) <= qW - 1.2 ? score(m, max) : m);
   const rows: CellIn[][] = [
-    [H("Topic"), ...topicCells, H("", { span: 2 })],
-    [H("Question"), ...figs.map((f) => H(stacked(f.question.number), { align: "center", wrap: true })), H(last ? "Total" : "", { align: "right" }), H(last ? "%" : "", { align: "right" })],
-    [H("Marks"), ...figs.map((f) => H(f.question.max_marks, { align: "center" })), H(last ? c.max : "", { align: "right" }), H("")],
-    ...c.grid.slice(rowsFrom, rowsTo).map((g): CellIn[] => [g.name, ...g.marks.slice(from, to).map((m, i): Cell => (m == null ? { t: "" } : { t: cellScore(m, figs[i]!.question.max_marks), ...(m >= figs[i]!.question.max_marks ? {} : RAG[m === 0 ? "red" : "amber"]) })), { t: last ? score(g.total, c.max) : "", bold: true }, last ? `${g.pct}%` : ""]),
+    [H("Topic"), ...topicCells, H("", { span: graded ? 3 : 2 })],
+    [H("Question"), ...figs.map((f) => H(stacked(f.question.number), { align: "center", wrap: true })), H(last ? "Total" : "", { align: "right" }), H(last ? "%" : "", { align: "right" }), ...end(H(last ? "Grade" : "", { align: "center" }))],
+    [H("Marks"), ...figs.map((f) => H(f.question.max_marks, { align: "center" })), H(last ? c.max : "", { align: "right" }), H(""), ...end(H(""))],
+    ...c.grid.slice(rowsFrom, rowsTo).map((g): CellIn[] => [g.name, ...g.marks.slice(from, to).map((m, i): Cell => (m == null ? { t: "" } : { t: cellScore(m, figs[i]!.question.max_marks), ...(m >= figs[i]!.question.max_marks ? {} : RAG[m === 0 ? "red" : "amber"]) })), { t: last ? score(g.total, c.max) : "", bold: true }, last ? `${g.pct}%` : "", ...(last ? gradeCell(g.total) : end({ t: "" }))]),
     ...(rowsTo >= c.grid.length ? [
-      [{ t: "Class average", bold: true }, ...figs.map((f) => oneDp(f.avg)), { t: last ? oneDp(c.mean) : "", bold: true }, last ? `${c.meanPct}%` : ""],
-      [{ t: "Scored full marks", bold: true }, ...figs.map((f) => ragCell(f.full, pct(f.full, f.answered))), { t: last ? `of ${c.scripts}` : "", span: 2 }],
+      [{ t: "Class average", bold: true }, ...figs.map((f) => oneDp(f.avg)), { t: last ? oneDp(c.mean) : "", bold: true }, last ? `${c.meanPct}%` : "", ...end({ t: "" })],
+      [{ t: "Scored full marks", bold: true }, ...figs.map((f) => ragCell(f.full, pct(f.full, f.answered))), { t: last ? `of ${c.scripts}` : "", span: graded ? 3 : 2 }],
     ] as CellIn[][] : []),
   ];
   y = table(doc, LM, y, cols, rows, { pt: 7.5, rowH: 4.2, pad: 0.6 }) + 4;
@@ -478,6 +486,12 @@ export async function conciseReport(ctx: Ctx, scripts: CScript[], words: Map<str
   const group = (title: string, rows: ClassSummary["topics"]) => table(doc, M, y, groupCols,
     [[H(title), H("Marks", { align: "right" }), H("Class %", { align: "right" }), H("Students below half marks")],
       ...rows.map((r) => [{ t: r.name, wrap: true }, r.max, ragCell(`${pct(r.classAvg, r.max)}%`, pct(r.classAvg, r.max)), { t: r.below.join(", ") || "None", wrap: true }])], { pt: 9.5, rowH: 5 });
+  // How many earned each grade and who, so a head of department can see the spread and plan intervention.
+  if (ctx.grades) {
+    const counts = gradeCounts(ctx.grades, c.grid.map((g) => ({ name: g.name, got: g.total })), c.max);
+    y = table(doc, M, y, [{ w: 30 }, { w: 18, align: "right" }, { w: 132 }],
+      [[H("Grade"), H("Students", { align: "right" }), H("Who")], ...counts.map((g) => [{ t: g.label, bold: true }, g.count, { t: g.names.join(", "), wrap: true }])], { pt: 9.5, rowH: 5 }) + 5;
+  }
   y = group("Topic", c.topics) + 5;
   y = group("Skill", c.skills) + 7;
 

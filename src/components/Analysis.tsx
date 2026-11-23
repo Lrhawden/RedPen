@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileText, Save, Loader2 } from "lucide-react";
+import { Download, FileText, Save, Loader2, Pencil } from "lucide-react";
 import { useTabTask } from "@/hooks/use-tab-work";
 import { startTabWork } from "@/lib/tab-work";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -16,7 +17,10 @@ import { useServerFn } from "@tanstack/react-start";
 import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
 import { SUPPORT_LEVELS, missingExplainers, type Support } from "@/lib/concise";
 import { supabase } from "@/integrations/supabase/client";
-import { analysisCsv, buildAnalysis, marksCsv, type AQuestion, type AStudent } from "@/lib/analysis";
+import { analysisCsv, buildAnalysis, effectiveMark, marksCsv, type AQuestion, type AStudent } from "@/lib/analysis";
+import { describeScale, gradeCounts, gradeFor, readScale, type GradeScale } from "@/lib/grades";
+import { GradeBoundaries } from "@/components/GradeBoundaries";
+import type { Json } from "@/integrations/supabase/types";
 import { pilotRunStats, pilotStats, type PilotStats } from "@/lib/pilot";
 import { DIFFERS_REASON } from "@/lib/teacher-marks";
 import { ExaminerReport } from "@/components/ExaminerReport";
@@ -48,9 +52,10 @@ const csvDownload = async (name: string, text: string) => {
 };
 const heat = (p: number | null) => (p == null ? "bg-muted" : p >= 80 ? "bg-primary/70 text-primary-foreground" : p >= 60 ? "bg-primary/40" : p >= 40 ? "bg-mark-soft" : p >= 20 ? "bg-destructive/25" : "bg-destructive/50");
 
-interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; feedbackParts: string[] }
+interface GradePaper { id: string; title: string; total_marks: number; grade_boundaries: Json | null }
+interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; feedbackParts: string[]; paper: GradePaper }
 
-export function Analysis({ assessmentId, feedbackParts, title, className, rigour, pilotMode, students, questions, maxMarks }: Props) {
+export function Analysis({ assessmentId, feedbackParts, title, className, rigour, pilotMode, students, questions, maxMarks, paper }: Props) {
   const { data: answers = [] } = useQuery(assessmentAnswersQuery(assessmentId));
   const [threshold, setThreshold] = useState(40);
   const marked = answers.filter((a) => a.status === "marked" || a.status === "reviewed");
@@ -62,14 +67,20 @@ export function Analysis({ assessmentId, feedbackParts, title, className, rigour
     </div>
   );
   const an = buildAnalysis(students, questions, marked, rigour, threshold);
+  // Grades come from each student's total as given (teacher's mark first), as on their sheet, never exam standard.
+  const scale = readScale(paper.grade_boundaries);
+  const given = new Map<string, number>();
+  for (const a of marked) if (a.student_id) given.set(a.student_id, (given.get(a.student_id) ?? 0) + effectiveMark(a));
+  const gradeOf = (id: string) => gradeFor(scale, given.get(id) ?? 0, an.max);
   const fname = title.replace(/[^\w\- ]+/g, "").trim() || "assessment";
 
   return (
     <div className="grid gap-6">
       {!pilotMode && hasPilot && <PilotReport assessmentId={assessmentId} answers={answers} students={students} questions={questions} />}
-      <MarkedPapers assessmentId={assessmentId} feedbackParts={feedbackParts} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} />
+      <Grades paper={paper} scale={scale} max={an.max} totals={an.rows.map((r) => ({ name: `${r.student.first_name} ${r.student.last_name}`, got: given.get(r.student.id) ?? 0 }))} />
+      <MarkedPapers assessmentId={assessmentId} feedbackParts={feedbackParts} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} grades={scale} />
       <section className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={() => csvDownload(`${fname} marks.csv`, marksCsv(students, questions, marked, rigour))}><Download className="h-4 w-4" />Marks (CSV)</Button>
+        <Button variant="outline" onClick={() => csvDownload(`${fname} marks.csv`, marksCsv(students, questions, marked, rigour, scale))}><Download className="h-4 w-4" />Marks (CSV)</Button>
         <Button variant="outline" onClick={() => csvDownload(`${fname} analysis.csv`, analysisCsv(an))}><Download className="h-4 w-4" />Analysis (CSV)</Button>
       </section>
 
@@ -80,19 +91,20 @@ export function Analysis({ assessmentId, feedbackParts, title, className, rigour
         <h2 className="text-lg font-medium">Students by question</h2>
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="text-xs tabular-nums">
-            <thead><tr><th className="sticky left-0 bg-card p-2 text-left">Student</th>{questions.map((q) => <th key={q.id} className="p-1 font-medium">{q.number}</th>)}<th className="p-2">Total</th></tr></thead>
+            <thead><tr><th className="sticky left-0 bg-card p-2 text-left">Student</th>{questions.map((q) => <th key={q.id} className="p-1 font-medium">{q.number}</th>)}<th className="p-2">Total</th>{scale && <th className="p-2" title="From the student's total as given, as on their sheet">Grade</th>}</tr></thead>
             <tbody>
               {an.rows.map((r) => (
                 <tr key={r.student.id} className="border-t">
                   <td className="sticky left-0 whitespace-nowrap bg-card p-2">{r.student.first_name} {r.student.last_name}</td>
                   {r.cellPct.map((p, i) => <td key={i} className={`min-w-10 p-1 text-center ${heat(p)}`} title={`${r.cells[i] ?? "–"} / ${questions[i]!.max_marks}`}>{p == null ? "–" : `${Math.round(p)}`}</td>)}
                   <td className="p-2 text-center font-medium">{Math.round(r.pct)}%</td>
+                  {scale && <td className="whitespace-nowrap p-2 text-center font-medium">{gradeOf(r.student.id) ?? ""}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="text-xs text-muted-foreground">Each cell shows the % of that question's marks.</p>
+        <p className="text-xs text-muted-foreground">Each cell shows the % of that question's marks.{scale ? " The grade is from the student's total as given, as on their sheet." : ""}</p>
       </section>
 
       <div className="grid gap-6 md:grid-cols-2">
@@ -118,7 +130,46 @@ export function Analysis({ assessmentId, feedbackParts, title, className, rigour
   );
 }
 
-function MarkedPapers({ assessmentId, feedbackParts, title, className, students, questions, maxMarks, fname }: { assessmentId: string; feedbackParts: string[]; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; fname: string }) {
+/**
+ * How the class did by grade, with the boundaries one click away: they are often settled only once the
+ * results are in, and a change here shows at once on this page and in every download.
+ */
+function Grades({ paper, scale, max, totals }: { paper: GradePaper; scale: GradeScale | null; max: number; totals: { name: string; got: number }[] }) {
+  const [open, setOpen] = useState(false);
+  const counts = scale ? gradeCounts(scale, totals, max) : [];
+  return (
+    <section className="grid gap-3 rounded-lg border bg-card p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-medium">Grades</h2>
+        <Button size="sm" variant="outline" className="ml-auto" onClick={() => setOpen(true)}><Pencil className="h-4 w-4" />{scale ? "Change grade boundaries" : "Add grade boundaries"}</Button>
+      </div>
+      {scale ? (
+        <>
+          <ul className="flex flex-wrap gap-2">
+            {counts.map((c) => (
+              <li key={c.label} className="min-w-16 rounded-md border bg-background px-3 py-2 text-center" title={c.names.join(", ") || "No one"}>
+                <div className="font-display text-xl">{c.label}</div>
+                <div className="text-xs text-muted-foreground tabular-nums">{c.count} student{c.count === 1 ? "" : "s"}</div>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">{describeScale(scale)}. Hover over a grade to see who earned it.</p>
+        </>
+      ) : <p className="text-sm text-muted-foreground">Add grade boundaries to show every student's total with a grade, here and on the student sheets, marked papers, class report and marks spreadsheet.</p>}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Grade boundaries</DialogTitle>
+            <DialogDescription>These belong to the paper "{paper.title}" and apply to every class that sits it. Change them as often as you like: nothing is marked again.</DialogDescription>
+          </DialogHeader>
+          <GradeBoundaries key={JSON.stringify(paper.grade_boundaries)} paper={paper} compact onSaved={() => setOpen(false)} />
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
+function MarkedPapers({ assessmentId, feedbackParts, title, className, students, questions, maxMarks, fname, grades }: { assessmentId: string; feedbackParts: string[]; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; fname: string; grades: GradeScale | null }) {
   // "Concise" is one page per student (concise.ts); "full" is every question with the student's answer.
   const [version, setVersion] = useState("concise");
   const [classAverage, setClassAverage] = useState(true);
@@ -150,11 +201,11 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
         const opt = { showClassAverage: classAverage, tryAgain, support };
         if (retry?.paperId) {
           // The explainers and sentence starters are written once for the paper, the first time they are needed.
-          const plans = await tryAgainPlans({ title, className, questions: qs, author }, scripts, opt);
+          const plans = await tryAgainPlans({ title, className, questions: qs, author, grades }, scripts, opt);
           const missing = missingExplainers([...plans.values()].flatMap((p) => [...p.items.map((i) => i.id), ...(p.test ? [p.test.id] : [])]), qs);
           if (missing.length && await writeExplainers(retry.paperId)) return;
         }
-        const sheets = await conciseSheets({ title, className, questions: qs, author }, scripts, opt, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`), retry);
+        const sheets = await conciseSheets({ title, className, questions: qs, author, grades }, scripts, opt, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`), retry);
         // The answer slips are their own file, printed and cut up separately; in a ZIP they go in with the sheets.
         if (sheets.combined) {
           download(`${fname} student sheets.pdf`, sheets.combined);
@@ -162,7 +213,7 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
         } else await downloadZip(`${fname} student sheets.zip`, [...sheets.perStudent, ...(sheets.slips ? [{ name: "Answer slips.pdf", bytes: sheets.slips }] : [])]);
         return;
       }
-      const out = await m.markedPapers({ title, className, questions, maxMarks, author, feedbackParts }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
+      const out = await m.markedPapers({ title, className, questions, maxMarks, author, feedbackParts, grades }, scripts, { feedbackOnly, attachOriginals: attach }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
       if (out.combined) download(`${fname} marked papers.pdf`, out.combined);
       else await downloadZip(`${fname} marked papers.zip`, out.perStudent);
     } catch { toast.error("Couldn't make the marked papers."); }
@@ -199,7 +250,7 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       const report = readReport(row?.content);
       const words = new Map((report?.questions ?? []).map((q) => [q.number, { errors: q.errors, teaching: q.teaching }]));
       const author = await m.loadAuthor().catch(() => "");
-      download(`${fname} class report.pdf`, await conciseReport({ title, className, questions, author }, scripts, words, report?.next_steps ?? []));
+      download(`${fname} class report.pdf`, await conciseReport({ title, className, questions, author, grades }, scripts, words, report?.next_steps ?? []));
     } catch { toast.error("Couldn't make the class report."); }
     finally { task.end(); }
   }
