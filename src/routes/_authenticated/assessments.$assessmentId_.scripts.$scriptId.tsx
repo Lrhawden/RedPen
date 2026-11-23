@@ -38,7 +38,10 @@ export const Route = createFileRoute("/_authenticated/assessments/$assessmentId_
     ]);
     if (!r.script || r.script.assessment_id !== a.id) throw notFound();
   },
-  validateSearch: (s: Record<string, unknown>): { q?: string } => (typeof s["q"] === "string" ? { q: s["q"] } : {}),
+  validateSearch: (s: Record<string, unknown>): { q?: string; from?: "flagged" } => ({
+    ...(typeof s["q"] === "string" ? { q: s["q"] } : {}),
+    ...(s["from"] === "flagged" ? { from: "flagged" as const } : {}),
+  }),
   notFoundComponent: () => <EmptyState image="notFound" title="Script not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/assessments">Back to assessments</Link></Button>} />,
   component: ReviewPage,
 });
@@ -72,14 +75,18 @@ function ReviewPage() {
 
   const ordered = useMemo(() => questions.map((q) => ({ q, ans: review.answers.find((x) => x.question_id === q.id) })).filter((x): x is { q: Question; ans: ReviewAnswer } => !!x.ans), [questions, review.answers]);
   const [initialCheck] = useState(() => new Set(ordered.filter((x) => x.ans.needs_review).map((x) => x.ans.id)));
-  const { q: jumpTo } = Route.useSearch();
+  const { q: jumpTo, from } = Route.useSearch();
+  const fromFlagged = from === "flagged";
   const pilot = a!.pilot_mode;
   const [filter, setFilter] = useState<"check" | "all">(initialCheck.size && !jumpTo && !pilot ? "check" : "all");
   const list = filter === "check" ? ordered.filter((x) => initialCheck.has(x.ans.id)) : ordered;
   const [idx, setIdx] = useState(() => Math.max(0, jumpTo ? ordered.findIndex((x) => x.q.number === jumpTo) : 0));
   const cur = list[Math.min(idx, list.length - 1)];
 
-  const invalidate = () => { qc.invalidateQueries({ queryKey: ["script_review", scriptId] }); qc.invalidateQueries({ queryKey: ["scripts", assessmentId] }); };
+  const invalidate = () => { qc.invalidateQueries({ queryKey: ["script_review", scriptId] }); qc.invalidateQueries({ queryKey: ["scripts", assessmentId] }); qc.invalidateQueries({ queryKey: ["flagged_answers", assessmentId] }); };
+  // Opened from "Check flagged answers by question": the answer that brought the teacher here, and the way back.
+  const flaggedTarget = fromFlagged ? ordered.find((x) => x.q.number === jumpTo) : undefined;
+  const backToFlagged = () => void navigate({ to: "/assessments/$assessmentId", params: { assessmentId }, search: { tab: "mark", back: "flagged" } });
   async function saveAnswer(id: string, patch: Partial<ReviewAnswer>, recalc = false) {
     const { passes: _p, ...clean } = patch as ReviewAnswer;
     qc.setQueryData<ScriptReview>(["script_review", scriptId], (d) => d && { ...d, answers: d.answers.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
@@ -118,6 +125,7 @@ function ReviewPage() {
     if (error) { toast.error("Couldn't mark it as reviewed."); return; }
     invalidate();
     toast.success("Script reviewed.");
+    if (fromFlagged) { backToFlagged(); return; }
     const n = nextScript();
     if (n) void navigate({ to: "/assessments/$assessmentId/scripts/$scriptId", params: { assessmentId, scriptId: n.id } });
     else void navigate({ to: "/assessments/$assessmentId", params: { assessmentId }, search: { tab: "mark" } });
@@ -132,7 +140,7 @@ function ReviewPage() {
 
   return (
     <div className="pb-24">
-      <Link to="/assessments/$assessmentId" params={{ assessmentId }} search={{ tab: "mark" }} className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />{a!.title || a!.papers!.title}</Link>
+      <Link to="/assessments/$assessmentId" params={{ assessmentId }} search={fromFlagged ? { tab: "mark", back: "flagged" } : { tab: "mark" }} className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />{fromFlagged ? "Back to flagged answers" : a!.title || a!.papers!.title}</Link>
       <div className="mb-4 flex flex-wrap items-end gap-x-6 gap-y-2">
         <h1 className="font-display text-3xl">{student ? `${student.first_name} ${student.last_name}` : "Unknown student"}</h1>
         {!pilot && <span className="tabular-nums">{script.total_marks ?? 0} / {a!.papers!.total_marks}</span>}
@@ -141,6 +149,20 @@ function ReviewPage() {
         <Badge variant="secondary">{SCRIPT_LABEL[script.status ?? "pending"]}</Badge>
       </div>
 
+      {flaggedTarget && (() => {
+        const t = flaggedTarget;
+        const done = t.ans.teacher_marks != null || lastSet?.answerId === t.ans.id;
+        const onIt = cur?.ans.id === t.ans.id;
+        return (
+          <div className={`sticky top-2 z-30 mb-4 flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm shadow-paper ${done ? "border-primary bg-primary/10" : "border-mark bg-mark-soft"}`}>
+            <span>{done
+              ? <>Question {t.q.number} settled at {lastSet?.answerId === t.ans.id ? lastSet.marks : t.ans.teacher_marks} / {t.q.max_marks}.</>
+              : <>Flagged: question {t.q.number}. Set the mark below, then go back to the list.</>}</span>
+            {!onIt && <Button size="sm" variant="outline" onClick={() => { const i = list.findIndex((x) => x.ans.id === t.ans.id); if (i >= 0) setIdx(i); else { setFilter("all"); setIdx(ordered.indexOf(t)); } }}>Show question {t.q.number}</Button>}
+            <Button size="sm" variant={done ? "default" : "outline"} className="ml-auto" onClick={backToFlagged}><ArrowLeft className="h-4 w-4" />Back to flagged answers</Button>
+          </div>
+        );
+      })()}
       {busy && <p className="mb-4 rounded-md border bg-muted p-3 text-sm">This script is being marked again. The page will update when it's done.</p>}
       {edited && !busy && (
         <div className="sticky top-2 z-20 mb-4 flex flex-wrap items-center gap-3 rounded-md border border-mark bg-mark-soft p-3 text-sm shadow-paper">
