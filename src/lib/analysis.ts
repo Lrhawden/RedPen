@@ -1,4 +1,5 @@
 /** Pure: class analysis and CSV exports. Analysis uses exam-standard marks. */
+import { gradeFor, type GradeScale } from "./grades";
 export interface AStudent { id: string; first_name: string; last_name: string; candidate_number: string | null }
 export interface AQuestion { id: string; number: string; max_marks: number; topic: string | null; type: string | null }
 export interface AAnswer { student_id: string | null; question_id: string; marks: number | null; exam_marks: number | null; teacher_marks: number | null; needs_review: boolean }
@@ -47,17 +48,20 @@ export function csvCell(v: unknown): string {
 }
 export const toCsv = (rows: unknown[][]) => rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 
-/** Marks export: student, candidate number, each question's mark, total, %, exam total, exam %, answers flagged. */
-export function marksCsv(students: AStudent[], questions: AQuestion[], answers: AAnswer[], rigour: string) {
+/**
+ * Marks export: student, candidate number, each question's mark, total, %, grade (when the paper has grade
+ * boundaries, from the total as given, as on the student's sheet), exam total, exam %, answers flagged.
+ */
+export function marksCsv(students: AStudent[], questions: AQuestion[], answers: AAnswer[], rigour: string, grades: GradeScale | null = null) {
   const max = questions.reduce((n, q) => n + q.max_marks, 0);
-  const head = ["Student", "Candidate number", ...questions.map((q) => `Q${q.number}`), "Total", "%", "Exam-standard total", "Exam %", "Answers flagged"];
+  const head = ["Student", "Candidate number", ...questions.map((q) => `Q${q.number}`), "Total", "%", ...(grades ? ["Grade"] : []), "Exam-standard total", "Exam %", "Answers flagged"];
   const body = students.filter((s) => answers.some((a) => a.student_id === s.id)).map((s) => {
     const mine = answers.filter((a) => a.student_id === s.id);
     const cells = questions.map((q) => { const a = mine.find((x) => x.question_id === q.id); return a ? effectiveMark(a) : ""; });
     const total = mine.reduce((n, a) => n + effectiveMark(a), 0);
     const exam = mine.reduce((n, a) => n + examMark(a, rigour), 0);
     const flagged = mine.filter((a) => a.needs_review && a.teacher_marks == null).length;
-    return [`${s.first_name} ${s.last_name}`, s.candidate_number ?? "", ...cells, total, pct(total, max), exam, pct(exam, max), flagged];
+    return [`${s.first_name} ${s.last_name}`, s.candidate_number ?? "", ...cells, total, pct(total, max), ...(grades ? [gradeFor(grades, total, max) ?? ""] : []), exam, pct(exam, max), flagged];
   });
   return toCsv([head, ...body]);
 }

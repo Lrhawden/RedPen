@@ -31,6 +31,12 @@ describe("analysis", () => {
     expect(lines[1]).toBe("Amy Ng,1001,2,4,6,100,5,83.3,1");
     expect(lines[2]).toBe("Ben Ode,,0,3,3,50,1,16.7,0");
   });
+  it("adds each student's grade from the total as given when the paper has grade boundaries", () => {
+    const lines = marksCsv(S, Q, A, "standard", { basis: "percent", below: "U", grades: [{ label: "5+", min: 90 }, { label: "4", min: 50 }] }).trim().split("\r\n");
+    expect(lines[0]).toBe("Student,Candidate number,Q01.1,Q01.2,Total,%,Grade,Exam-standard total,Exam %,Answers flagged");
+    expect(lines[1]).toBe("Amy Ng,1001,2,4,6,100,5+,5,83.3,1");
+    expect(lines[2]).toBe("Ben Ode,,0,3,3,50,4,1,16.7,0");
+  });
   it("guards CSV formulas and quotes", () => {
     expect(csvCell("=SUM(A1)")).toBe("'=SUM(A1)");
     expect(csvCell("-3")).toBe("-3");

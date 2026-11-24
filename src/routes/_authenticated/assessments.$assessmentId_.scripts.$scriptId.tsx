@@ -22,6 +22,7 @@ import { assessmentQuery, profileQuery, questionsQuery, regionsQuery, scriptsQue
 import { guidanceEntry, hasReaderNote, READER_NOTE_MESSAGE } from "@/lib/answer-similarity";
 import { kickWorker, remarkScript, rewriteFeedback } from "@/lib/jobs.functions";
 import { recalcScript, scriptReviewQuery, type ReviewAnswer, type ScriptReview } from "@/lib/review";
+import { gradeFor, gradeText, readScale } from "@/lib/grades";
 
 export const Route = createFileRoute("/_authenticated/assessments/$assessmentId_/scripts/$scriptId")({
   head: () => ({ meta: [{ title: "Review script — Test-Marking" }, { name: "description", content: "Check the AI's marks, readings and feedback for one student." }, { property: "og:title", content: "Review script — Test-Marking" }, { property: "og:description", content: "Check the AI's marks, readings and feedback for one student." }] }),
@@ -144,6 +145,7 @@ function ReviewPage() {
       <div className="mb-4 flex flex-wrap items-end gap-x-6 gap-y-2">
         <h1 className="font-display text-3xl">{student ? `${student.first_name} ${student.last_name}` : "Unknown student"}</h1>
         {!pilot && <span className="tabular-nums">{script.total_marks ?? 0} / {a!.papers!.total_marks}</span>}
+        {!pilot && (() => { const g = gradeFor(readScale(a!.papers!.grade_boundaries), script.total_marks ?? 0, a!.papers!.total_marks); return g != null && <Badge variant="outline">{gradeText(g)}</Badge>; })()}
         {pilot && <Badge>Pilot mode: AI marks hidden</Badge>}
         {!pilot && rigour !== "exam" && <span className="text-sm text-muted-foreground tabular-nums">Exam standard {script.exam_total ?? 0}</span>}
         <Badge variant="secondary">{SCRIPT_LABEL[script.status ?? "pending"]}</Badge>

@@ -661,6 +661,7 @@ export type Database = {
         Row: {
           board: string | null
           created_at: string
+          grade_boundaries: Json | null
           id: string
           layout_mode: string
           mark_scheme_pdf_path: string | null
@@ -676,6 +677,7 @@ export type Database = {
         Insert: {
           board?: string | null
           created_at?: string
+          grade_boundaries?: Json | null
           id?: string
           layout_mode?: string
           mark_scheme_pdf_path?: string | null
@@ -691,6 +693,7 @@ export type Database = {
         Update: {
           board?: string | null
           created_at?: string
+          grade_boundaries?: Json | null
           id?: string
           layout_mode?: string
           mark_scheme_pdf_path?: string | null

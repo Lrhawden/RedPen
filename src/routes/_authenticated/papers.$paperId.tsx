@@ -23,6 +23,7 @@ import { readinessIssues } from "@/lib/regions";
 import { supabase } from "@/integrations/supabase/client";
 import { useJobs } from "@/hooks/use-jobs";
 import { AnswerKey } from "@/components/AnswerKey";
+import { GradeBoundaries } from "@/components/GradeBoundaries";
 import { keyIssue, openQueries } from "@/lib/answer-key";
 import { guidanceQuery, pagesQuery, paperQuery, questionsQuery, regionsQuery, type Guidance, type Question } from "@/lib/data";
 import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
@@ -223,10 +224,14 @@ function PaperDetail() {
             <TabsTrigger value="key">Answer key{keyOpen ? " •" : ""}</TabsTrigger>
             <TabsTrigger value="questions">Questions</TabsTrigger>
             <TabsTrigger value="regions">Answer regions{paper.layout_mode === "template" && questions.some((q) => !regionCounts.get(q.id)) ? " •" : ""}</TabsTrigger>
+            <TabsTrigger value="grades">Grades</TabsTrigger>
             <TabsTrigger value="files">Files</TabsTrigger>
           </TabsList>
           <TabsContent value="key">
             <AnswerKey questions={questions} guidance={gByQ} onSave={saveQ} onGuidance={saveKeyG} />
+          </TabsContent>
+          <TabsContent value="grades">
+            <GradeBoundaries key={paper.id} paper={paper} />
           </TabsContent>
           <TabsContent value="files">
             <PaperFiles paper={paper} showReplace />
