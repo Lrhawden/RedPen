@@ -13,7 +13,7 @@ export function NextStep({ step, currentTab, onTab }: { step: Step; currentTab?:
   const showTab = step.tab && step.action && onTab && step.tab !== currentTab;
   return (
     <aside aria-label="Next step" className="mb-6 flex flex-wrap items-center gap-4 rounded-xl border border-primary/15 bg-primary/5 p-3 pr-4 sm:gap-5">
-      <img src={ILLUSTRATIONS[step.image]} alt="" className="h-16 w-16 shrink-0 rounded-lg sm:h-20 sm:w-20" />
+      <img src={ILLUSTRATIONS[step.image]} alt="" className="h-16 w-16 shrink-0 object-contain sm:h-20 sm:w-20" />
       <div className="min-w-0 flex-1 basis-56">
         <p className="text-xs font-semibold uppercase tracking-wide text-primary">Next step</p>
         <p className="font-medium leading-snug">{step.title}</p>

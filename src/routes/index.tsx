@@ -24,7 +24,7 @@ export const Route = createFileRoute("/")({
   component: Landing,
 });
 
-/** The six steps, told in pictures (made in Canva, public/illustrations) with a few words each. */
+/** The six steps, told in pictures (unDraw, public/illustrations) with a few words each. */
 const STEPS = [
   { img: "/illustrations/add-test.webp", label: "Add a test" },
   { img: "/illustrations/mark-scheme.webp", label: "Add the mark scheme" },
@@ -52,8 +52,8 @@ function Landing() {
       <main>
         <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 pb-16 pt-8 sm:px-6 md:grid-cols-[1.1fr_1fr] md:pb-20 md:pt-16">
           <div>
-            <h1 className="font-display text-5xl font-medium leading-[1.08] tracking-tight sm:text-6xl lg:text-7xl">
-              Set the test.<br />Scan the pile.<br />Get it back <span className="text-mark italic">marked.</span>
+            <h1 className="font-display text-[2.6rem] font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.4rem]">
+              Set the test.<br />Scan the pile.<br />Get it back <span className="text-mark">marked.</span>
             </h1>
             <p className="mt-8 max-w-lg text-lg leading-relaxed text-muted-foreground">
               Then <span className="font-medium text-foreground">detailed feedback</span> that shows every student what to fix, and every teacher what to teach next.
@@ -63,7 +63,7 @@ function Landing() {
               <Button asChild size="lg" variant="outline"><a href="#feedback">See the feedback <ChevronRight className="h-4 w-4" /></a></Button>
             </div>
           </div>
-          <img src="/illustrations/feedback.webp" alt="A student holding a marked test beside a teacher reading a class report" className="mx-auto hidden w-full max-w-lg rounded-3xl md:block" />
+          <img src="/illustrations/cover.webp" alt="A pile of test papers going through a scanner and coming out as a student feedback sheet and a class report" className="mx-auto hidden w-full max-w-xl rounded-3xl md:block" />
         </section>
 
         <section id="how" className="mx-auto max-w-7xl scroll-mt-6 px-4 pb-20 sm:px-6">
@@ -75,7 +75,7 @@ function Landing() {
                 <li key={s.label} className="relative flex flex-col items-center text-center">
                   <span className={`z-10 -mb-5 grid h-10 w-10 place-items-center rounded-full text-lg font-semibold text-primary-foreground shadow ${last ? "bg-mark" : "bg-primary"}`}>{i + 1}</span>
                   <div className={`w-full overflow-hidden rounded-2xl border bg-card shadow-sm ${last ? "ring-2 ring-mark ring-offset-2 ring-offset-background" : ""}`}>
-                    <img src={s.img} alt="" className="aspect-square w-full object-cover" loading="lazy" />
+                    <img src={s.img} alt="" className="aspect-[4/3] w-full object-cover" loading="lazy" />
                   </div>
                   <p className={`mt-4 text-base font-semibold leading-snug ${last ? "text-mark" : ""}`}>{s.label}</p>
                   {!last && <ChevronRight className="absolute -right-5 top-[45%] hidden h-5 w-5 text-muted-foreground xl:block" aria-hidden />}

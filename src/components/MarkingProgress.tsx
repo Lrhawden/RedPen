@@ -93,7 +93,7 @@ export function MarkingProgress({ scripts, jobs, onChanged }: Props) {
     const done = p.state === "done";
     return (
       <section aria-label="Marking progress" className={`mb-4 flex gap-4 rounded-lg border p-4 ${done ? "bg-card" : "border-mark bg-mark-soft"}`}>
-        {done && <img src={ILLUSTRATIONS.done} alt="" className="hidden h-20 w-20 shrink-0 rounded-xl sm:block" />}
+        {done && <img src={ILLUSTRATIONS.done} alt="" className="hidden h-20 w-20 shrink-0 object-contain sm:block" />}
         <div className="grid flex-1 content-start gap-2">
         <div className="flex flex-wrap items-center gap-3">
           {done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-primary" aria-hidden /> : <AlertTriangle className="h-5 w-5 shrink-0 text-mark" aria-hidden />}
@@ -113,7 +113,7 @@ export function MarkingProgress({ scripts, jobs, onChanged }: Props) {
   const stalled = p.state === "stalled";
   return (
     <section aria-label="Marking progress" aria-live="polite" className={`mb-4 flex gap-4 rounded-lg border p-4 ${stalled ? "border-mark bg-mark-soft" : "bg-card"}`}>
-      <img src={ILLUSTRATIONS.marking} alt="" className="hidden h-24 w-24 shrink-0 self-center rounded-xl sm:block" />
+      <img src={ILLUSTRATIONS.marking} alt="" className="hidden h-24 w-24 shrink-0 self-center object-contain sm:block" />
       <div className="grid min-w-0 flex-1 gap-3">
       <div className="flex flex-wrap items-center gap-3">
         {stalled ? <AlertTriangle className="h-5 w-5 shrink-0 text-mark" aria-hidden /> : p.state === "retrying" ? <Clock className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden /> : <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" aria-hidden />}

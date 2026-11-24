@@ -1,7 +1,8 @@
 /**
- * The illustration pack: flat pictures in the site's teal, red and cream, made with Canva's image generator
- * (no words in them), served from public/illustrations. The front page shows the six steps; inside the app
- * they head empty and waiting screens so a teacher can see at a glance what to do next.
+ * The illustration pack: one monoline style (single-weight rounded strokes in the site's teal, a red accent, on
+ * cream), made with Canva's image generator from one chosen style sample and then each picture generated with that
+ * sample as its style reference, so the set matches. Each shows the objects of its step, not people. Served from
+ * public/illustrations as WebP.
  */
 export const ILLUSTRATIONS = {
   addTest: "/illustrations/add-test.webp",
