@@ -25,6 +25,24 @@ export function groupUsage(rows: CallRow[], by: (r: CallRow) => string): UsageGr
   return [...m].map(([key, g]) => ({ key, calls: g.calls, failed: g.failed, tokens: g.tokens, cost: Math.round(g.cost * 10000) / 10000, credits: Math.round(g.credits * 10000) / 10000, knownUsd: g.knownUsd, knownCredits: g.knownCredits, avgLatencyMs: g.latN ? Math.round(g.lat / g.latN) : 0, cacheReadTokens: g.cacheRead, cacheHitPct: g.input ? Math.round((g.cacheRead / g.input) * 1000) / 10 : null })).sort((a, b) => b.credits - a.credits || b.cost - a.cost || b.calls - a.calls);
 }
 
+export interface AccountActivity { user_id: string; email: string | null; full_name: string | null; school_name: string | null; joined_at: string; last_sign_in_at: string | null; sign_ins_30d: number; sign_ins_total: number; spend_this_month: number; spend_last_month: number; spend_total: number; ai_calls_total: number }
+export interface MonthlySpend { user_id: string; month: string; ai_calls: number; spend_usd: number }
+
+const csvCell = (v: string | number | null | undefined) => {
+  const s = v == null ? "" : String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+};
+/** CSV of estimated AI spend per account per month (US$, Anthropic list prices). */
+export function monthlySpendCsv(accounts: AccountActivity[], months: MonthlySpend[]): string {
+  const who = new Map(accounts.map((a) => [a.user_id, a]));
+  const rows = [["Month", "Name", "School", "Email", "AI calls", "Estimated spend (US$)"]];
+  for (const m of months) {
+    const a = who.get(m.user_id);
+    rows.push([m.month.slice(0, 7), a?.full_name ?? "Deleted account", a?.school_name ?? "", a?.email ?? "", String(m.ai_calls), Number(m.spend_usd).toFixed(4)]);
+  }
+  return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
 export interface QualityAnswer { agreement: string | null; needs_review: boolean; teacher_marks: number | null; marks: number | null; transcription_edited: boolean }
 const pct = (n: number, d: number) => (d ? Math.round((n / d) * 1000) / 10 : null);
 /** Anonymised quality: no names or ids leave this function. */
