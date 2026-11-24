@@ -1,6 +1,6 @@
 import { NextStep } from "@/components/NextStep";
 import { assessmentNextStep } from "@/lib/next-step";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -48,9 +48,10 @@ export const Route = createFileRoute("/_authenticated/assessments/$assessmentId"
       context.queryClient.ensureQueryData(scriptsQuery(a.id)),
     ]);
   },
-  validateSearch: (s: Record<string, unknown>): { tab?: "scans" | "mark" | "analysis"; process?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { tab?: "scans" | "mark" | "analysis"; process?: string; back?: "flagged" } => ({
     ...(["scans", "mark", "analysis"].includes(s["tab"] as string) ? { tab: s["tab"] as "scans" | "mark" | "analysis" } : {}),
     ...(typeof s["process"] === "string" ? { process: s["process"] } : {}),
+    ...(s["back"] === "flagged" ? { back: "flagged" as const } : {}),
   }),
   notFoundComponent: () => <EmptyState image="notFound" title="Assessment not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/assessments">Back to assessments</Link></Button>} />,
   component: AssessmentPage,
@@ -65,6 +66,8 @@ function AssessmentPage() {
   const go = useNavigate();
   const purge = useServerFn(purgeDeletedFiles);
   const navigate = Route.useNavigate();
+  // Once the flagged answers have scrolled back to where the teacher was, drop the marker so a reload stays put.
+  const clearBack = useCallback(() => { void navigate({ search: ({ back: _b, ...s }) => s, replace: true }); }, [navigate]);
   const { data: a } = useSuspenseQuery(assessmentQuery(assessmentId));
   const { data: students } = useSuspenseQuery(studentsQuery(a!.class_id));
   const { data: questions } = useSuspenseQuery(questionsQuery(a!.paper_id));
@@ -222,7 +225,7 @@ function AssessmentPage() {
             );
           })}
         </TabsContent>
-        <TabsContent value="mark"><MarkingProgress scripts={scripts} jobs={classJobs} onChanged={refreshMarking} /><FeedbackSettings key={a.id} assessment={a} />{!a.pilot_mode && <FlaggedByQuestion assessmentId={a.id} questions={questions} students={students} />}<ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
+        <TabsContent value="mark"><MarkingProgress scripts={scripts} jobs={classJobs} onChanged={refreshMarking} /><FeedbackSettings key={a.id} assessment={a} />{!a.pilot_mode && <FlaggedByQuestion assessmentId={a.id} questions={questions} students={students} returning={search.back === "flagged"} onReturned={clearBack} />}<ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} /></TabsContent>
         <TabsContent value="analysis"><Analysis assessmentId={a.id} feedbackParts={a.feedback_parts} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} /></TabsContent>
       </Tabs>
     </>

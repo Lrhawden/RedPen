@@ -1,9 +1,9 @@
 import { ILLUSTRATIONS } from "@/lib/illustrations";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Loader2 } from "lucide-react";
+import { ArrowRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,8 +23,9 @@ interface Flagged { id: string; question_id: string; script_id: string; transcri
  * settled with one mark. After a group is settled, answers that say the same thing in other words,
  * here and in other classes on the paper, are offered the same mark.
  */
-export function FlaggedByQuestion({ assessmentId, questions, students }: { assessmentId: string; questions: Question[]; students: Student[] }) {
+export function FlaggedByQuestion({ assessmentId, questions, students, returning, onReturned }: { assessmentId: string; questions: Question[]; students: Student[]; returning?: boolean; onReturned?: () => void }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const apply = useServerFn(applyMarkToAnswers);
   const [saveGuidance, setSaveGuidance] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -69,6 +70,29 @@ export function FlaggedByQuestion({ assessmentId, questions, students }: { asses
   }, [questions, flagged, markerMarks]);
   const shown = useMemo(() => groups.filter((g) => passes(g.t, filter)).sort((a, b) => compareTriage(sort, { t: a.t, order: a.order, size: a.group.length }, { t: b.t, order: b.order, size: b.group.length })), [groups, filter, sort]);
   const byQuestion = useMemo(() => questions.map((q) => ({ q, items: shown.filter((g) => g.q.id === q.id) })).filter((x) => x.items.length), [questions, shown]);
+  // Back from a script opened here: scroll to the same group if it is still open, else the one that followed it.
+  const [highlight, setHighlight] = useState<string | null>(null);
+  useEffect(() => {
+    if (!returning || !flagged.length) return;
+    const back = readReturn(assessmentId);
+    const find = (ids: string[]) => shown.find((x) => x.group.some((a) => ids.includes(a.id)));
+    const target = back ? (find(back.ids) ?? find(back.nextIds)) : undefined;
+    const el = document.getElementById(target ? `flag-${target.group[0]!.id}` : "flagged-answers");
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      if (target) { setHighlight(target.group[0]!.id); setTimeout(() => setHighlight(null), 2000); }
+    }
+    onReturned?.();
+  }, [returning, flagged.length, shown, assessmentId, onReturned]);
+  /** Opens the answer on the student's script, remembering where to come back to. */
+  const remember = (g: Flagged[]) => {
+    const i = shown.findIndex((x) => x.group === g);
+    saveReturn(assessmentId, { ids: g.map((a) => a.id), nextIds: [...(shown[i + 1]?.group ?? []), ...(shown[i - 1]?.group ?? [])].map((a) => a.id) });
+  };
+  const goTo = (q: Question, g: Flagged[], scriptId: string) => {
+    remember(g);
+    void navigate({ to: "/assessments/$assessmentId/scripts/$scriptId", params: { assessmentId, scriptId }, search: { q: q.number, from: "flagged" } });
+  };
   const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown student"; };
   if (!flagged.length) return null;
   const decisions = groups.length;
@@ -90,7 +114,7 @@ export function FlaggedByQuestion({ assessmentId, questions, students }: { asses
   }
 
   const card = (q: Question, g: Flagged[], t: Triage, withQuestion: boolean) => (
-    <div key={g[0]!.id} className="grid gap-2 rounded-md bg-muted/50 p-3 text-sm">
+    <div key={g[0]!.id} id={`flag-${g[0]!.id}`} className={`grid scroll-mt-20 gap-2 rounded-md bg-muted/50 p-3 text-sm transition-shadow ${highlight === g[0]!.id ? "ring-2 ring-primary" : ""}`}>
       <div className="flex flex-wrap items-center gap-1.5">
         {withQuestion && <span className="mr-1 font-medium">{/^\d/.test(q.number) ? `Question ${q.number}` : q.number} <span className="font-normal text-muted-foreground">({q.max_marks} mark{q.max_marks === 1 ? "" : "s"})</span></span>}
         <LevelBadge label="Severity" level={t.severity} />
@@ -101,7 +125,7 @@ export function FlaggedByQuestion({ assessmentId, questions, students }: { asses
       <p className="whitespace-pre-wrap font-mono text-xs">{g[0]!.transcription || "(blank)"}</p>
       <p className="text-xs text-muted-foreground">
         {g.length} student{g.length === 1 ? "" : "s"}: {g.map((a, i) => (
-          <span key={a.id}>{i > 0 && ", "}<Link to="/assessments/$assessmentId/scripts/$scriptId" params={{ assessmentId, scriptId: a.script_id }} search={{ q: q.number }} className="underline-offset-2 hover:underline">{name(a.student_id)}</Link></span>
+          <span key={a.id}>{i > 0 && ", "}<Link to="/assessments/$assessmentId/scripts/$scriptId" params={{ assessmentId, scriptId: a.script_id }} search={{ q: q.number, from: "flagged" }} onClick={() => remember(g)} className="underline-offset-2 hover:underline">{name(a.student_id)}</Link></span>
         ))} · {g.every((a) => a.marks == null) ? "no mark yet" : `AI gave ${[...new Set(g.map((a) => (a.marks == null ? "no mark" : String(a.marks))))].sort().join(" or ")}`} · {[...new Set(g.flatMap((a) => a.review_reasons))].join(", ")}
       </p>
       <div className="flex flex-wrap items-center gap-1">
@@ -111,17 +135,20 @@ export function FlaggedByQuestion({ assessmentId, questions, students }: { asses
             {busy === g[0]!.id ? <Loader2 className="h-3 w-3 animate-spin" /> : m}
           </Button>
         ))}
+        <Button size="sm" variant="secondary" className="ml-auto h-7" onClick={() => goTo(q, g, g[0]!.script_id)}>
+          {g.length === 1 ? "Go to this question" : `See ${name(g[0]!.student_id).split(" ")[0]}'s answer`}<ArrowRight className="h-3.5 w-3.5" />
+        </Button>
       </div>
       {settled?.answerId === g[0]!.id && <SimilarAnswers answerId={settled.answerId} marks={settled.marks} maxMarks={q.max_marks} />}
     </div>
   );
 
   return (
-    <details className="mb-4 rounded-lg border bg-card p-4" open>
+    <details id="flagged-answers" className="mb-4 scroll-mt-20 rounded-lg border bg-card p-4" open>
       <summary className="cursor-pointer font-medium">Check flagged answers by question <span className="font-normal text-muted-foreground">· {flagged.length} flagged, {decisions} decision{decisions === 1 ? "" : "s"}</span></summary>
       <div className="mt-2 flex items-start gap-4">
         <img src={ILLUSTRATIONS.review} alt="" className="hidden h-20 w-20 shrink-0 object-contain sm:block" />
-        <p className="text-sm text-muted-foreground">Answers that say the same thing are grouped: one mark settles the whole group. Open a student to see their handwriting. Severity is how many marks could change; uncertainty is how sure the app is of the mark. Routine checks (extended answers, diagrams) are usually fine.</p>
+        <p className="text-sm text-muted-foreground">Answers that say the same thing are grouped: one mark settles the whole group. Go to a question to see the student's handwriting on their script, then come back here. Severity is how many marks could change; uncertainty is how sure the app is of the mark. Routine checks (extended answers, diagrams) are usually fine.</p>
       </div>
       <label className="mt-2 flex items-center gap-2 text-sm"><Checkbox checked={saveGuidance} onCheckedChange={(v) => setSaveGuidance(v === true)} />Save each decision to the mark scheme guidance, so future marking agrees</label>
       <div className="mt-3 grid gap-2 rounded-md border p-3 text-sm">
@@ -191,4 +218,16 @@ function useStoredFilter(): [ReviewFilter, (f: ReviewFilter) => void] {
     } catch { /* Storage blocked: start with everything shown. */ }
   }, []);
   return [filter, (f) => { setFilter(f); try { localStorage.setItem(FILTER_KEY, JSON.stringify(f)); } catch { /* not saved */ } }];
+}
+
+const RETURN_KEY = (assessmentId: string) => `test-marking:flag-return:${assessmentId}`;
+interface FlagReturn { ids: string[]; nextIds: string[] }
+function saveReturn(assessmentId: string, r: FlagReturn) {
+  try { sessionStorage.setItem(RETURN_KEY(assessmentId), JSON.stringify(r)); } catch { /* back goes to the top of the list */ }
+}
+function readReturn(assessmentId: string): FlagReturn | null {
+  try {
+    const r = JSON.parse(sessionStorage.getItem(RETURN_KEY(assessmentId)) ?? "null") as FlagReturn | null;
+    return r && Array.isArray(r.ids) && Array.isArray(r.nextIds) ? r : null;
+  } catch { return null; }
 }
