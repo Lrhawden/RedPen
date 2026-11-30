@@ -4,7 +4,7 @@
  * Each student's sheet is one side of A4 (the questions to fix go overleaf only on a very long paper),
  * with, when asked for, a "Try it again" side behind it: three short questions with explainers, the last
  * leading into one question from the test, cut word for word from the blank question paper (tryAgainPlan,
- * concise.ts). Their answers and that question's mark scheme go on slips, one per student, in a file of
+ * concise.ts). Their answers and what full marks looks like on that question (slipMarking) go on slips, one per student, in a file of
  * their own for marking in class. The class report is a landscape grid followed by one page on what to teach next. Both are laid
  * out as tables cut from a spreadsheet, at the owner's request: the Calibri-like paper font, thin grey
  * gridlines, a grey bold header row, numbers to the right, and the pale red, amber and green fills of
@@ -13,8 +13,9 @@
 import type { jsPDF as JsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
 import { addPaperFonts } from "./pdf-fonts.browser";
-import { questionSnips, slipScheme, type SnipRegion } from "./retry-snip";
+import { questionSnips, slipMarking, type SnipRegion } from "./retry-snip";
 import { finish, pen } from "./marked-papers.browser";
+import { readBreakdown } from "./feedback-tailoring";
 import { gradeCounts, gradeFor, gradeText, type GradeScale } from "./grades";
 import { clipped, classSummary, oneDp, pct, rag, share, shortQuestion, studentSummary, tryAgainPlan, type CQuestion, type Fix, type Support, type TryPlan, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type StudentSummary } from "./concise";
 
@@ -205,7 +206,7 @@ const SNIP_PX = 1400;
 export async function loadRetry(questions: CQuestion[]): Promise<RetrySource> {
   const ids = questions.map((q) => q.id);
   const { data: rows } = await supabase.from("questions").select("id, paper_id, mark_scheme, breakdown").in("id", ids);
-  const scheme = new Map((rows ?? []).map((r) => [r.id, slipScheme(r.mark_scheme ?? "")]));
+  const scheme = new Map((rows ?? []).map((r) => { const b = readBreakdown(r.breakdown); return [r.id, slipMarking(b?.mark_points ?? [], b?.model_answer ?? "", r.mark_scheme ?? "")] as const; }));
   const paperId = rows?.[0]?.paper_id;
   const [{ data: regions }, { data: pages }] = paperId ? await Promise.all([
     supabase.from("question_regions").select("question_id, page_number, x, y, w, h").in("question_id", ids),
@@ -339,14 +340,14 @@ async function tryAgainPage(doc: JsPDF, ctx: Ctx, name: string, plan: TryPlan, s
   }
 }
 
-/** One answer slip: the student's name, the answers to the three short questions, and the test question's mark scheme. */
+/** One answer slip: the student's name, the answers to the three short questions, and what full marks looks like on the test question. */
 function slipRows(ctx: Ctx, name: string, plan: TryPlan, scheme: Map<string, string>): CellIn[][] {
   const paper = [ctx.className, ctx.title].filter(Boolean).join(", ");
   const test = plan.test;
   return [
     [H(name, { span: 2 }), H(paper, { align: "right" })],
     ...plan.items.map((it, i): CellIn[] => [{ t: `${i + 1}`, bold: true }, { t: "Now try", bold: true }, { t: it.practiceAnswer || "No answer was written for this one: ask your teacher.", wrap: true }]),
-    ...(test ? [[{ t: "Test", bold: true }, { t: `Question ${test.number} (${test.max} mark${test.max === 1 ? "" : "s"})`, bold: true, wrap: true }, { t: scheme.get(test.id) || "Ask your teacher.", wrap: true }]] : []) as CellIn[][],
+    ...(test ? [[{ t: "Test", bold: true }, { t: `Question ${test.number} (${test.max} mark${test.max === 1 ? "" : "s"})`, bold: true, wrap: true }, { t: scheme.get(test.id) ? `What full marks looks like:\n${scheme.get(test.id)}` : "Ask your teacher.", wrap: true }]] : []) as CellIn[][],
   ];
 }
 

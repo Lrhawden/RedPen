@@ -52,3 +52,20 @@ export function questionSnips(questionId: string, order: string[], regions: Snip
 export function slipScheme(markScheme: string): string {
   return markScheme.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*Mark scheme note:/i.test(l)).join("\n").trim();
 }
+
+/** A mark scheme longer than this is not printed on a slip: a partner cannot mark from a page of exam-board wording. */
+export const SLIP_SCHEME_MAX = 500;
+
+/**
+ * What the partner marks the test question from on an answer slip: the breakdown's "What full marks looks
+ * like" lines (plain words, marks on each point, levels described). A breakdown from before them falls back to
+ * the mark scheme when it is short, else the model answer, so a level-marked question never fills the slip
+ * with the board's general wording.
+ */
+export function slipMarking(markPoints: readonly string[], modelAnswer: string, markScheme: string): string {
+  const points = markPoints.map((l) => l.trim()).filter(Boolean);
+  if (points.length) return points.join("\n");
+  const scheme = slipScheme(markScheme);
+  if (scheme.length > SLIP_SCHEME_MAX && modelAnswer.trim()) return modelAnswer.trim();
+  return scheme;
+}

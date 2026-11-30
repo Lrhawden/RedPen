@@ -121,7 +121,7 @@ describe("clipped", () => {
 });
 
 describe("tryAgainPlan", () => {
-  const bd = (n: string, extra: Record<string, unknown> = {}) => ({ steps: [], model_answer: "", mistake: "", practice_question: `Practise ${n}`, practice_answer: `Answer ${n}`, explainer: `Short ${n}`, explainer_deep: `Deep ${n}`, practice_starter: `Start ${n}...`, question_starter: `Begin ${n}...`, key_words: [`kw${n}`], ...extra });
+  const bd = (n: string, extra: Record<string, unknown> = {}) => ({ steps: [], model_answer: "", mistake: "", practice_question: `Practise ${n}`, practice_answer: `Answer ${n}`, explainer: `Short ${n}`, explainer_deep: `Deep ${n}`, practice_starter: `Start ${n}...`, question_starter: `Begin ${n}...`, key_words: [`kw${n}`], mark_points: [`Point ${n} (1)`], ...extra });
   const qs = [
     q("1", 2, "A", "x", "short", bd("1")),
     q("2", 3, "B", "x", "short", bd("2")),
@@ -161,5 +161,7 @@ describe("tryAgainPlan", () => {
   it("names the questions still missing explainers", () => {
     const old = [...qs.slice(0, 4), q("5", 2, "E", "x", "short", { steps: [], model_answer: "", mistake: "", practice_question: "P", practice_answer: "" })];
     expect(missingExplainers(["1", "5"], old)).toEqual(["5"]);
+    const noPoints = [q("6", 2, "E", "x", "short", { ...qs[0]!.breakdown as object, explainer: "E", mark_points: [] })];
+    expect(missingExplainers(["6"], noPoints)).toEqual(["6"]);
   });
 });
