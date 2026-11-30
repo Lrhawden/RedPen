@@ -139,6 +139,12 @@ export const breakdownSchema = z.object({
   question_starter: z.string().default(""),
   /** Key words a full-mark answer uses. */
   key_words: z.array(z.string()).default([]),
+  /**
+   * "What full marks looks like", for the partner marking with an answer slip: each creditable point in plain
+   * words with its marks, or for a question marked in levels, what each level looks like. Printed on the slip in
+   * place of the exam board's own wording, which a student cannot mark from.
+   */
+  mark_points: z.array(z.string()).default([]),
   /** Set once the teacher changes it, so writing the breakdowns again leaves it alone. */
   edited: z.boolean().default(false),
 });
@@ -153,6 +159,9 @@ export function readBreakdown(value: unknown): Breakdown | null {
 
 /** Whether a breakdown has the "Try it again" explainers (breakdowns written before them do not). */
 export const hasExplainers = (b: Breakdown | null): boolean => !!b?.explainer.trim();
+
+/** Whether a breakdown has everything the "Try it again" side and the answer slips use (older ones lack some). */
+export const hasSlipParts = (b: Breakdown | null): boolean => hasExplainers(b) && !!b?.mark_points.some((l) => l.trim());
 
 /** Whether a question still needs a breakdown written for the parts asked for. */
 export function needsBreakdown(value: unknown, parts: readonly FeedbackPart[]): boolean {

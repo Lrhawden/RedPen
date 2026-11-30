@@ -12,7 +12,7 @@
  * papers print, so a student's two sheets never disagree.
  */
 import { effectiveMark } from "./analysis";
-import { hasExplainers, practiceFor, readBreakdown } from "./feedback-tailoring";
+import { hasSlipParts, practiceFor, readBreakdown } from "./feedback-tailoring";
 import { parseOptions } from "./mcq-options";
 
 export interface CQuestion { id: string; number: string; max_marks: number; topic: string | null; type: string | null; question_text: string; breakdown?: unknown }
@@ -218,10 +218,10 @@ export function tryAgainPlan(student: CScript, questions: CQuestion[], scripts: 
   return { items, test, keyWords: bank };
 }
 
-/** Which of these questions still need the "Try it again" explainers written (breakdowns from before them, or none). */
+/** Which of these questions still need the "Try it again" explainers or the slips' marking points written (breakdowns from before them, or none). */
 export function missingExplainers(ids: Iterable<string>, questions: CQuestion[]): string[] {
   const want = new Set(ids);
-  return questions.filter((q) => want.has(q.id) && !hasExplainers(readBreakdown(q.breakdown))).map((q) => q.id);
+  return questions.filter((q) => want.has(q.id) && !hasSlipParts(readBreakdown(q.breakdown))).map((q) => q.id);
 }
 
 export interface QuestionWords { errors: string; teaching: string }

@@ -107,20 +107,21 @@ const BREAKDOWN_FIELDS = [
   ["practice_starter", "Sentence starter for the practice question", 1],
   ["question_starter", "Sentence starter for this question", 1],
   ["key_words", "Key words (one per line)", 3],
+  ["mark_points", "What full marks looks like (one point per line, printed on the answer slips)", 4],
 ] as const;
 
 /** The question's breakdown, written once for the paper and printed under feedback. Any edit marks it as the teacher's. */
 function BreakdownEditor({ value, onSave }: { value: Question["breakdown"]; onSave: (b: Breakdown) => void }) {
   const stored = readBreakdown(value);
   const [open, setOpen] = useState(false);
-  const toForm = (b: Breakdown | null) => ({ steps: (b?.steps ?? []).join("\n"), model_answer: b?.model_answer ?? "", mistake: b?.mistake ?? "", practice_question: b?.practice_question ?? "", practice_answer: b?.practice_answer ?? "", explainer: b?.explainer ?? "", explainer_deep: b?.explainer_deep ?? "", practice_starter: b?.practice_starter ?? "", question_starter: b?.question_starter ?? "", key_words: (b?.key_words ?? []).join("\n") });
+  const toForm = (b: Breakdown | null) => ({ steps: (b?.steps ?? []).join("\n"), model_answer: b?.model_answer ?? "", mistake: b?.mistake ?? "", practice_question: b?.practice_question ?? "", practice_answer: b?.practice_answer ?? "", explainer: b?.explainer ?? "", explainer_deep: b?.explainer_deep ?? "", practice_starter: b?.practice_starter ?? "", question_starter: b?.question_starter ?? "", key_words: (b?.key_words ?? []).join("\n"), mark_points: (b?.mark_points ?? []).join("\n") });
   const [f, setF] = useState(toForm(stored));
   const key = JSON.stringify(value ?? null);
   useEffect(() => setF(toForm(readBreakdown(value))), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!stored) return null;
   const save = () => {
     const lines = (x: string) => x.split("\n").map((l) => l.trim()).filter(Boolean);
-    const next: Breakdown = { steps: lines(f.steps), model_answer: f.model_answer.trim(), mistake: f.mistake.trim(), practice_question: f.practice_question.trim(), practice_answer: f.practice_answer.trim(), explainer: f.explainer.trim(), explainer_deep: f.explainer_deep.trim(), practice_starter: f.practice_starter.trim(), question_starter: f.question_starter.trim(), key_words: lines(f.key_words), edited: true };
+    const next: Breakdown = { steps: lines(f.steps), model_answer: f.model_answer.trim(), mistake: f.mistake.trim(), practice_question: f.practice_question.trim(), practice_answer: f.practice_answer.trim(), explainer: f.explainer.trim(), explainer_deep: f.explainer_deep.trim(), practice_starter: f.practice_starter.trim(), question_starter: f.question_starter.trim(), key_words: lines(f.key_words), mark_points: lines(f.mark_points), edited: true };
     const { edited: _a, ...was } = stored; const { edited: _b, ...now } = next;
     if (JSON.stringify(was) !== JSON.stringify(now)) onSave(next);
   };

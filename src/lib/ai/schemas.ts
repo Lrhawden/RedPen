@@ -129,6 +129,7 @@ export const writeBreakdownSchema = z.object({
     practice_starter: z.string().nullable().optional().transform((v) => v ?? ""),
     question_starter: z.string().nullable().optional().transform((v) => v ?? ""),
     key_words: strList,
+    mark_points: strList,
   })).default([]),
 });
 

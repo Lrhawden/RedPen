@@ -6,6 +6,7 @@ import { parseQr } from "./qr-payload";
 import { ASSIGNMENT_FLAGS, LANDSCAPE_ASPECT, assignPages, boxOf, centredPageLeft, isDoubleSheet, pageQualityIssues, rotatePoint, rotationFromCorners, sheetLayout, spreadDetection, type Pt } from "./scan-analysis";
 import type { ScanResult } from "./scan.worker";
 import { canvasBlob, cleanUpPage, cropCanvas, splitPageCanvases } from "./page-cleanup.browser";
+import { qrSkew, skewAngle, straightenBy, straightenPoint } from "./deskew";
 import type { StampCorner } from "./stamp";
 import { UNREADABLE_SCAN_MESSAGE, everyPageBlank } from "./pdf-options";
 import { MATCH_IMAGE_WIDTH, matchPrint, pageOfPrint, printSignature, sideTurned, turnedSignature, type PaperPageSignature, type Signature } from "./page-match";
@@ -32,6 +33,19 @@ function thumbnail(src: HTMLCanvasElement, width: number) {
   const c = document.createElement("canvas");
   c.width = Math.min(width, src.width); c.height = Math.round((src.height / src.width) * c.width);
   c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+/** The page turned back by a few degrees about its centre, on white, at the same size. */
+function straightenCanvas(src: HTMLCanvasElement, deg: number) {
+  const c = document.createElement("canvas");
+  c.width = src.width; c.height = src.height;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingQuality = "high";
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((-deg * Math.PI) / 180);
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
   return c;
 }
 
@@ -89,6 +103,8 @@ export interface QrInfo {
   spread?: { source: number; side: 0 | 1; turned?: boolean } | null;
   /** The question paper page this page's print matches, for a page with no QR code (page-match.ts). */
   match?: number | null;
+  /** Degrees the page was turned back by because it was scanned crooked (deskew.ts); absent when it was straight. */
+  straightened?: number;
 }
 
 /** A page reduced to the grid its print is matched on. */
@@ -201,9 +217,11 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         const flags: string[] = [];
         if (layout === "unsure" && !res.blank) flags.push("possible_spread");
         const quality = pageQualityIssues(upright.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
+        let cleaned = false;
         if (quality.needsCleanup && !flags.includes("possible_spread")) {
           try {
             upright = await cleanUpPage(upright, corners, stampCorner);
+            cleaned = true;
             const cleanedCtx = upright.getContext("2d", { willReadFrequently: true })!;
             res = await analyse(cleanedCtx.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
             corners = res.corners;
@@ -221,6 +239,20 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
             flags.push("cleanup_failed");
           }
         }
+        // A page fed in a few degrees crooked is straightened (deskew.ts): by its QR code's top edge where it has
+        // one, else by the flatness of its printed lines and writing. A page cleaned up above is straight already.
+        let straightened = 0;
+        if (!cleaned && !res.blank && !flags.includes("possible_spread")) {
+          const by = corners
+            ? straightenBy(qrSkew(corners.tl, corners.tr), true)
+            : straightenBy(skewAngle(upright.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height), false);
+          if (by) {
+            const w = upright.width, h = upright.height, at = (pt: Pt) => straightenPoint(pt, w, h, by);
+            upright = straightenCanvas(upright, by);
+            if (corners) corners = { tl: at(corners.tl), tr: at(corners.tr), br: at(corners.br), bl: at(corners.bl) };
+            straightened = Math.round(by * 100) / 100;
+          }
+        }
         const qr = parseQr(res.text);
         const box = corners ? boxOf([corners.tl, corners.tr, corners.br, corners.bl], upright.width, upright.height) : null;
         const path = `${batch.teacher_id}/${batch.assessment_id}/${batch.id}/pages/${i}.jpg`;
@@ -229,7 +261,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         const thumbPath = `${batch.teacher_id}/${batch.assessment_id}/${batch.id}/thumbs/${i}.jpg`;
         const thumbOk = !(await supabase.storage.from("scans").upload(thumbPath, await canvasBlob(thumbnail(upright, 400), 0.8), { upsert: true, contentType: "image/jpeg" })).error;
         written.push(path, ...(thumbOk ? [thumbPath] : []));
-        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank, spread: layout === "spread" ? { source, side: side as 0 | 1, ...(turned ? { turned: true } : {}) } : null, match: qr ? null : printPage };
+        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank, spread: layout === "spread" ? { source, side: side as 0 | 1, ...(turned ? { turned: true } : {}) } : null, match: qr ? null : printPage, ...(straightened ? { straightened } : {}) };
         const row = {
           teacher_id: batch.teacher_id, batch_id: batch.id, page_index: i, image_path: path, thumb_path: thumbOk ? thumbPath : null,
           kind: res.blank ? "blank" : "unassigned", rotation, qr_payload: info as never, flags,
