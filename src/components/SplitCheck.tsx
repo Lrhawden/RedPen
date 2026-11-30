@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { supabase } from "@/integrations/supabase/client";
 import { NameSort } from "@/components/NameSort";
 import { batchPagesQuery, profileQuery, type Assessment, type Batch, type Paper, type PaperPage, type Question, type Region, type Student } from "@/lib/data";
-import { pageCountMessage, splitIssues } from "@/lib/scan-analysis";
+import { looseNumbers, pageCountMessage, splitIssues } from "@/lib/scan-analysis";
 import { enqueueReadJobs, kickWorker, budgetStatus } from "@/lib/jobs.functions";
 import { estimateClassSet } from "@/lib/cost-estimate";
 import { isExtendedAnswer } from "@/lib/question-depth";
@@ -86,6 +86,9 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     return { blockers: out, warnings };
   }, [groups, pages, expected, needed]);
   const unassigned = pages.filter((p) => p.kind === "unassigned");
+  // Blank pages nobody has claimed are part of the pile, in scan order: a paper's own blank pages come
+  // through the scanner too, and cutting the pile into papers without them put every later paper a page out.
+  const loosePile = pages.filter((p) => p.kind === "unassigned" || (p.kind === "blank" && !p.student_id)).sort((a, b) => a.page_index - b.page_index);
   // A student's blank pages are shown with the rest of their paper, in their place, not in one pile for the whole class.
   const blanksOf = (sid: string) => pages.filter((p) => p.kind === "blank" && p.student_id === sid).sort((a, b) => (a.template_page_number ?? 1e9) - (b.template_page_number ?? 1e9) || a.page_index - b.page_index);
   const setAside = pages.filter((p) => p.kind === "extra" || p.kind === "cover" || (p.kind === "blank" && !(p.student_id && groups.has(p.student_id))));
@@ -98,6 +101,15 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     if (res.some((r) => r.error)) { toast.error("Couldn't save the change."); qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] }); }
   }
   const nextNumber = (sid: string) => Math.max(0, ...(groups.get(sid) ?? []).map((p) => p.template_page_number ?? 0)) + 1;
+  /** Gives a run of loose pages to one student in scan order, blank pages kept in their place (looseNumbers). */
+  async function assignRun(run: Page[], sid: string) {
+    const start = nextNumber(sid);
+    const info = (p: Page) => p.qr_payload as { blank?: boolean; match?: number | null } | null;
+    const isBlank = (p: Page) => p.kind === "blank" || !!info(p)?.blank;
+    // A student who already has pages is being added to, so the run is not a whole paper on its own.
+    const numbers = looseNumbers(run.map(isBlank), run.map((p) => info(p)?.match ?? null), start === 1 ? expected : null, start);
+    await patch(run.map((p) => p.id), run.map((p, i) => ({ student_id: sid, kind: isBlank(p) ? "blank" : "answer", template_page_number: numbers[i]!, flags: [] as string[] })));
+  }
   // A page taken for blank that goes back to its own student returns to its place in the paper, not to the end.
   const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: p.kind === "blank" && p.student_id === sid && p.template_page_number != null ? p.template_page_number : nextNumber(sid), flags: [] });
 
@@ -243,9 +255,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
               <Select value={assignAll} onValueChange={setAssignAll}><SelectTrigger className="h-8 w-48"><SelectValue placeholder="Assign all to…" /></SelectTrigger>
                 <SelectContent>{students.map((s) => <SelectItem key={s.id} value={s.id}>{s.first_name} {s.last_name}</SelectItem>)}</SelectContent></Select>
               <Button size="sm" disabled={!assignAll} onClick={async () => {
-                const sid = assignAll, start = nextNumber(sid);
-                const added = unassigned.map((p, i) => ({ ...p, student_id: sid, kind: "answer", template_page_number: start + i, flags: [] as string[] }));
-                await patch(added.map((p) => p.id), added.map((p) => ({ student_id: p.student_id, kind: p.kind, template_page_number: p.template_page_number, flags: p.flags })));
+                await assignRun(loosePile, assignAll);
               }}>Assign</Button>
             </div>
           </div>
@@ -256,12 +266,9 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
             </div>
           )}
           {byName && unassigned.length > 1
-            ? <NameSort pages={unassigned} students={students} assignedIds={new Set(groups.keys())} paperPageCount={expected} classId={assessment.class_id} assessmentId={assessment.id}
+            ? <NameSort pages={loosePile} students={students} assignedIds={new Set(groups.keys())} paperPageCount={expected} classId={assessment.class_id} assessmentId={assessment.id}
                 onZoom={setZoom}
-                onAssign={async (run, sid) => {
-                  const start = nextNumber(sid);
-                  await patch(run.map((p) => p.id), run.map((_, i) => ({ student_id: sid, kind: "answer", template_page_number: start + i, flags: [] as string[] })));
-                }} />
+                onAssign={assignRun} />
             : <div className="flex flex-wrap gap-3">{unassigned.map((p) => thumb(p, null))}</div>}
         </div>
       )}

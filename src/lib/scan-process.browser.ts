@@ -266,10 +266,21 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
   }
 }
 
+/** How many pages the assessment's question paper has, or null with no question paper (as the split check counts them). */
+async function paperPageCount(assessmentId: string): Promise<number | null> {
+  const { data: assessment } = await supabase.from("assessments").select("paper_id").eq("id", assessmentId).single();
+  if (!assessment) return null;
+  const { data: paper } = await supabase.from("papers").select("layout_mode").eq("id", assessment.paper_id).single();
+  if (paper?.layout_mode !== "template") return null;
+  const { count } = await supabase.from("paper_pages").select("id", { count: "exact", head: true }).eq("paper_id", assessment.paper_id);
+  return count || null;
+}
+
 async function assignBatch(batch: Batch, studentIds: Set<string>) {
   const { data: rows } = await supabase.from("batch_pages").select("*").eq("batch_id", batch.id).order("page_index");
   if (!rows) return;
-  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank, spread: q?.spread ?? null, match: q?.match ?? null }; }), batch.assessment_id, studentIds);
+  const pages = await paperPageCount(batch.assessment_id).catch(() => null);
+  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank, spread: q?.spread ?? null, match: q?.match ?? null }; }), batch.assessment_id, studentIds, pages);
   await Promise.all(rows.map((r, i) => supabase.from("batch_pages").update({
     // Flags from an earlier assignment are dropped, so re-processing can clear them.
     ...out[i]!, flags: [...new Set([...r.flags.filter((f) => !ASSIGNMENT_FLAGS.includes(f)), ...out[i]!.flags])], template_page_number: out[i]!.template_page_number,

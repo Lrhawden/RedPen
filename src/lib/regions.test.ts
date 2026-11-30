@@ -35,7 +35,14 @@ describe("zoom independence", () => {
 describe("readinessIssues", () => {
   const qs = [{ id: "a", mark_scheme: "x", max_marks: 1 }, { id: "b", mark_scheme: "y", max_marks: 2 }];
   it("blocks template papers with a question lacking regions", () => {
-    expect(readinessIssues("template", qs, new Map([["a", 1]]))).toEqual(["1 question has no answer region"]);
+    expect(readinessIssues("template", qs, new Map([["a", 1]]))).toEqual(["1 question has no answer region: draw one on the Answer regions tab"]);
+  });
+  it("names the questions that block it", () => {
+    const named = [{ id: "a", number: "1", mark_scheme: "x", max_marks: 1 }, { id: "b", number: "2(a)", mark_scheme: "", max_marks: 1 }, { id: "c", number: "3", mark_scheme: "z", max_marks: 0 }];
+    expect(readinessIssues("template", named, new Map([["b", 1]]))).toEqual([
+      "Questions 2(a) and 3 need a mark scheme and at least 1 mark (Answer key tab)",
+      "Questions 1 and 3 have no answer region: draw one on the Answer regions tab",
+    ]);
   });
   it("allows template papers when every question has a region", () => {
     expect(readinessIssues("template", qs, new Map([["a", 1], ["b", 2]]))).toEqual([]);

@@ -117,18 +117,31 @@ export function dragRect(r: Rect, handle: Handle, dx: number, dy: number): Rect 
 /** Pixel position on the displayed page → fraction. */
 export const toFraction = (px: number, displayedSize: number) => px / displayedSize;
 
-/** Reasons a paper can't be marked ready yet (empty = ready). */
+/** "Question 3(b)" or "Questions 2, 5 and 7"; just a count when the numbers are not known. */
+function namedQuestions(qs: { number?: string | null }[]): string {
+  const nums = qs.map((q) => q.number?.trim()).filter((n): n is string => !!n);
+  if (nums.length !== qs.length) return `${qs.length} question${qs.length === 1 ? "" : "s"}`;
+  if (nums.length === 1) return `Question ${nums[0]}`;
+  const shown = nums.length > 8 ? [...nums.slice(0, 8), `${nums.length - 8} more`] : nums;
+  return `Questions ${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+}
+
+/**
+ * Reasons a paper can't be marked ready yet (empty = ready). Each names the questions and where to fix
+ * them, because they are shown to the teacher as they are: "every question has a region" told nobody which.
+ */
 export function readinessIssues(
   layoutMode: string,
-  questions: { id: string; mark_scheme: string; max_marks: number }[],
+  questions: { id: string; number?: string | null; mark_scheme: string; max_marks: number }[],
   regionCounts: Map<string, number>,
 ): string[] {
   const out: string[] = [];
   if (!questions.length) return ["Add at least one question"];
-  if (!questions.every((q) => q.mark_scheme.trim() && q.max_marks > 0)) out.push("Every question needs a mark scheme and at least 1 mark");
+  const incomplete = questions.filter((q) => !q.mark_scheme.trim() || !(q.max_marks > 0));
+  if (incomplete.length) out.push(`${namedQuestions(incomplete)} ${incomplete.length === 1 ? "needs" : "need"} a mark scheme and at least 1 mark (Answer key tab)`);
   if (layoutMode === "template") {
-    const missing = questions.filter((q) => !(regionCounts.get(q.id) ?? 0)).length;
-    if (missing) out.push(`${missing} question${missing === 1 ? " has" : "s have"} no answer region`);
+    const missing = questions.filter((q) => !(regionCounts.get(q.id) ?? 0));
+    if (missing.length) out.push(`${namedQuestions(missing)} ${missing.length === 1 ? "has" : "have"} no answer region: draw one on the Answer regions tab`);
   }
   return out;
 }

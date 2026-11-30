@@ -75,7 +75,8 @@ function PaperDetail() {
   for (const r of regions) regionCounts.set(r.question_id, (regionCounts.get(r.question_id) ?? 0) + 1);
   // Mark scheme lines that can be read two ways wait for the teacher's decision (answer-key.ts).
   const keyOpen = openQueries(questions, (id) => gByQ.get(id)?.approved === true).length;
-  const issues = paper ? [...readinessIssues(paper.layout_mode, questions, regionCounts), ...[keyIssue(keyOpen)].filter((x): x is string => !!x)] : [];
+  const blockers = paper ? readinessIssues(paper.layout_mode, questions, regionCounts) : [];
+  const issues = [...blockers, ...[keyIssue(keyOpen)].filter((x): x is string => !!x)];
   const ready = issues.length === 0;
   const prevProposing = useRef(proposing);
   useEffect(() => {
@@ -209,7 +210,7 @@ function PaperDetail() {
         ) : undefined}
       />
       <JobsPanel paperId={paperId} />
-      {(() => { const step = paperNextStep({ questions: questions.length, extracting, status: paper.status, ready, openQueries: keyOpen }); return step && <NextStep step={step} />; })()}
+      {(() => { const step = paperNextStep({ questions: questions.length, extracting, status: paper.status, ready, openQueries: keyOpen, blockers }); return step && <NextStep step={step} />; })()}
       {paper.stated_total != null && questions.length > 0 && paper.stated_total !== total && (
         <div className="mb-6 flex items-start gap-3 rounded-lg border border-mark bg-mark-soft p-4 text-sm">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-mark" />
