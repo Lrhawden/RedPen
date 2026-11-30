@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coverPayload, pagePayload, parseQr } from "./qr-payload";
-import { assignPages, centredPageLeft, cropQualityFlags, darkRatio, isBlank, isDoubleSheet, pageCountMessage, rotatePoint, rotationFromCorners, sheetLayout, sortFilesByName, splitIssues, spreadDetection, spreadPageNumbers } from "./scan-analysis";
+import { assignPages, centredPageLeft, cropQualityFlags, darkRatio, isBlank, isDoubleSheet, looseNumbers, pageCountMessage, rotatePoint, rotationFromCorners, sheetLayout, sortFilesByName, splitIssues, spreadDetection, spreadPageNumbers } from "./scan-analysis";
 import { alignRect, bookletLines, computeAlignment, stampRect, STAMP_SIZE_FRAC } from "./stamp";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -59,6 +59,18 @@ describe("assignPages", () => {
     const out = assignPages([c("s1"), b, n, b, n, b], A, ids);
     expect(out.map((p) => p.kind)).toEqual(["cover", "blank", "answer", "blank", "answer", "blank"]);
     expect(out[4]!.template_page_number).toBe(2);
+  });
+  it("keeps a paper's own blank page in its place, so the pages after it keep their numbers", () => {
+    // A 4-page paper whose page 3 is "This page is intentionally left blank", behind a cover with an empty back.
+    const out = assignPages([c("s1"), b, n, n, b, n, c("s2"), n, n, b, n], A, ids, 4);
+    expect(out.map((p) => [p.kind, p.template_page_number])).toEqual([
+      ["cover", null], ["blank", null], ["answer", 1], ["answer", 2], ["blank", 3], ["answer", 4],
+      ["cover", null], ["answer", 1], ["answer", 2], ["blank", 3], ["answer", 4],
+    ]);
+  });
+  it("still skips empty backs when the set is not the paper's length", () => {
+    const out = assignPages([c("s1"), b, n, b, n, b], A, ids, 2);
+    expect(out.map((p) => p.template_page_number)).toEqual([null, null, 1, null, 2, null]);
   });
   it("personalised pages out of order keep their printed page numbers", () => {
     const p = (s: string, n: number) => ({ qr: { v: 1 as const, t: "p" as const, a: A, s, p: n }, blank: false });
@@ -262,5 +274,22 @@ describe("stamp and alignment", () => {
   });
   it("booklet lines = max(3, marks + 2)", () => {
     expect(bookletLines(1)).toBe(3); expect(bookletLines(4)).toBe(6);
+  });
+});
+
+describe("looseNumbers", () => {
+  it("numbers every page in place when the set is the paper's length", () => {
+    expect(looseNumbers([false, true, false, false], [null, null, null, null], 4)).toEqual([1, 2, 3, 4]);
+  });
+  it("leaves out an empty cover back in front of a whole paper", () => {
+    expect(looseNumbers([true, false, true, false], [null, null, null, null], 3)).toEqual([null, 1, 2, 3]);
+  });
+  it("counts only written pages when the length does not fit, or the paper is not known", () => {
+    expect(looseNumbers([false, true, false, true, false], [null, null, null, null, null], 4)).toEqual([1, null, 2, null, 3]);
+    expect(looseNumbers([false, true, false], [null, null, null], null)).toEqual([1, null, 2]);
+  });
+  it("lets a page's print name it, and counts on from where a student's pages left off", () => {
+    expect(looseNumbers([false, true, false], [1, null, 4], null)).toEqual([1, null, 4]);
+    expect(looseNumbers([false, false], [null, null], 2, 3)).toEqual([3, 4]);
   });
 });

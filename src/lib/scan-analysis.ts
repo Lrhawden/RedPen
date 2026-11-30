@@ -68,7 +68,7 @@ export const ASSIGNMENT_FLAGS = ["other_assessment", "unknown_student", "printed
  * "printed_for_other_assessment" so the teacher can check it is the right test. Only a student who
  * is not in this class leaves the page unassigned.
  */
-export function assignPages(pages: AnalysedPage[], assessmentId: string, studentIds: Set<string>): Assigned[] {
+export function assignPages(pages: AnalysedPage[], assessmentId: string, studentIds: Set<string>, paperPages: number | null = null): Assigned[] {
   let current: string | null = null;
   let counter = 0;
   let run: number[] | null = null;
@@ -106,10 +106,11 @@ export function assignPages(pages: AnalysedPage[], assessmentId: string, student
       halves.forEach((i, k) => { if (out[i]!.kind === "answer" || out[i]!.kind === "blank") out[i]!.template_page_number = numbers[k >> 1]![turned[k >> 1] ? 1 - (k & 1) : k & 1]!; });
       continue;
     }
-    // Loose pages, or sides that do not make a whole booklet: a page whose print names it takes that number.
-    const answers = members.filter((i) => out[i]!.kind === "answer");
-    const fixed = numbersFromMatches(answers.map((i) => out[i]!.template_page_number!), answers.map((i) => pages[i]!.match ?? null));
-    answers.forEach((i, k) => { out[i]!.template_page_number = fixed[k]!; });
+    // Loose pages, or sides that do not make a whole booklet: numbered with their blank pages in place
+    // when the set is the paper's length (looseNumbers), and a page whose print names it takes that number.
+    const loose = members.filter((i) => out[i]!.kind === "answer" || out[i]!.kind === "blank");
+    const placed = looseNumbers(loose.map((i) => out[i]!.kind === "blank"), loose.map((i) => pages[i]!.match ?? null), paperPages);
+    loose.forEach((i, k) => { out[i]!.template_page_number = placed[k]!; });
   }
   return out;
 }
@@ -207,6 +208,35 @@ export function numbersFromMatches(counted: number[], matched: (number | null)[]
   for (let n = 1; free.length + named.length < counted.length || n <= Math.max(...named); n++) if (!taken.has(n)) free.push(n);
   const unmatched = matched.filter((m) => m == null).length;
   return counted.map((n, i) => matched[i] ?? (unmatched === 1 && free.length === 1 ? free[0]! : n));
+}
+
+/**
+ * Page numbers for one student's loose pages in scan order, from `start` (null for a page not numbered).
+ *
+ * A paper's own blank pages ("This page is intentionally left blank") come through the scanner like any
+ * other and look blank, and a student may leave a page untouched. Counting only the pages with writing
+ * on them gave every page after a blank one the number before its own, so its answers were read against
+ * the wrong questions for the rest of the paper. So when the set is exactly the paper's length, every
+ * page keeps its place: a blank page holds its number (it stays blank and is never read). A set of
+ * another length is most often single-sided sheets scanned double-sided, every other page an empty
+ * back, and is counted as before, blank pages left out; so is a set with the cover's empty back first.
+ * Either way a page whose print names its paper page takes that number (numbersFromMatches).
+ */
+export function looseNumbers(blank: boolean[], matched: (number | null)[], paperPages: number | null, start = 1): (number | null)[] {
+  const skip = paperPages && blank.length === paperPages + 1 && blank[0] ? 1 : 0;
+  const inPlace = !!paperPages && blank.length - skip === paperPages;
+  const out: (number | null)[] = blank.map(() => null);
+  const written: number[] = [];
+  let n = start - 1;
+  blank.forEach((b, i) => {
+    if (i < skip) return;
+    if (inPlace) out[i] = start + i - skip;
+    else if (!b) out[i] = ++n;
+    if (!b) written.push(i);
+  });
+  const fixed = numbersFromMatches(written.map((i) => out[i]!), written.map((i) => matched[i] ?? null));
+  written.forEach((i, k) => { out[i] = fixed[k]!; });
+  return out;
 }
 
 /**
