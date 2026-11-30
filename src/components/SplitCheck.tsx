@@ -104,8 +104,10 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   /** Gives a run of loose pages to one student in scan order, blank pages kept in their place (looseNumbers). */
   async function assignRun(run: Page[], sid: string) {
     const start = nextNumber(sid);
-    const info = (p: Page) => p.qr_payload as { blank?: boolean; match?: number | null } | null;
-    const isBlank = (p: Page) => p.kind === "blank" || !!info(p)?.blank;
+    const info = (p: Page) => p.qr_payload as { match?: number | null } | null;
+    // The page's kind, not the scan's blank check: a page the teacher put back as not blank, then unassigned,
+    // still carries qr_payload.blank, and filing it as blank again would leave its answers unread.
+    const isBlank = (p: Page) => p.kind === "blank";
     // A student who already has pages is being added to, so the run is not a whole paper on its own.
     const numbers = looseNumbers(run.map(isBlank), run.map((p) => info(p)?.match ?? null), start === 1 ? expected : null, start);
     await patch(run.map((p) => p.id), run.map((p, i) => ({ student_id: sid, kind: isBlank(p) ? "blank" : "answer", template_page_number: numbers[i]!, flags: [] as string[] })));
