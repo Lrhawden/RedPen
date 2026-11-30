@@ -23,6 +23,13 @@ describe("paperNextStep", () => {
     expect(p({ openQueries: 2 })!.title).toBe("Settle 2 queries on the answer key");
     expect(p({ ready: true })!.title).toBe("Mark the paper ready");
   });
+  it("says what still blocks the button", () => {
+    expect(p({ blockers: ["Question 4 has no answer region: draw one on the Answer regions tab"] })).toMatchObject({
+      title: "One thing left before it can be marked ready",
+      body: "Question 4 has no answer region: draw one on the Answer regions tab.",
+    });
+    expect(p({ openQueries: 1, blockers: ["x"] })!.title).toBe("Settle 1 query on the answer key");
+  });
   it("sends a ready paper to assessments", () => expect(p({ status: "ready" })).toMatchObject({ image: "print", to: "/assessments" }));
 });
 

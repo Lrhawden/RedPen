@@ -42,11 +42,13 @@ export function assessmentNextStep(input: {
 }
 
 /** A paper: set it up, check its answer key, then use it for an assessment. Nothing while it is still being read. */
-export function paperNextStep(input: { questions: number; extracting: boolean; status: string | null; ready: boolean; openQueries: number }): NextStep | null {
-  const { questions, extracting, status, ready, openQueries } = input;
+export function paperNextStep(input: { questions: number; extracting: boolean; status: string | null; ready: boolean; openQueries: number; blockers?: string[] }): NextStep | null {
+  const { questions, extracting, status, ready, openQueries, blockers = [] } = input;
   if (extracting || questions === 0) return null;
   if (status === "ready") return { image: "print", title: "Set an assessment with this paper", body: "Choose a class, print a personalised paper for each student, and the paper is ready to sit.", to: "/assessments", action: "Go to assessments" };
   if (openQueries > 0) return { image: "markScheme", title: `Settle ${plural(openQueries, "query", "queries")} on the answer key`, body: "Some mark scheme lines can be read two ways. Choose what you meant, so every student is marked the same." };
+  // Ticking questions as checked is not what stops the button: say what does, or a teacher who has ticked every one is left guessing.
+  if (!ready && blockers.length) return { image: "markScheme", title: blockers.length === 1 ? "One thing left before it can be marked ready" : `${blockers.length} things left before it can be marked ready`, body: `${blockers.join(". ")}.` };
   if (ready) return { image: "markScheme", title: "Mark the paper ready", body: "The answer key is checked. Press Mark paper ready at the top, then set an assessment." };
   return { image: "markScheme", title: "Check the answer key", body: "Read each question's marks and what earns them, and tick it as checked. Then mark the paper ready." };
 }
