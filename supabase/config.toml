@@ -1,1 +1,2 @@
-project_id = "djrwkbumxnvfsmupnxgb"
+# Set to your own Supabase project ref.
+project_id = "your-project-ref"

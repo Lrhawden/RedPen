@@ -14,9 +14,8 @@
 
 [build.environment]
   NODE_VERSION = "22"
-  # Public values, safe to commit: the browser needs them at build time.
-  VITE_SUPABASE_URL = "https://djrwkbumxnvfsmupnxgb.supabase.co"
-  VITE_SUPABASE_PUBLISHABLE_KEY = "sb_publishable__c__tO0wlU1KVWJmRpJS5Q_MGHB7Ire"
+  # VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY are set in Netlify's
+  # environment variables (with the server ones): the browser needs them at build time.
   # The Supabase address and publishable key are public: they are sent to every browser.
   # Tell Netlify's secret scanner to skip them. The real secrets are still scanned.
   SECRETS_SCAN_OMIT_KEYS = "SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,VITE_SUPABASE_URL,VITE_SUPABASE_PUBLISHABLE_KEY"

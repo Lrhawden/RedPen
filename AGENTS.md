@@ -3,8 +3,8 @@
 - **No Lovable.** This project was started on Lovable and has left it: there are no
   Lovable packages, keys or services, and none should be reintroduced.
 - **Database.** The schema is the SQL in `drizzle/migrations/`. Files 0000-0018 are
-  history and are not edited. `supabase/setup.sql` is the one-off bootstrap already
-  run on the live Supabase project. A schema change is a new numbered migration,
+  history and are not edited. `supabase/setup.sql` is the one-off bootstrap
+  (migrations 0000-0027 and this copy's admin list) for a fresh Supabase project. A schema change is a new numbered migration,
   which the owner runs in the Supabase SQL editor.
 - **Secrets.** They live in Netlify environment variables and a local, git-ignored
   `.env`. Never put secret values in the repo, and keep `ANTHROPIC_API_KEY`,
