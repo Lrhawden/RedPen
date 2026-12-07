@@ -25,7 +25,7 @@ import { recalcScript, scriptReviewQuery, type ReviewAnswer, type ScriptReview }
 import { gradeFor, gradeText, readScale } from "@/lib/grades";
 
 export const Route = createFileRoute("/_authenticated/assessments/$assessmentId_/scripts/$scriptId")({
-  head: () => ({ meta: [{ title: "Review script — Test-Marking" }, { name: "description", content: "Check the AI's marks, readings and feedback for one student." }, { property: "og:title", content: "Review script — Test-Marking" }, { property: "og:description", content: "Check the AI's marks, readings and feedback for one student." }] }),
+  head: () => ({ meta: [{ title: "Review script — RedPen" }, { name: "description", content: "Check the AI's marks, readings and feedback for one student." }, { property: "og:title", content: "Review script — RedPen" }, { property: "og:description", content: "Check the AI's marks, readings and feedback for one student." }] }),
   loader: async ({ context, params }) => {
     const a = await context.queryClient.ensureQueryData(assessmentQuery(params.assessmentId));
     if (!a) throw notFound();

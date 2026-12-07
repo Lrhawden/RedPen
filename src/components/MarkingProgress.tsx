@@ -137,7 +137,7 @@ export function MarkingProgress({ scripts, jobs, onChanged }: Props) {
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <p className="text-xs text-muted-foreground">This runs on Test-Marking's servers, not in your browser. You can close this page or shut your laptop: it carries on, and this page catches up when you come back.</p>
+        <p className="text-xs text-muted-foreground">This runs on RedPen's servers, not in your browser. You can close this page or shut your laptop: it carries on, and this page catches up when you come back.</p>
         {retryButton && <div className="ml-auto">{retryButton}</div>}
       </div>
       </div>

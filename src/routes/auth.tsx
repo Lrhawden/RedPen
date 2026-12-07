@@ -15,10 +15,10 @@ export const Route = createFileRoute("/auth")({
   },
   head: () => ({
     meta: [
-      { title: "Sign in — Test-Marking" },
-      { name: "description", content: "Sign in to Test-Marking to mark your class sets." },
-      { property: "og:title", content: "Sign in — Test-Marking" },
-      { property: "og:description", content: "Sign in to Test-Marking to mark your class sets." },
+      { title: "Sign in — RedPen" },
+      { name: "description", content: "Sign in to RedPen to mark your class sets." },
+      { property: "og:title", content: "Sign in — RedPen" },
+      { property: "og:description", content: "Sign in to RedPen to mark your class sets." },
     ],
   }),
   component: AuthPage,
@@ -107,7 +107,7 @@ function AuthPage() {
           )}
           <p className="mt-6 text-center text-sm text-muted-foreground">
             {mode === "signin" ? (
-              <>New to Test-Marking? <button className="font-medium text-primary" onClick={() => { setMode("signup"); setSent(null); }}>Create an account</button></>
+              <>New to RedPen? <button className="font-medium text-primary" onClick={() => { setMode("signup"); setSent(null); }}>Create an account</button></>
             ) : (
               <button className="font-medium text-primary" onClick={() => { setMode("signin"); setSent(null); }}>Back to sign in</button>
             )}

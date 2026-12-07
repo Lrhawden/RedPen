@@ -1,4 +1,4 @@
-# Test-Marking
+# RedPen
 
 AI marking for GCSE science: scan a class set of papers and get them back marked, with feedback under every question.
 

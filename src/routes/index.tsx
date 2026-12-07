@@ -15,9 +15,9 @@ export const Route = createFileRoute("/")({
   },
   head: () => ({
     meta: [
-      { title: "Test-Marking — set the test, scan the pile, get it back marked" },
+      { title: "RedPen — set the test, scan the pile, get it back marked" },
       { name: "description", content: DESCRIPTION },
-      { property: "og:title", content: "Test-Marking — set the test, scan the pile, get it back marked" },
+      { property: "og:title", content: "RedPen — set the test, scan the pile, get it back marked" },
       { property: "og:description", content: DESCRIPTION },
     ],
   }),

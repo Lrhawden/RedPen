@@ -75,7 +75,7 @@ export function PaperUpload({ paper, replacing = false, onDone }: { paper: Paper
             <p><strong className="font-medium text-foreground">A new question paper on its own</strong> keeps the questions and finds the answer spaces again on the new pages. Answer spaces you drew are removed.</p>
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">The mark scheme is required. Adding the question paper lets Test-Marking find where each answer is written.</p>
+          <p className="text-sm text-muted-foreground">The mark scheme is required. Adding the question paper lets RedPen find where each answer is written.</p>
         )}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">

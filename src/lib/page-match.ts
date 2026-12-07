@@ -2,7 +2,7 @@
  * Telling which page of the question paper a scanned page is, and which way up, from its print alone.
  * Pure; no I/O.
  *
- * A page with a Test-Marking QR stamp says what it is. A paper that was sat before it was set up here
+ * A page with a RedPen QR stamp says what it is. A paper that was sat before it was set up here
  * has no stamp, and its pages used to be numbered by counting, or for a booklet by guessing the sheet
  * order from where the blank pages fell. That guess is wrong when the paper has blank pages of its own,
  * and counting is wrong when a booklet goes through the copier upside down: every page then comes out

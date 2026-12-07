@@ -4,7 +4,7 @@ export function Logo() {
       <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-sm text-primary-foreground">
         <span className="-mt-0.5 text-mark-soft">✓</span>
       </span>
-      Test-Marking
+      RedPen
     </span>
   );
 }

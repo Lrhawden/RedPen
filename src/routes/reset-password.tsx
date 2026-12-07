@@ -11,10 +11,10 @@ export const Route = createFileRoute("/reset-password")({
   ssr: false,
   head: () => ({
     meta: [
-      { title: "Set a new password — Test-Marking" },
-      { name: "description", content: "Choose a new password for your Test-Marking account." },
-      { property: "og:title", content: "Set a new password — Test-Marking" },
-      { property: "og:description", content: "Choose a new password for your Test-Marking account." },
+      { title: "Set a new password — RedPen" },
+      { name: "description", content: "Choose a new password for your RedPen account." },
+      { property: "og:title", content: "Set a new password — RedPen" },
+      { property: "og:description", content: "Choose a new password for your RedPen account." },
     ],
   }),
   component: ResetPassword,

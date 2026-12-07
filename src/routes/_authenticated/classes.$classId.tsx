@@ -18,7 +18,7 @@ import { formatReadingAge } from "@/lib/reading-age";
 import { studentCodes } from "@/lib/anonymity";
 
 export const Route = createFileRoute("/_authenticated/classes/$classId")({
-  head: () => ({ meta: [{ title: "Class — Test-Marking" }, { name: "description", content: "Students in this class." }, { property: "og:title", content: "Class — Test-Marking" }, { property: "og:description", content: "Students in this class." }] }),
+  head: () => ({ meta: [{ title: "Class — RedPen" }, { name: "description", content: "Students in this class." }, { property: "og:title", content: "Class — RedPen" }, { property: "og:description", content: "Students in this class." }] }),
   loader: async ({ context, params }) => {
     const c = await context.queryClient.ensureQueryData(classQuery(params.classId));
     if (!c) throw notFound();

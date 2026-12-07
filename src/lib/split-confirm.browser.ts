@@ -153,7 +153,7 @@ async function confirmOnce({ assessment, paper, batch, pages, questions, regions
       }
     }
 
-    // Whole-page halves support booklet reading and template fallback. Test-Marking-printed pages lose their
+    // Whole-page halves support booklet reading and template fallback. RedPen-printed pages lose their
     // identity bands; ordinary pages are sent whole so printed question numbers stay visible.
     const identityBand = hasIdentityBand(list.map((p) => p.kind));
     const regionPages = new Set(regions.map((r) => r.page_number));

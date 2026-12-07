@@ -1,7 +1,7 @@
 /**
  * Sorting unassigned scans by the name written on each paper. Pure; no I/O.
  *
- * Pages that carry no Test-Marking QR code arrive one student after another. They are cut into runs,
+ * Pages that carry no RedPen QR code arrive one student after another. They are cut into runs,
  * one per student, by the number of pages each student's paper has; the teacher then names each run
  * from a close-up of its first page. When the teacher has turned on AI name reading, the name read
  * from that close-up is matched against the class list here, in the app, so the class list itself is

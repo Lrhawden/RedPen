@@ -15,7 +15,7 @@ import { assessmentsQuery, classesQuery, papersQuery, profileQuery, scriptStatus
 import { BUSY_STATUSES, listStatus } from "@/lib/marking-progress";
 
 export const Route = createFileRoute("/_authenticated/assessments/")({
-  head: () => ({ meta: [{ title: "Assessments — Test-Marking" }, { name: "description", content: "Link a class to a paper, print sheets and upload scans." }, { property: "og:title", content: "Assessments — Test-Marking" }, { property: "og:description", content: "Link a class to a paper, print sheets and upload scans." }] }),
+  head: () => ({ meta: [{ title: "Assessments — RedPen" }, { name: "description", content: "Link a class to a paper, print sheets and upload scans." }, { property: "og:title", content: "Assessments — RedPen" }, { property: "og:description", content: "Link a class to a paper, print sheets and upload scans." }] }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(assessmentsQuery),
     context.queryClient.ensureQueryData(classesQuery),
