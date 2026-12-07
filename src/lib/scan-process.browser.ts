@@ -3,7 +3,7 @@ import { REPROCESS_IN_USE_MESSAGE, stalePagePaths } from "./batch-reprocess";
 import { supabase } from "@/integrations/supabase/client";
 import type { Batch } from "./data";
 import { parseQr } from "./qr-payload";
-import { ASSIGNMENT_FLAGS, LANDSCAPE_ASPECT, assignPages, boxOf, centredPageLeft, isDoubleSheet, pageQualityIssues, rotatePoint, rotationFromCorners, sheetLayout, spreadDetection, type Pt } from "./scan-analysis";
+import { ASSIGNMENT_FLAGS, LANDSCAPE_ASPECT, assignPages, boxOf, centredPageLeft, isDoubleSheet, pageQualityIssues, rotatePoint, rotationFromCorners, sheetLayout, spreadDetection, type GapHints, type Pt } from "./scan-analysis";
 import type { ScanResult } from "./scan.worker";
 import { canvasBlob, cleanUpPage, cropCanvas, splitPageCanvases } from "./page-cleanup.browser";
 import { qrSkew, skewAngle, straightenBy, straightenPoint } from "./deskew";
@@ -298,21 +298,25 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
   }
 }
 
-/** How many pages the assessment's question paper has, or null with no question paper (as the split check counts them). */
-async function paperPageCount(assessmentId: string): Promise<number | null> {
+/**
+ * How many pages the assessment's question paper has, or null with no question paper (as the split check
+ * counts them), and which of its pages hold an answer box (for numbering a copy with pages left out).
+ */
+async function paperPageCount(assessmentId: string): Promise<{ count: number | null; gap?: GapHints | undefined }> {
   const { data: assessment } = await supabase.from("assessments").select("paper_id").eq("id", assessmentId).single();
-  if (!assessment) return null;
+  if (!assessment) return { count: null };
   const { data: paper } = await supabase.from("papers").select("layout_mode").eq("id", assessment.paper_id).single();
-  if (paper?.layout_mode !== "template") return null;
+  if (paper?.layout_mode !== "template") return { count: null };
   const { count } = await supabase.from("paper_pages").select("id", { count: "exact", head: true }).eq("paper_id", assessment.paper_id);
-  return count || null;
+  const { data: regions } = await supabase.from("question_regions").select("page_number, questions!inner(paper_id)").eq("questions.paper_id", assessment.paper_id);
+  return { count: count || null, gap: regions?.length ? { answerPages: new Set(regions.map((r) => r.page_number)) } : undefined };
 }
 
 async function assignBatch(batch: Batch, studentIds: Set<string>) {
   const { data: rows } = await supabase.from("batch_pages").select("*").eq("batch_id", batch.id).order("page_index");
   if (!rows) return;
-  const pages = await paperPageCount(batch.assessment_id).catch(() => null);
-  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank, spread: q?.spread ?? null, match: q?.match ?? null }; }), batch.assessment_id, studentIds, pages);
+  const paperInfo = await paperPageCount(batch.assessment_id).catch(() => ({ count: null, gap: undefined }));
+  const out = assignPages(rows.map((r) => { const q = r.qr_payload as unknown as QrInfo | null; return { qr: q?.payload ?? null, blank: !!q?.blank, spread: q?.spread ?? null, match: q?.match ?? null }; }), batch.assessment_id, studentIds, paperInfo.count, paperInfo.gap);
   await Promise.all(rows.map((r, i) => supabase.from("batch_pages").update({
     // Flags from an earlier assignment are dropped, so re-processing can clear them.
     ...out[i]!, flags: [...new Set([...r.flags.filter((f) => !ASSIGNMENT_FLAGS.includes(f)), ...out[i]!.flags])], template_page_number: out[i]!.template_page_number,

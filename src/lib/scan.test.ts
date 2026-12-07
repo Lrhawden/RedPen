@@ -345,3 +345,26 @@ describe("looseNumbers with a paper's own blank pages in the pile", () => {
     expect(looseNumbers(blank, matched, 10)).toEqual([1, 2, 3, null, 6, 7, 8, 9, 10]);
   });
 });
+
+describe("looseNumbers with pages the copy left out", () => {
+  // The Year 11 upload again, without its old cover sheet: the copy has no paper pages 22, 32 or 34
+  // (blank pages of the paper, no answer boxes), and pages 19 to 21 matched nothing.
+  const blankScans = [2, 11, 14, 24, 28];
+  const m: Record<number, number> = { 1: 1, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 12: 12, 13: 13, 18: 18, 22: 23, 23: 24, 25: 31, 26: 27, 29: 30, 30: 31, 31: 33, 32: 35 };
+  const blank = Array.from({ length: 32 }, (_, i) => blankScans.includes(i + 1));
+  const matched = Array.from({ length: 32 }, (_, i) => m[i + 1] ?? null);
+  const answerPages = new Set(Array.from({ length: 35 }, (_, i) => i + 1).filter((n) => ![1, 2, 11, 14, 22, 25, 29, 32, 34].includes(n)));
+
+  it("places pages around a missing page that has no answer box", () => {
+    const out = looseNumbers(blank, matched, 35, 1, { answerPages });
+    expect(out.slice(18, 21)).toEqual([19, 20, 21]);
+    expect(out).toEqual(Array.from({ length: 32 }, (_, i) => i + 1).map((s) => (s <= 21 ? s : s + 1 + (s >= 31 ? 1 : 0) + (s >= 32 ? 1 : 0))));
+  });
+  it("leaves the gap unnumbered when the missing page could be one with an answer box", () => {
+    const out = looseNumbers(blank, matched, 35, 1, { answerPages: new Set([...answerPages, 22]) });
+    expect(out.slice(18, 21)).toEqual([null, null, null]);
+  });
+  it("leaves it unnumbered without the paper's answer boxes to go on", () => {
+    expect(looseNumbers(blank, matched, 35).slice(18, 21)).toEqual([null, null, null]);
+  });
+});

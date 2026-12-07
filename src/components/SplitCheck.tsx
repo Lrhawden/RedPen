@@ -109,7 +109,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     // still carries qr_payload.blank, and filing it as blank again would leave its answers unread.
     const isBlank = (p: Page) => p.kind === "blank";
     // A student who already has pages is being added to, so the run is not a whole paper on its own.
-    const numbers = looseNumbers(run.map(isBlank), run.map((p) => info(p)?.match ?? null), start === 1 ? expected : null, start);
+    const numbers = looseNumbers(run.map(isBlank), run.map((p) => info(p)?.match ?? null), start === 1 ? expected : null, start, needed?.size ? { answerPages: needed } : undefined);
     await patch(run.map((p) => p.id), run.map((p, i) => ({ student_id: sid, kind: isBlank(p) ? "blank" : "answer", template_page_number: numbers[i]!, flags: [] as string[] })));
   }
   // A page taken for blank that goes back to its own student returns to its place in the paper, not to the end.

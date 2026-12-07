@@ -68,7 +68,7 @@ export const ASSIGNMENT_FLAGS = ["other_assessment", "unknown_student", "printed
  * "printed_for_other_assessment" so the teacher can check it is the right test. Only a student who
  * is not in this class leaves the page unassigned.
  */
-export function assignPages(pages: AnalysedPage[], assessmentId: string, studentIds: Set<string>, paperPages: number | null = null): Assigned[] {
+export function assignPages(pages: AnalysedPage[], assessmentId: string, studentIds: Set<string>, paperPages: number | null = null, gap?: GapHints): Assigned[] {
   let current: string | null = null;
   let counter = 0;
   let run: number[] | null = null;
@@ -109,7 +109,7 @@ export function assignPages(pages: AnalysedPage[], assessmentId: string, student
     // Loose pages, or sides that do not make a whole booklet: numbered with their blank pages in place
     // when the set is the paper's length (looseNumbers), and a page whose print names it takes that number.
     const loose = members.filter((i) => out[i]!.kind === "answer" || out[i]!.kind === "blank");
-    const placed = looseNumbers(loose.map((i) => out[i]!.kind === "blank"), loose.map((i) => pages[i]!.match ?? null), paperPages);
+    const placed = looseNumbers(loose.map((i) => out[i]!.kind === "blank"), loose.map((i) => pages[i]!.match ?? null), paperPages, 1, gap);
     loose.forEach((i, k) => { out[i]!.template_page_number = placed[k]!; });
   }
   return out;
@@ -249,7 +249,7 @@ export function numbersFromMatches(counted: number[], rawMatched: (number | null
 }
 
 /** numbersFromMatches for pages in order: matches rise through the pile (see above). */
-function shiftedNumbers(counted: number[], matched: (number | null)[]): (number | null)[] {
+function shiftedNumbers(counted: number[], matched: (number | null)[], gap?: GapHints, blank?: boolean[]): (number | null)[] {
   const at = matched.flatMap((m, i) => (m != null ? [i] : []));
   const out: (number | null)[] = counted.map(() => null);
   for (const i of at) out[i] = matched[i]!;
@@ -264,9 +264,38 @@ function shiftedNumbers(counted: number[], matched: (number | null)[]): (number 
     const pages = b - a - 1, numbers = matched[b]! - matched[a]! - 1;
     // Counted numbers step over a paper's own blank pages, so the shift carries them; with no shift to
     // carry, pages that fill the gap exactly take its numbers in order.
-    for (let i = a + 1; i < b; i++) out[i] = shift(a) === shift(b) ? counted[i]! + shift(a) : numbers === pages ? matched[a]! + (i - a) : null;
+    const filled = shift(a) !== shift(b) && numbers > pages && gap ? fillGap(matched[a]!, matched[b]!, (blank ?? []).slice(a + 1, b), gap) : null;
+    for (let i = a + 1; i < b; i++) out[i] = shift(a) === shift(b) ? counted[i]! + shift(a) : numbers === pages ? matched[a]! + (i - a) : filled ? filled[i - a - 1]! : null;
   }
   return out;
+}
+
+/** What the paper says about its pages: those with an answer box (a page the copy may have left out has none). */
+export interface GapHints { answerPages: ReadonlySet<number> }
+
+/**
+ * Numbers for the pages between two matched pages (paper pages `from` and `to`) when the gap has more
+ * numbers than pages, so some paper pages are not in the scan. A school's copy leaves out the paper's
+ * own blank pages, not its questions, so every page in the gap with an answer box must be there; a
+ * blank scanned page is, where it can be, one of the pages without one. The numbers are taken only
+ * when that leaves exactly one way to place the pages; otherwise null and the teacher numbers them.
+ * Why: a Year 11 copy without the paper's page 22 left pages 19 to 21 unnumbered.
+ */
+function fillGap(from: number, to: number, blank: boolean[], gap: GapHints): number[] | null {
+  const candidates: number[] = [];
+  for (let n = from + 1; n < to; n++) candidates.push(n);
+  const pages = blank.length;
+  if (!pages || candidates.length > 16) return null;
+  const ways: number[][] = [];
+  const choose = (start: number, picked: number[]) => {
+    if (picked.length === pages) { ways.push(picked); return; }
+    for (let k = start; k <= candidates.length - (pages - picked.length); k++) choose(k + 1, [...picked, candidates[k]!]);
+  };
+  choose(0, []);
+  const keepsAnswers = ways.filter((w) => candidates.every((n) => !gap.answerPages.has(n) || w.includes(n)));
+  if (keepsAnswers.length === 1) return keepsAnswers[0]!;
+  const blanksFit = keepsAnswers.filter((w) => w.every((n, k) => !blank[k] || !gap.answerPages.has(n)));
+  return blanksFit.length === 1 ? blanksFit[0]! : null;
 }
 
 /**
@@ -281,7 +310,7 @@ function shiftedNumbers(counted: number[], matched: (number | null)[]): (number 
  * back, and is counted as before, blank pages left out; so is a set with the cover's empty back first.
  * Either way a page whose print names its paper page takes that number (numbersFromMatches).
  */
-export function looseNumbers(blank: boolean[], matched: (number | null)[], paperPages: number | null, start = 1): (number | null)[] {
+export function looseNumbers(blank: boolean[], matched: (number | null)[], paperPages: number | null, start = 1, gap?: GapHints): (number | null)[] {
   const skip = paperPages && blank.length === paperPages + 1 && blank[0] ? 1 : 0;
   const inPlace = !!paperPages && blank.length - skip === paperPages;
   const out: (number | null)[] = blank.map(() => null);
@@ -302,7 +331,7 @@ export function looseNumbers(blank: boolean[], matched: (number | null)[], paper
   if (byPlace.changes != null || byWritten.changes != null) {
     const placeFirst = byWritten.changes == null || (byPlace.changes != null && (byPlace.changes < byWritten.changes || (byPlace.changes === byWritten.changes && inPlace)));
     const use = placeFirst ? byPlace : byWritten;
-    const numbers = shiftedNumbers(use.counted, use.anchors);
+    const numbers = shiftedNumbers(use.counted, use.anchors, gap, use.members.map((i) => blank[i]!));
     use.members.forEach((i, k) => { out[i] = numbers[k] ?? null; });
     return out;
   }
