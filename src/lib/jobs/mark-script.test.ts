@@ -109,11 +109,11 @@ describe("marking routes each answer by its question", () => {
     expect(admin.tables["ai_jobs"]!.map((j) => j["kind"])).toEqual(["referee"]);
   });
 
-  it("gives a tick box the readers disagreed on a second marker instead of trusting one, and flags it for the teacher", async () => {
+  it("gives a tick box the readers disagreed on a second marker instead of trusting one; once both markers have read the image and agree, there is nothing left for the teacher", async () => {
     const admin = setup();
     await run(admin);
     expect(call("Meaning")!.numbers).toContain("5");
-    expect(finalAnswer(admin, "5")).toMatchObject({ marks: 1, agreement: "unanimous", needs_review: true, review_reasons: ["readers disagree"] });
+    expect(finalAnswer(admin, "5")).toMatchObject({ marks: 1, agreement: "unanimous", needs_review: false, review_reasons: [] });
   });
 
   it("goes on to feedback with no referee when every pair of markers agrees", async () => {

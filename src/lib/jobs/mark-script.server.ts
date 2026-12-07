@@ -105,9 +105,11 @@ const cachedTo = (parts: Part[]): Part[] => parts.map((p, i) => (i === parts.len
 type MarkOut = { marks: number; exam_marks: number; verdict: Verdict; reason: string; calc: { substitution: string; stated_answer: string } | null };
 
 /** Final write for one answer once its marks are settled. */
-function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean }) {
+function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean; refereeSettled?: boolean }) {
   const calcFail = r.calc === "fail" && r.marks >= q.max_marks;
-  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), unsure: r.unsure, type: isExtendedAnswer(q) ? "extended" : q.type, reading: a.reading_status, calcFail }), ...a.reading_flags,
+  // Markers are shown the image of a tick-box or drawn answer, and of any answer lookAgain names (an unsure reading among them).
+  const imageChecked = markedFromImage(q) || looksAgain(c, q) != null;
+  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), ...(r.refereeSettled === undefined ? {} : { refereeSettled: r.refereeSettled }), imageChecked, unsure: r.unsure, type: isExtendedAnswer(q) ? "extended" : q.type, reading: a.reading_status, calcFail }), ...a.reading_flags,
     // On a teacher-marked script, an answer whose teacher mark could not be read is the teacher's to settle.
     ...(c.markedByTeacher && a.teacher_marks == null && (a.teacher_marks_status === "unsure" || a.transcription.trim()) ? [NOT_READ_REASON] : []),
     // An answer that lost marks and may have been misread is the teacher's to look at.
@@ -341,7 +343,9 @@ ${JSON.stringify(list)}`;
       const { marks, exam_marks } = clampMarks(x?.marks ?? fallback.marks ?? 0, x?.exam_marks ?? fallback.exam_marks ?? 0, q.max_marks);
       const reason = maxWords(x?.reason ?? "The referee did not return this question.", 25);
       rows.push({ teacher_id: c.teacherId, job_id: job.id, answer_id: a.id, pass_type: "referee", role: "Referee", model: refMeta.model, marks, exam_marks, verdict: x?.verdict ?? "unsure", reason });
-      await admin.from("answers").update(finalRow(c, q, a, { marks, exam_marks, reason, agreement: "refereed", marksDiffered: marksDiffer(own), unsure: !x || x.verdict === "unsure" || own.some((p) => p.verdict === "unsure"), calc: a.calc_check })).eq("id", a.id);
+      // Settled: the referee was sure and sided with one of the markers. A mark none of them gave is still the teacher's to check.
+      const refereeSettled = !!x && x.verdict !== "unsure" && own.some((p) => (p.marks ?? 0) === marks);
+      await admin.from("answers").update(finalRow(c, q, a, { marks, exam_marks, reason, agreement: "refereed", marksDiffered: marksDiffer(own), refereeSettled, unsure: !x || x.verdict === "unsure" || (!refereeSettled && own.some((p) => p.verdict === "unsure")), calc: a.calc_check })).eq("id", a.id);
     }
     await admin.from("passes").delete().eq("job_id", job.id).eq("pass_type", "referee").in("answer_id", disputed.map((q) => c.ans.get(q.id)!.id));
     await admin.from("passes").insert(rows as never);
