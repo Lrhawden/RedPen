@@ -12,6 +12,7 @@ import type { Admin, JobContext } from "./types";
 import { questionKey } from "../question-number";
 import { optionsForReader } from "../mcq-options";
 import { firstReadingNote, readerLabel } from "../reader-context";
+import { joinPageReadings, PAGE_READING_ROLE, type PageReading } from "../page-readings";
 
 const LAYOUT_TEMPLATE = "Each image is one question's answer area, labelled above it.";
 const LAYOUT_WHOLE = "Each page is split into two images, the top part then the bottom part, which overlap slightly. Don't repeat text that appears in both.";
@@ -321,6 +322,7 @@ export async function readPage({ admin, job }: JobContext) {
   const teacherMarksRead = teacherMarked ? await readTeacherMarks(admin, job, expected, ansByQ, p, template, ink, checkpoints ?? []) : 0;
 
   let updated = 0;
+  const pageRows = [];
   for (const q of expected) {
     const ans = ansByQ.get(q.id);
     if (!ans || ans.reading_status === "blank_auto") continue;
@@ -329,12 +331,19 @@ export async function readPage({ admin, job }: JobContext) {
     if (ans.transcription_edited) continue;
     const c = combineReadings(...(rs as [Reading?, Reading?]));
     const usedFallback = fallback.some((x) => x.id === q.id);
+    const flags = usedFallback ? ["located on whole page — check"] : [];
     await admin.from("answers").update({
       transcription: c.main, alt_transcription: c.alt, reading_status: c.status,
-      reading_flags: usedFallback ? ["located on whole page — check"] : [],
+      reading_flags: flags,
     }).eq("id", ans.id).eq("transcription_edited", false);
+    // Kept so an answer written over two pages can be joined once both are read (afterReadPage):
+    // the update above only holds whichever page finished last.
+    const kept: PageReading = { page: p.template_page_number ?? null, main: c.main, alt: c.alt, status: c.status, flags };
+    pageRows.push({ teacher_id: job.teacher_id, job_id: job.id, answer_id: ans.id, pass_type: "read", role: PAGE_READING_ROLE, model: null, transcription: c.main, raw: kept as never });
     updated++;
   }
+  await admin.from("passes").delete().eq("job_id", job.id).eq("pass_type", "read").eq("role", PAGE_READING_ROLE);
+  if (pageRows.length) await admin.from("passes").insert(pageRows);
   return { answers: updated, whole_page_fallback: fallback.length, second_reader_answers: secondScope.length, teacher_marks: teacherMarksRead };
 }
 
@@ -415,12 +424,42 @@ export async function afterReadPage(admin: Admin, scriptId: string) {
   const { data: moved } = await admin.from("scripts").update({ status: "marking", error: null }).eq("id", scriptId).eq("status", "reading").select("id, teacher_id, assessment_id");
   const s = moved?.[0];
   if (!s) return;
+  await joinSplitAnswers(admin, scriptId);
   // Every page has been read. An answer no page claimed was never seen, usually because its page
   // was not uploaded: flag it as not found rather than let the markers score an empty answer 0.
   await admin.from("answers").update({ reading_status: "not_found" }).eq("script_id", scriptId).eq("reading_status", "pending");
   const { data: a } = await admin.from("assessments").select("paper_id, marked_by_teacher").eq("id", s.assessment_id).single();
   if (a?.marked_by_teacher) await applyTeacherMarks(admin, scriptId, a.paper_id);
   await admin.from("ai_jobs").insert({ teacher_id: s.teacher_id, script_id: s.id, paper_id: a?.paper_id ?? null, kind: "mark_script", payload: {} });
+}
+
+/**
+ * An answer written over two or more pages was read once per page, and each page's job wrote its own
+ * reading over the last. Now that every page is read, join each such answer's page readings in page
+ * order (joinPageReadings). A reading the teacher edited is kept.
+ */
+async function joinSplitAnswers(admin: Admin, scriptId: string) {
+  // Not filtered by run_started_at: "Re-read and re-mark" queues the same read jobs again and clears
+  // their read passes first, and confirming the pages again recreates the answers, which drops theirs.
+  const { data: jobs } = await admin.from("ai_jobs").select("id").eq("script_id", scriptId).eq("kind", "read_page");
+  const jobIds = (jobs ?? []).map((j) => j.id);
+  if (jobIds.length < 2) return;
+  const { data: rows } = await admin.from("passes").select("answer_id, job_id, raw, created_at").eq("pass_type", "read").eq("role", PAGE_READING_ROLE).in("job_id", jobIds).order("created_at");
+  // One reading per answer and page, the latest.
+  const byAnswer = new Map<string, Map<string, PageReading>>();
+  for (const r of rows ?? []) {
+    const reading = r.raw as unknown as PageReading;
+    const pages = byAnswer.get(r.answer_id) ?? new Map<string, PageReading>();
+    pages.set(reading.page == null ? `job:${r.job_id}` : String(reading.page), reading);
+    byAnswer.set(r.answer_id, pages);
+  }
+  for (const [answerId, pages] of byAnswer) {
+    const joined = joinPageReadings([...pages.values()]);
+    if (!joined) continue;
+    await admin.from("answers").update({
+      transcription: joined.main, alt_transcription: joined.alt, reading_status: joined.status, reading_flags: joined.flags,
+    }).eq("id", answerId).eq("transcription_edited", false);
+  }
 }
 
 export async function failReadPage(admin: Admin, scriptId: string) {
