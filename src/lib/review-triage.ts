@@ -35,6 +35,8 @@ const RULES: Record<string, Rule> = {
   "AI unsure": { type: "marking", severity: "medium", uncertainty: "medium" },
   "differs from teacher's mark": { type: "marking", severity: "medium", uncertainty: "low" },
   "6-mark question": { type: "routine", severity: "low", uncertainty: "low" },
+  "6-mark question, markers differed": { type: "marking", severity: "medium", uncertainty: "medium" },
+  "random check": { type: "routine", severity: "low", uncertainty: "low" },
   "graph or diagram": { type: "routine", severity: "low", uncertainty: "low" },
 };
 const OTHER: Rule = { type: "marking", severity: "medium", uncertainty: "medium" };

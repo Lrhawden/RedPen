@@ -182,12 +182,14 @@ describe("marking routes each answer by its question", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("flags every extended answer for the teacher, including one worth six marks that was typed as short", async () => {
+  it("marks a six-mark answer typed as short as extended, and does not flag it when its markers agree", async () => {
     const admin = setup();
     admin.tables["questions"]!.find((q) => q["id"] === "q6")!["type"] = "short";
     await run(admin);
     expect(call("Strict extended")).toMatchObject({ numbers: ["6"] });
-    expect(finalAnswer(admin, "6")).toMatchObject({ needs_review: true, review_reasons: ["6-mark question"] });
+    const a = finalAnswer(admin, "6") as { review_reasons: string[] };
+    expect(a.review_reasons).not.toContain("6-mark question");
+    expect(a.review_reasons.filter((r) => r !== "random check")).toEqual([]);
   });
 
   it("calls no extended-answer marker when the paper has no extended answer", async () => {

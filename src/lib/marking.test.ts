@@ -97,6 +97,13 @@ describe("the 'markers disagreed' flag", () => {
 });
 
 describe("only flagging what the teacher needs to settle", () => {
+  it("flags a 6-mark answer only when its markers differed or it is in the random check", () => {
+    const base = { refereed: false, unsure: false, type: "extended", reading: "agree", calcFail: false };
+    expect(reviewReasons({ ...base, extended: { differed: false, sampled: false } })).toEqual([]);
+    expect(reviewReasons({ ...base, extended: { differed: true, sampled: false } })).toEqual(["6-mark question, markers differed"]);
+    expect(reviewReasons({ ...base, extended: { differed: false, sampled: true } })).toEqual(["random check"]);
+    expect(reviewReasons({ ...base, refereed: true, marksDiffered: true, extended: { differed: true, sampled: false } })).toEqual(["markers disagreed"]);
+  });
   it("drops 'markers disagreed' once the referee has settled it with a marker's mark", () => {
     expect(reviewReasons({ refereed: true, marksDiffered: true, refereeSettled: true, unsure: false, type: "short", reading: "agree", calcFail: false })).toEqual([]);
     expect(reviewReasons({ refereed: true, marksDiffered: true, refereeSettled: false, unsure: false, type: "short", reading: "agree", calcFail: false })).toEqual(["markers disagreed"]);
