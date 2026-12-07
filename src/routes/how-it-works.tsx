@@ -73,7 +73,7 @@ function HowItWorks() {
 
           <Section id="setup" title="1. Before the test">
             <Steps items={[
-              "Add the test. Upload the mark scheme. Upload the question paper too: it shows RedPen where each answer is.",
+              "Add the test. Upload the mark scheme, as a PDF or a Word file. Upload the question paper too: it shows RedPen where each answer is.",
               "RedPen copies the mark scheme into an answer key, one row for each question.",
               "AI adds to each row the other wordings to accept and to refuse, and the key words. This lets the markers give marks for correct answers in different words.",
               "Check the answer key. Change a row if it is wrong. Tick it when it is correct.",

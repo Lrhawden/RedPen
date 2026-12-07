@@ -20,9 +20,10 @@ async function put(path: string, body: Blob | string, contentType: string) {
  * Browser-side processing: store originals, render pages, extract text. Returns the extract job
  * payload, or null when only the question paper was replaced (the questions are kept). Either file
  * may be left out when replacing the other: a new mark scheme is read with the question paper
- * already stored.
+ * already stored. A file that was a Word document arrives here as a PDF of page images (word-to-pdf.browser.ts),
+ * with the document's own text in `wordText`, which is used in place of the PDF's (it has none).
  */
-export async function processPaperUpload(paper: Paper, qp: File | null, ms: File | null, onProgress: (msg: string) => void) {
+export async function processPaperUpload(paper: Paper, qp: File | null, ms: File | null, onProgress: (msg: string) => void, wordText: { ms?: string; qp?: string } = {}) {
   const { openPdf, extractText, renderPage } = await import("./pdf.browser");
   const base = `${paper.teacher_id}/${paper.id}`;
   const payload = { ms_text_path: null as string | null, ms_image_paths: [] as string[], qp_text_path: null as string | null, qp_image_paths: [] as string[] };
@@ -32,7 +33,7 @@ export async function processPaperUpload(paper: Paper, qp: File | null, ms: File
   onProgress("Uploading mark scheme…");
   await put(`${base}/mark-scheme.pdf`, ms, "application/pdf");
   const msDoc = await openPdf(ms);
-  const msText = await extractText(msDoc);
+  const msText = wordText.ms ? { text: wordText.ms, avgCharsPerPage: SCANNED_CHARS_PER_PAGE } : await extractText(msDoc);
   const scanned = msText.avgCharsPerPage < SCANNED_CHARS_PER_PAGE;
   const n = Math.min(msDoc.numPages, scanned ? 40 : MAX_MARK_SCHEME_IMAGES);
   for (let i = 1; i <= n; i++) {
@@ -64,7 +65,7 @@ export async function processPaperUpload(paper: Paper, qp: File | null, ms: File
     }
     const { error } = await supabase.from("paper_pages").insert(rows);
     if (error) throw new Error("Couldn't save the pages.");
-    const qpText = await extractText(qpDoc);
+    const qpText = wordText.qp ? { text: wordText.qp, avgCharsPerPage: SCANNED_CHARS_PER_PAGE } : await extractText(qpDoc);
     if (qpText.avgCharsPerPage >= SCANNED_CHARS_PER_PAGE) {
       payload.qp_text_path = `${base}/qp-text.txt`;
       await put(payload.qp_text_path, qpText.text, "text/plain");
