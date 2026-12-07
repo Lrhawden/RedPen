@@ -193,21 +193,80 @@ export function centredPageLeft(data: Uint8ClampedArray, w: number, h: number): 
 }
 
 /**
- * Page numbers for loose pages of one student's set, given the number each got by counting and the
- * paper page its print matches, if any. Pages in order keep their counted numbers. Otherwise each
- * matched page takes its match. An unmatched page takes the one number left over when there is exactly
- * one; with more than one it keeps its counted number, even if that is now a duplicate: a page numbered
- * twice stops the split being confirmed until the teacher has looked, where a guess would file the
- * page's answers under the wrong questions without a word.
+ * A print match that two pages share is wrong for at least one of them. Keep it on the page whose
+ * shift (match minus counted number) is the same as a neighbouring match's, and drop it from the rest;
+ * when that does not settle it, drop it from all of them. One stray match used to throw away every
+ * match in the set, so a whole pile was numbered in scan order.
  */
-export function numbersFromMatches(counted: number[], matched: (number | null)[]): number[] {
+function dropClashingMatches(counted: number[], matched: (number | null)[]): (number | null)[] {
+  const out = [...matched];
+  const count = new Map<number, number>();
+  for (const m of matched) if (m != null) count.set(m, (count.get(m) ?? 0) + 1);
+  const shiftAt = (i: number) => matched[i]! - counted[i]!;
+  const clean = (i: number) => matched[i] != null && count.get(matched[i]!) === 1;
+  for (const [m, n] of count) {
+    if (n < 2) continue;
+    const at = matched.flatMap((x, i) => (x === m ? [i] : []));
+    const agrees = at.filter((i) => {
+      let before = i - 1, after = i + 1;
+      while (before >= 0 && !clean(before)) before--;
+      while (after < matched.length && !clean(after)) after++;
+      return [before, after].some((j) => j >= 0 && j < matched.length && shiftAt(j) === shiftAt(i));
+    });
+    for (const i of at) if (agrees.length !== 1 || agrees[0] !== i) out[i] = null;
+  }
+  return out;
+}
+
+/**
+ * Page numbers for loose pages of one student's set, given the number each got by counting and the
+ * paper page its print matches, if any. Pages in order keep their counted numbers.
+ *
+ * Pages in order but not where counting puts them (the school's own front sheet ahead of page 1, a
+ * paper page the copy left out) have matches that rise through the pile. Each matched page takes its
+ * match, and a page between two matches with the same shift takes that shift too, as do pages before
+ * the first match and after the last. A page before the first match that would come before page 1 is
+ * not part of the paper and gets no number, so it is never read. Where the matches on either side of a
+ * gap differ and the gap has more numbers than pages, which page is missing cannot be told: those pages
+ * get no number, so their answers come back "not found" for the teacher instead of being read against
+ * the wrong questions.
+ *
+ * Otherwise the pages were shuffled: each matched page takes its match. An unmatched page takes the one
+ * number left over when there is exactly one; with more than one it keeps its counted number, even if
+ * that is now a duplicate: a page numbered twice stops the split being confirmed until the teacher has
+ * looked, where a guess would file the page's answers under the wrong questions without a word.
+ */
+export function numbersFromMatches(counted: number[], rawMatched: (number | null)[]): (number | null)[] {
+  const matched = dropClashingMatches(counted, rawMatched);
   const named = matched.filter((m): m is number => m != null);
-  if (!named.length || new Set(named).size !== named.length || matched.every((m, i) => m == null || m === counted[i])) return counted;
+  if (!named.length || matched.every((m, i) => m == null || m === counted[i])) return counted;
+  if (named.every((m, k) => k === 0 || m > named[k - 1]!)) return shiftedNumbers(counted, matched);
   const taken = new Set(named);
   const free: number[] = [];
   for (let n = 1; free.length + named.length < counted.length || n <= Math.max(...named); n++) if (!taken.has(n)) free.push(n);
   const unmatched = matched.filter((m) => m == null).length;
   return counted.map((n, i) => matched[i] ?? (unmatched === 1 && free.length === 1 ? free[0]! : n));
+}
+
+/** numbersFromMatches for pages in order: matches rise through the pile (see above). */
+function shiftedNumbers(counted: number[], matched: (number | null)[]): (number | null)[] {
+  const at = matched.flatMap((m, i) => (m != null ? [i] : []));
+  const out: (number | null)[] = counted.map(() => null);
+  for (const i of at) out[i] = matched[i]!;
+  const shift = (i: number) => matched[i]! - counted[i]!;
+  // Before the first match and after the last: carry its shift.
+  for (let i = 0; i < at[0]!; i++) { const n = counted[i]! + shift(at[0]!); out[i] = n >= 1 ? n : null; }
+  for (let i = at[at.length - 1]! + 1; i < counted.length; i++) out[i] = counted[i]! + shift(at[at.length - 1]!);
+  // Between two matches.
+  for (let k = 1; k < at.length; k++) {
+    const a = at[k - 1]!, b = at[k]!;
+    if (b - a < 2) continue;
+    const pages = b - a - 1, numbers = matched[b]! - matched[a]! - 1;
+    // Counted numbers step over a paper's own blank pages, so the shift carries them; with no shift to
+    // carry, pages that fill the gap exactly take its numbers in order.
+    for (let i = a + 1; i < b; i++) out[i] = shift(a) === shift(b) ? counted[i]! + shift(a) : numbers === pages ? matched[a]! + (i - a) : null;
+  }
+  return out;
 }
 
 /**
@@ -235,7 +294,18 @@ export function looseNumbers(blank: boolean[], matched: (number | null)[], paper
     if (!b) written.push(i);
   });
   const fixed = numbersFromMatches(written.map((i) => out[i]!), written.map((i) => matched[i] ?? null));
-  written.forEach((i, k) => { out[i] = fixed[k]!; });
+  written.forEach((i, k) => { out[i] = fixed[k] ?? null; });
+  if (inPlace && written.some((i, k) => fixed[k] !== out[i] || fixed[k] !== start + i - skip)) {
+    // A blank page held its place by counting; it moves with the written page before it (or after it,
+    // at the front), and gets no number where that page has none or its number is taken.
+    const taken = new Set(written.map((i) => out[i]).filter((n): n is number => n != null));
+    blank.forEach((b, i) => {
+      if (!b || i < skip) return;
+      const near = [...written].reverse().find((j) => j < i) ?? written.find((j) => j > i);
+      const n = near == null || out[near] == null ? null : start + i - skip + (out[near]! - (start + near - skip));
+      out[i] = n != null && n >= 1 && !taken.has(n) ? n : null;
+    });
+  }
   return out;
 }
 

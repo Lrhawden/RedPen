@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coverPayload, pagePayload, parseQr } from "./qr-payload";
-import { assignPages, centredPageLeft, cropQualityFlags, darkRatio, isBlank, isDoubleSheet, looseNumbers, pageCountMessage, rotatePoint, rotationFromCorners, sheetLayout, sortFilesByName, splitIssues, spreadDetection, spreadPageNumbers } from "./scan-analysis";
+import { assignPages, centredPageLeft, cropQualityFlags, darkRatio, isBlank, isDoubleSheet, looseNumbers, numbersFromMatches, pageCountMessage, rotatePoint, rotationFromCorners, sheetLayout, sortFilesByName, splitIssues, spreadDetection, spreadPageNumbers } from "./scan-analysis";
 import { alignRect, bookletLines, computeAlignment, stampRect, STAMP_SIZE_FRAC } from "./stamp";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -291,5 +291,37 @@ describe("looseNumbers", () => {
   it("lets a page's print name it, and counts on from where a student's pages left off", () => {
     expect(looseNumbers([false, true, false], [1, null, 4], null)).toEqual([1, null, 4]);
     expect(looseNumbers([false, false], [null, null], 2, 3)).toEqual([3, 4]);
+  });
+});
+
+describe("numbersFromMatches on a pile in order", () => {
+  // A real Year 11 upload: 34 A3 halves of a 35-page paper, the school's own front sheet first, so
+  // paper page 1 was the third page scanned, and two pages (scans 27 and 32) both matched page 31.
+  const MATCHED = [null, null, 1, null, null, 4, 5, 6, 7, 8, 9, null, null, 12, 13, null, null, null, null, 18, null, null, null, 23, 24, null, 31, 27, null, null, 30, 31, 33, 35];
+  const counted = MATCHED.map((_, i) => i + 1);
+
+  it("numbers every page from the matches around it, not in scan order", () => {
+    const out = numbersFromMatches(counted, MATCHED);
+    // The front sheet and its back come before page 1: no number, never read.
+    expect(out.slice(0, 2)).toEqual([null, null]);
+    // Scans 3 to 20 are paper pages 1 to 18.
+    expect(out.slice(2, 20)).toEqual(Array.from({ length: 18 }, (_, k) => k + 1));
+    // A paper page is missing somewhere in scans 21 to 23: which one cannot be told, so they are not guessed.
+    expect(out.slice(20, 23)).toEqual([null, null, null]);
+    // The stray match (scan 27, "31") is dropped and the page takes 26 from its neighbours.
+    expect(out.slice(23, 32)).toEqual([23, 24, 25, 26, 27, 28, 29, 30, 31]);
+    expect(out.slice(32)).toEqual([33, 35]);
+    const numbered = out.filter((n): n is number => n != null);
+    expect(new Set(numbered).size).toBe(numbered.length);
+  });
+
+  it("keeps the shuffled-pile rules when the matches do not rise", () => {
+    expect(numbersFromMatches([1, 2, 3], [3, null, 1])).toEqual([3, 2, 1]);
+    expect(numbersFromMatches([1, 2, 3, 4], [2, null, null, 1])).toEqual([2, 2, 3, 1]);
+  });
+
+  it("steps over a paper's own blank page kept in place", () => {
+    // Pages 1, 2 and 4 written, 3 the paper's blank page (left out of the written list), all one page late.
+    expect(looseNumbers([false, false, false, true, false], [null, 1, null, null, 4], 5)).toEqual([null, 1, 2, 3, 4]);
   });
 });
