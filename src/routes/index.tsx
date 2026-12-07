@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
 import { supabase } from "@/integrations/supabase/client";
 
-const TAGLINE = "We will handle your marking, so you can have your evenings back.";
+const TAGLINE = "Your marking done, your evenings back, feedback that goes further.";
 
 const DESCRIPTION = "Add a test, its mark scheme and your class list. Print a paper for every student, scan the pile once they have sat it, and get back marks, feedback for each student and a report for the teacher.";
 
