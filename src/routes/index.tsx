@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
 import { supabase } from "@/integrations/supabase/client";
 
+const TAGLINE = "We will handle your marking, so you can have your evenings back.";
+
 const DESCRIPTION = "Add a test, its mark scheme and your class list. Print a paper for every student, scan the pile once they have sat it, and get back marks, feedback for each student and a report for the teacher.";
 
 export const Route = createFileRoute("/")({
@@ -15,9 +17,9 @@ export const Route = createFileRoute("/")({
   },
   head: () => ({
     meta: [
-      { title: "RedPen — set the test, scan the pile, get it back marked" },
+      { title: `RedPen — ${TAGLINE}` },
       { name: "description", content: DESCRIPTION },
-      { property: "og:title", content: "RedPen — set the test, scan the pile, get it back marked" },
+      { property: "og:title", content: `RedPen — ${TAGLINE}` },
       { property: "og:description", content: DESCRIPTION },
     ],
   }),
@@ -52,6 +54,7 @@ function Landing() {
       <main>
         <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 pb-16 pt-8 sm:px-6 md:grid-cols-[1.1fr_1fr] md:pb-20 md:pt-16">
           <div>
+            <p className="mb-5 text-base font-medium text-mark sm:text-lg">{TAGLINE}</p>
             <h1 className="font-display text-[2.6rem] font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.4rem]">
               Set the test.<br />Scan the pile.<br />Get it back <span className="text-mark">marked.</span>
             </h1>
