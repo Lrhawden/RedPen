@@ -325,3 +325,23 @@ describe("numbersFromMatches on a pile in order", () => {
     expect(looseNumbers([false, false, false, true, false], [null, 1, null, null, 4], 5)).toEqual([null, 1, 2, 3, 4]);
   });
 });
+
+describe("looseNumbers with a paper's own blank pages in the pile", () => {
+  it("counts the paper's blank pages in their places, so matches either side of one agree", () => {
+    // Paper pages 1 to 8, page 3 and page 6 its own blank pages; the copy has all of them.
+    const blank = [false, false, true, false, false, true, false, false];
+    const matched = [1, null, null, 4, null, null, 7, null];
+    expect(looseNumbers(blank, matched, 10)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+  it("still leaves out the empty backs of single-sided sheets scanned double-sided", () => {
+    const blank = [false, true, false, true, false, true];
+    expect(looseNumbers(blank, [1, null, 2, null, 3, null], 3)).toEqual([1, null, 2, null, 3, null]);
+  });
+  it("numbers a pile one page short from its matches, leaving only the gap that cannot be placed", () => {
+    // Pages 1 to 10, page 2 and 7 blank, page 5 not in the scan.
+    const pages = [1, 2, 3, 4, 6, 7, 8, 9, 10];
+    const blank = pages.map((p) => p === 2 || p === 7);
+    const matched = pages.map((p) => ([1, 3, 6, 9].includes(p) ? p : null));
+    expect(looseNumbers(blank, matched, 10)).toEqual([1, 2, 3, null, 6, 7, 8, 9, 10]);
+  });
+});

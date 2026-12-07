@@ -285,28 +285,47 @@ export function looseNumbers(blank: boolean[], matched: (number | null)[], paper
   const skip = paperPages && blank.length === paperPages + 1 && blank[0] ? 1 : 0;
   const inPlace = !!paperPages && blank.length - skip === paperPages;
   const out: (number | null)[] = blank.map(() => null);
-  const written: number[] = [];
+  const pile = blank.flatMap((_, i) => (i >= skip ? [i] : []));
+  const written = pile.filter((i) => !blank[i]);
+
+  // Matches that rise through the pile: number it from them (shiftedNumbers). It can be counted two
+  // ways, every page in its place (a paper's own blank pages are pages of the paper) or written pages
+  // only (the empty backs of single-sided sheets scanned double-sided are not); the matches say which,
+  // as the count that keeps their shift steadier. Counting written pages only when the paper had blank
+  // pages of its own put every match after one a page out, and the pages between were left unnumbered.
+  const counts = [pile, written].map((members) => {
+    const counted = members.map((_, k) => start + k);
+    const anchors = dropClashingMatches(counted, members.map((i) => (blank[i] && members === written ? null : matched[i] ?? null)));
+    return { members, counted, anchors, changes: shiftChanges(counted, anchors) };
+  });
+  const [byPlace, byWritten] = counts as [(typeof counts)[0], (typeof counts)[0]];
+  if (byPlace.changes != null || byWritten.changes != null) {
+    const placeFirst = byWritten.changes == null || (byPlace.changes != null && (byPlace.changes < byWritten.changes || (byPlace.changes === byWritten.changes && inPlace)));
+    const use = placeFirst ? byPlace : byWritten;
+    const numbers = shiftedNumbers(use.counted, use.anchors);
+    use.members.forEach((i, k) => { out[i] = numbers[k] ?? null; });
+    return out;
+  }
+
+  // No matches, or pages out of order: counted, then matched pages take their matches (numbersFromMatches).
   let n = start - 1;
-  blank.forEach((b, i) => {
-    if (i < skip) return;
+  pile.forEach((i) => {
     if (inPlace) out[i] = start + i - skip;
-    else if (!b) out[i] = ++n;
-    if (!b) written.push(i);
+    else if (!blank[i]) out[i] = ++n;
   });
   const fixed = numbersFromMatches(written.map((i) => out[i]!), written.map((i) => matched[i] ?? null));
   written.forEach((i, k) => { out[i] = fixed[k] ?? null; });
-  if (inPlace && written.some((i, k) => fixed[k] !== out[i] || fixed[k] !== start + i - skip)) {
-    // A blank page held its place by counting; it moves with the written page before it (or after it,
-    // at the front), and gets no number where that page has none or its number is taken.
-    const taken = new Set(written.map((i) => out[i]).filter((n): n is number => n != null));
-    blank.forEach((b, i) => {
-      if (!b || i < skip) return;
-      const near = [...written].reverse().find((j) => j < i) ?? written.find((j) => j > i);
-      const n = near == null || out[near] == null ? null : start + i - skip + (out[near]! - (start + near - skip));
-      out[i] = n != null && n >= 1 && !taken.has(n) ? n : null;
-    });
-  }
   return out;
+}
+
+/**
+ * How often the shift (match minus counted number) changes from one match to the next, or null when
+ * there is no match or the matches do not rise through the pile (the pages were shuffled).
+ */
+function shiftChanges(counted: number[], anchors: (number | null)[]): number | null {
+  const at = anchors.flatMap((m, i) => (m != null ? [i] : []));
+  if (!at.length || at.some((i, k) => k > 0 && anchors[i]! <= anchors[at[k - 1]!]!)) return null;
+  return at.filter((i, k) => k > 0 && anchors[i]! - counted[i]! !== anchors[at[k - 1]!]! - counted[at[k - 1]!]!).length;
 }
 
 /**
