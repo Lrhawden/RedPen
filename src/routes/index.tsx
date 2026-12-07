@@ -49,6 +49,7 @@ function Landing() {
       <header className="mx-auto flex max-w-7xl items-center justify-between px-4 py-5 sm:px-6">
         <Logo />
         <nav className="flex items-center gap-1">
+          <Button asChild variant="ghost"><Link to="/how-it-works">How it works</Link></Button>
           <Button asChild variant="ghost"><Link to="/pricing">Pricing</Link></Button>
           <Button asChild variant="ghost"><Link to="/auth">Sign in</Link></Button>
         </nav>
@@ -113,7 +114,7 @@ function Landing() {
       <footer className="border-t">
         <div className="mx-auto flex max-w-7xl justify-between px-4 py-8 text-sm text-muted-foreground sm:px-6">
           <span>Private preview, by invitation.</span>
-          <span className="flex gap-4"><Link to="/pricing" className="underline underline-offset-4">Pricing</Link><Link to="/privacy" className="underline underline-offset-4">Privacy</Link></span>
+          <span className="flex gap-4"><Link to="/how-it-works" className="underline underline-offset-4">How it works</Link><Link to="/pricing" className="underline underline-offset-4">Pricing</Link><Link to="/privacy" className="underline underline-offset-4">Privacy</Link></span>
         </div>
       </footer>
     </div>

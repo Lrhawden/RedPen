@@ -44,7 +44,10 @@ function Pricing() {
     <div className="min-h-dvh">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-5 sm:px-6">
         <Link to="/" aria-label="RedPen home"><Logo /></Link>
-        <Button asChild variant="ghost"><Link to="/auth">Sign in</Link></Button>
+        <nav className="flex items-center gap-1">
+          <Button asChild variant="ghost"><Link to="/how-it-works">How it works</Link></Button>
+          <Button asChild variant="ghost"><Link to="/auth">Sign in</Link></Button>
+        </nav>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 pb-20 sm:px-6">
