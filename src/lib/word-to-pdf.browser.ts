@@ -37,14 +37,15 @@ export async function wordToPdf(file: File, onProgress?: (msg: string) => void):
       const mTop = Math.round((parseFloat(style.paddingTop) || 0) * SCALE), mBottom = Math.round((parseFloat(style.paddingBottom) || 0) * SCALE);
       const contentH = Math.max(pageH - mTop - mBottom, pageH / 2);
       const strip = canvas.height - mTop - mBottom;
-      if (strip <= 0) continue;
+      // A blank Word page ("This page is intentionally left blank", or an empty page between breaks) is kept as a
+      // blank PDF page: dropping it would move every later page up one, and answers would be matched to the wrong page.
       const blank = (y: number) => {
         if (y <= 0 || y >= strip) return true;
         const row = ctx.getImageData(0, mTop + y, canvas.width, 1).data;
         for (let i = 0; i < row.length; i += 16) if (row[i]! < 235 || row[i + 1]! < 235 || row[i + 2]! < 235) return false;
         return true;
       };
-      const cuts = [0, ...pageCuts(strip, contentH, blank), strip];
+      const cuts = strip > 0 ? [0, ...pageCuts(strip, contentH, blank), strip] : [0, 0];
       for (let i = 0; i < cuts.length - 1; i++) {
         n++;
         onProgress?.(`Turning ${file.name} into pages: page ${n}…`);
