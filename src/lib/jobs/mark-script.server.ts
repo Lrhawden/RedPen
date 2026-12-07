@@ -5,6 +5,7 @@ import { guidanceForFeedback, markerRolePart, scopedMarkingSuffix, sharedMarking
 import { MARKING_MODELS } from "../ai/profiles";
 import type { ReasoningEffort } from "../ai/models";
 import { isExtendedAnswer, markersFor, markingDepth, type Depth } from "../question-depth";
+import { sampledQuestion } from "../review-sample";
 import { feedbackSchema, markScriptSchema, refereeSchema } from "../ai/schemas";
 import { boardRulesText, classNote, GUIDANCE_NOTE, IMAGE_ANSWER_NOTE, PRECEDENCE, RIGOUR, rigourOf, ROLES, TEACHER_RULING_NOTE, TRANSCRIPT_NOTE, type MarkerRole, type Rigour } from "../ai/rules";
 import { guidanceWordings } from "../answer-similarity";
@@ -27,21 +28,24 @@ const norm = questionKey;
 
 interface Q { id: string; number: string; max_marks: number; type: string | null; question_text: string; mark_scheme: string; topic: string | null }
 interface Ans { id: string; question_id: string; transcription: string; reading_status: string; reading_flags: string[]; teacher_marks: number | null; teacher_marks_status: string | null; marks: number | null; exam_marks: number | null; reason: string | null; needs_review: boolean; calc_check: string }
-interface Ctx { scriptId: string; teacherId: string; board: string; paperTitle: string | null; inkChecked: boolean; rigour: Rigour; yearGroup: string | null; markedByTeacher: boolean; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
+interface Ctx { scriptId: string; teacherId: string; board: string; paperTitle: string | null; inkChecked: boolean; rigour: Rigour; yearGroup: string | null; markedByTeacher: boolean; sampledQ: string | null; qs: Q[]; ans: Map<string, Ans>; guide: Map<string, { concept: string; accept: string[]; reject: string[]; keywords: string[]; approved: boolean }> }
 
 /** Loads everything marking needs. Student names are never loaded. */
 async function load(admin: Admin, scriptId: string): Promise<Ctx> {
-  const { data: s } = await admin.from("scripts").select("id, teacher_id, assessments(paper_id, marked_by_teacher, papers(board, title, layout_mode), classes(rigour, year_group))").eq("id", scriptId).single();
-  const a = s?.assessments as unknown as { paper_id: string; marked_by_teacher: boolean; papers: { board: string | null; title: string | null; layout_mode: string | null }; classes: { rigour: string; year_group?: string | null } } | null;
+  const { data: s } = await admin.from("scripts").select("id, teacher_id, student_id, assessment_id, assessments(paper_id, class_id, marked_by_teacher, papers(board, title, layout_mode), classes(rigour, year_group))").eq("id", scriptId).single();
+  const a = s?.assessments as unknown as { paper_id: string; class_id: string; marked_by_teacher: boolean; papers: { board: string | null; title: string | null; layout_mode: string | null }; classes: { rigour: string; year_group?: string | null } } | null;
   if (!s || !a) throw new Error("Script not found");
   const { data: qs } = await admin.from("questions").select("id, number, max_marks, type, question_text, mark_scheme, topic").eq("paper_id", a.paper_id).order("order_index");
   if (!qs?.length) throw new Error("The paper has no questions");
-  const [{ data: ans }, { data: g }] = await Promise.all([
+  // Student ids only, for the random check of 6-mark answers (review-sample.ts). No names.
+  const [{ data: ans }, { data: g }, { data: roster }] = await Promise.all([
     admin.from("answers").select("id, question_id, transcription, reading_status, reading_flags, teacher_marks, teacher_marks_status, marks, exam_marks, reason, needs_review, calc_check").eq("script_id", scriptId),
     admin.from("scheme_guidance").select("question_id, concept, accept, reject, keywords, approved").in("question_id", qs.map((q) => q.id)),
+    admin.from("students").select("id").eq("class_id", a.class_id),
   ]);
+  const sampledQ = sampledQuestion(s.assessment_id, s.student_id, (roster ?? []).map((x) => x.id), qs.filter((q) => isExtendedAnswer(q)).map((q) => q.id));
   return {
-    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", paperTitle: a.papers.title, inkChecked: a.papers.layout_mode !== "whole_page", rigour: rigourOf(a.classes.rigour), yearGroup: a.classes.year_group ?? null, markedByTeacher: a.marked_by_teacher === true,
+    scriptId, teacherId: s.teacher_id, board: a.papers.board ?? "AQA", paperTitle: a.papers.title, inkChecked: a.papers.layout_mode !== "whole_page", rigour: rigourOf(a.classes.rigour), yearGroup: a.classes.year_group ?? null, markedByTeacher: a.marked_by_teacher === true, sampledQ,
     qs,
     ans: new Map((ans ?? []).map((x) => [x.question_id, x as Ans])),
     guide: new Map((g ?? []).map((x) => [x.question_id, x])),
@@ -105,9 +109,11 @@ const cachedTo = (parts: Part[]): Part[] => parts.map((p, i) => (i === parts.len
 type MarkOut = { marks: number; exam_marks: number; verdict: Verdict; reason: string; calc: { substitution: string; stated_answer: string } | null };
 
 /** Final write for one answer once its marks are settled. */
-function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean }) {
+function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean; refereeSettled?: boolean }) {
   const calcFail = r.calc === "fail" && r.marks >= q.max_marks;
-  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), unsure: r.unsure, type: isExtendedAnswer(q) ? "extended" : q.type, reading: a.reading_status, calcFail }), ...a.reading_flags,
+  // Markers are shown the image of a tick-box or drawn answer, and of any answer lookAgain names (an unsure reading among them).
+  const imageChecked = markedFromImage(q) || looksAgain(c, q) != null;
+  const reasons = [...reviewReasons({ refereed: r.agreement === "refereed", ...(r.marksDiffered === undefined ? {} : { marksDiffered: r.marksDiffered }), ...(r.refereeSettled === undefined ? {} : { refereeSettled: r.refereeSettled }), imageChecked, extended: { differed: r.agreement !== "unanimous" && r.agreement !== "single", sampled: c.sampledQ === q.id }, unsure: r.unsure, type: isExtendedAnswer(q) ? "extended" : q.type, reading: a.reading_status, calcFail }), ...a.reading_flags,
     // On a teacher-marked script, an answer whose teacher mark could not be read is the teacher's to settle.
     ...(c.markedByTeacher && a.teacher_marks == null && (a.teacher_marks_status === "unsure" || a.transcription.trim()) ? [NOT_READ_REASON] : []),
     // An answer that lost marks and may have been misread is the teacher's to look at.
@@ -341,7 +347,9 @@ ${JSON.stringify(list)}`;
       const { marks, exam_marks } = clampMarks(x?.marks ?? fallback.marks ?? 0, x?.exam_marks ?? fallback.exam_marks ?? 0, q.max_marks);
       const reason = maxWords(x?.reason ?? "The referee did not return this question.", 25);
       rows.push({ teacher_id: c.teacherId, job_id: job.id, answer_id: a.id, pass_type: "referee", role: "Referee", model: refMeta.model, marks, exam_marks, verdict: x?.verdict ?? "unsure", reason });
-      await admin.from("answers").update(finalRow(c, q, a, { marks, exam_marks, reason, agreement: "refereed", marksDiffered: marksDiffer(own), unsure: !x || x.verdict === "unsure" || own.some((p) => p.verdict === "unsure"), calc: a.calc_check })).eq("id", a.id);
+      // Settled: the referee was sure and sided with one of the markers. A mark none of them gave is still the teacher's to check.
+      const refereeSettled = !!x && x.verdict !== "unsure" && own.some((p) => (p.marks ?? 0) === marks);
+      await admin.from("answers").update(finalRow(c, q, a, { marks, exam_marks, reason, agreement: "refereed", marksDiffered: marksDiffer(own), refereeSettled, unsure: !x || x.verdict === "unsure" || (!refereeSettled && own.some((p) => p.verdict === "unsure")), calc: a.calc_check })).eq("id", a.id);
     }
     await admin.from("passes").delete().eq("job_id", job.id).eq("pass_type", "referee").in("answer_id", disputed.map((q) => c.ans.get(q.id)!.id));
     await admin.from("passes").insert(rows as never);

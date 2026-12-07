@@ -136,6 +136,6 @@ async function legacyPdf(report: ExaminerReport, heading_: Heading): Promise<Uin
     para("Next steps for this class", 12, "bold");
     report.next_steps.forEach((s, i) => para(`${i + 1}. ${s}`));
   }
-  doc.setProperties({ title: `${heading_.className} ${heading_.title} examiner report`.trim(), creator: "Test-Marking", ...(heading_.author ? { author: heading_.author } : {}) });
+  doc.setProperties({ title: `${heading_.className} ${heading_.title} examiner report`.trim(), creator: "RedPen", ...(heading_.author ? { author: heading_.author } : {}) });
   return new Uint8Array(doc.output("arraybuffer"));
 }

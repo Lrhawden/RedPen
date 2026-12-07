@@ -27,9 +27,9 @@ interface StudentScript {
 
 const PAGE_W = 210;
 const INK: [number, number, number] = [26, 26, 26];
-const APP_NAME = "Test-Marking";
+const APP_NAME = "RedPen";
 // The PDF producer field only has room for the 11 characters of "jsPDF x.y.z", so it gets the name without the hyphen.
-const PRODUCER_NAME = "TestMarking";
+const PRODUCER_NAME = "RedPen";
 
 async function newDoc(): Promise<JsPDF> {
   const { jsPDF } = await import("jspdf");

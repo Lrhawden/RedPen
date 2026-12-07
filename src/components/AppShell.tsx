@@ -19,6 +19,7 @@ const NAV = [
   { to: "/papers", label: "Papers" },
   { to: "/assessments", label: "Assessments" },
   { to: "/settings", label: "Settings" },
+  { to: "/how-it-works", label: "How it works" },
 ] as const;
 
 const linkCls =

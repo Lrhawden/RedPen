@@ -36,7 +36,7 @@ import { MarkingProgress } from "@/components/MarkingProgress";
 import { readScale } from "@/lib/grades";
 
 export const Route = createFileRoute("/_authenticated/assessments/$assessmentId")({
-  head: () => ({ meta: [{ title: "Assessment — Test-Marking" }, { name: "description", content: "Print sheets, upload scans and check the split by student." }, { property: "og:title", content: "Assessment — Test-Marking" }, { property: "og:description", content: "Print sheets, upload scans and check the split by student." }] }),
+  head: () => ({ meta: [{ title: "Assessment — RedPen" }, { name: "description", content: "Print sheets, upload scans and check the split by student." }, { property: "og:title", content: "Assessment — RedPen" }, { property: "og:description", content: "Print sheets, upload scans and check the split by student." }] }),
   loader: async ({ context, params }) => {
     const a = await context.queryClient.ensureQueryData(assessmentQuery(params.assessmentId));
     if (!a) throw notFound();

@@ -8,7 +8,9 @@ const serverJobs = readdirSync(join(__dirname, "jobs")).filter((f) => f.endsWith
 describe("privacy audit", () => {
   it("marking, referee and feedback never load student names", () => {
     const src = read("jobs/mark-script.server.ts");
-    expect(src).not.toMatch(/first_name|last_name|from\("students"\)/);
+    expect(src).not.toMatch(/first_name|last_name/);
+    // The random check of 6-mark answers reads the class's student ids, and nothing else, from students.
+    expect(src.replace(/from\("students"\)\.select\("id"\)/g, "")).not.toMatch(/from\("students"\)/);
   });
   it("reading loads names only to redact them, never into a prompt", () => {
     const src = read("jobs/read-page.server.ts");

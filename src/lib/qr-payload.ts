@@ -6,7 +6,7 @@ export type QrPayload = CoverPayload | PagePayload;
 export const coverPayload = (a: string, s: string) => JSON.stringify({ v: 1, t: "c", a, s });
 export const pagePayload = (a: string, s: string, p: number) => JSON.stringify({ v: 1, t: "p", a, s, p });
 
-/** Parse a scanned QR string; returns null for anything that isn't a valid v=1 Test-Marking payload. */
+/** Parse a scanned QR string; returns null for anything that isn't a valid v=1 RedPen payload. */
 export function parseQr(text: string | null | undefined): QrPayload | null {
   if (!text) return null;
   let o: unknown;

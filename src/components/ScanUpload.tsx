@@ -12,6 +12,7 @@ import { startTabWork } from "@/lib/tab-work";
 import { appendedPaths } from "@/lib/upload-group";
 import { sortFilesByName } from "@/lib/scan-analysis";
 import { cn } from "@/lib/utils";
+import { PART_LIMIT_BYTES } from "@/lib/pdf-parts";
 
 const OK = /\.(pdf|jpe?g|png)$/i;
 
@@ -41,9 +42,22 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
     if (!files.length || busy) return;
     const task = startTabWork(taskId, "Uploading scans", "Starting…");
     try {
-      if (openBatch && join && await addTo(openBatch, files, task.report)) return;
-      await uploadNew(files, task.report);
+      const ready = await splitBig(files, task.report);
+      if (openBatch && join && await addTo(openBatch, ready, task.report)) return;
+      await uploadNew(ready, task.report);
     } finally { task.end(); }
+  }
+
+  /** A whole class scanned as one huge PDF is cut into parts small enough to upload, pages kept in order (pdf-split.browser.ts). */
+  async function splitBig(files: File[], report: (detail: string, done?: number, total?: number) => void): Promise<File[]> {
+    const out: File[] = [];
+    for (const f of files) {
+      if (f.size <= PART_LIMIT_BYTES) { out.push(f); continue; }
+      report(`Splitting ${f.name} into smaller parts`);
+      const { splitBigPdf } = await import("@/lib/pdf-split.browser");
+      out.push(...await splitBigPdf(f, (done, total) => report(`Splitting ${f.name}: part ${done} of ${total}`, done, total)));
+    }
+    return out;
   }
 
   async function uploadNew(files: File[], report: (detail: string, done?: number, total?: number) => void) {
@@ -94,7 +108,7 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
       <input ref={input} type="file" multiple accept="application/pdf,image/jpeg,image/png" className="hidden" onChange={(e) => e.target.files && upload(e.target.files)} />
       {busy ? <p className="flex items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />Uploading: {busy.toLowerCase()}. Keep this tab open.</p> : (
         <>
-          <p className="mb-3 text-sm">Drop scanned PDFs or photos here</p>
+          <p className="mb-3 text-sm">Drop scanned PDFs or photos here. A whole class in one big PDF is fine: it is split for you.</p>
           <Button variant="outline" onClick={() => input.current?.click()}><Upload className="h-4 w-4" />Choose files</Button>
           {openBatch && (
             <div className="mx-auto mt-3 flex max-w-md items-start justify-center gap-2 text-left">

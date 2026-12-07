@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
 import { supabase } from "@/integrations/supabase/client";
 
+const TAGLINE = "Your marking done, your evenings back, feedback that goes further.";
+
 const DESCRIPTION = "Add a test, its mark scheme and your class list. Print a paper for every student, scan the pile once they have sat it, and get back marks, feedback for each student and a report for the teacher.";
 
 export const Route = createFileRoute("/")({
@@ -15,9 +17,9 @@ export const Route = createFileRoute("/")({
   },
   head: () => ({
     meta: [
-      { title: "Test-Marking — set the test, scan the pile, get it back marked" },
+      { title: `RedPen — ${TAGLINE}` },
       { name: "description", content: DESCRIPTION },
-      { property: "og:title", content: "Test-Marking — set the test, scan the pile, get it back marked" },
+      { property: "og:title", content: `RedPen — ${TAGLINE}` },
       { property: "og:description", content: DESCRIPTION },
     ],
   }),
@@ -46,12 +48,17 @@ function Landing() {
     <div className="min-h-screen overflow-x-hidden">
       <header className="mx-auto flex max-w-7xl items-center justify-between px-4 py-5 sm:px-6">
         <Logo />
-        <Button asChild variant="ghost"><Link to="/auth">Sign in</Link></Button>
+        <nav className="flex items-center gap-1">
+          <Button asChild variant="ghost"><Link to="/how-it-works">How it works</Link></Button>
+          <Button asChild variant="ghost"><Link to="/pricing">Pricing</Link></Button>
+          <Button asChild variant="ghost"><Link to="/auth">Sign in</Link></Button>
+        </nav>
       </header>
 
       <main>
         <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 pb-16 pt-8 sm:px-6 md:grid-cols-[1.1fr_1fr] md:pb-20 md:pt-16">
           <div>
+            <p className="mb-5 text-base font-medium text-mark sm:text-lg">{TAGLINE}</p>
             <h1 className="font-display text-[2.6rem] font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.4rem]">
               Set the test.<br />Scan the pile.<br />Get it back <span className="text-mark">marked.</span>
             </h1>
@@ -107,7 +114,7 @@ function Landing() {
       <footer className="border-t">
         <div className="mx-auto flex max-w-7xl justify-between px-4 py-8 text-sm text-muted-foreground sm:px-6">
           <span>Private preview, by invitation.</span>
-          <Link to="/privacy" className="underline underline-offset-4">Privacy</Link>
+          <span className="flex gap-4"><Link to="/how-it-works" className="underline underline-offset-4">How it works</Link><Link to="/pricing" className="underline underline-offset-4">Pricing</Link><Link to="/privacy" className="underline underline-offset-4">Privacy</Link></span>
         </div>
       </footer>
     </div>

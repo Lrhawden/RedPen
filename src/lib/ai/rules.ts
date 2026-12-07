@@ -1,4 +1,4 @@
-/** Marking rules shared by markers, referee and feedback. Exact wording from the Test-Marking brief. */
+/** Marking rules shared by markers, referee and feedback. Exact wording from the RedPen brief. */
 export const COMMON_RULES = [
   "Mark positively: credit what the student has shown they know. Do not deduct for things beyond the marking points.",
   "A marking point is an idea, not a form of words. Judge each marking point on its own and give its mark when the answer shows that idea, however it is worded. An answer that meets one marking point and misses another scores the one it meets.",

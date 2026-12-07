@@ -12,7 +12,7 @@ import { kickWorker } from "@/lib/jobs.functions";
 import { monthlySpendCsv, type UsageGroup } from "@/lib/admin-stats";
 
 export const Route = createFileRoute("/_authenticated/admin")({
-  head: () => ({ meta: [{ title: "Admin — Test-Marking" }, { name: "description", content: "AI usage, failed jobs, worker runs and marking quality." }, { property: "og:title", content: "Admin — Test-Marking" }, { property: "og:description", content: "AI usage, failed jobs, worker runs and marking quality." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
+  head: () => ({ meta: [{ title: "Admin — RedPen" }, { name: "description", content: "AI usage, failed jobs, worker runs and marking quality." }, { property: "og:title", content: "Admin — RedPen" }, { property: "og:description", content: "AI usage, failed jobs, worker runs and marking quality." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
   // Hides the page from non-admins; the server functions enforce it independently.
   beforeLoad: async ({ context }) => {
     const p = await context.queryClient.ensureQueryData(profileQuery);

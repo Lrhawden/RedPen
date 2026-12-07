@@ -21,7 +21,7 @@ export function TabWorkBar({ tasks }: { tasks: readonly TabTask[] }) {
           </div>
         ))}
         <p className="text-xs text-muted-foreground">
-          <strong className="font-medium text-foreground">Keep this tab open until {tasks.length === 1 ? "this finishes" : "these finish"}.</strong> You can use other pages of Test-Marking and other tabs meanwhile. Closing or refreshing this tab stops the work.
+          <strong className="font-medium text-foreground">Keep this tab open until {tasks.length === 1 ? "this finishes" : "these finish"}.</strong> You can use other pages of RedPen and other tabs meanwhile. Closing or refreshing this tab stops the work.
         </p>
       </div>
     </div>

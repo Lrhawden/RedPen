@@ -30,7 +30,7 @@ import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
 import { readBreakdown, type Breakdown } from "@/lib/feedback-tailoring";
 
 export const Route = createFileRoute("/_authenticated/papers/$paperId")({
-  head: () => ({ meta: [{ title: "Paper — Test-Marking" }, { name: "description", content: "Check the questions and mark scheme." }, { property: "og:title", content: "Paper — Test-Marking" }, { property: "og:description", content: "Check the questions and mark scheme." }] }),
+  head: () => ({ meta: [{ title: "Paper — RedPen" }, { name: "description", content: "Check the questions and mark scheme." }, { property: "og:title", content: "Paper — RedPen" }, { property: "og:description", content: "Check the questions and mark scheme." }] }),
   loader: async ({ context, params }) => {
     const p = await context.queryClient.ensureQueryData(paperQuery(params.paperId));
     if (!p) throw notFound();

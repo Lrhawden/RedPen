@@ -10,7 +10,7 @@ import { NextStep } from "@/components/NextStep";
 import { dashboardNextStep } from "@/lib/next-step";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
-  head: () => ({ meta: [{ title: "Dashboard — Test-Marking" }, { name: "description", content: "Your Test-Marking overview." }, { property: "og:title", content: "Dashboard — Test-Marking" }, { property: "og:description", content: "Your Test-Marking overview." }] }),
+  head: () => ({ meta: [{ title: "Dashboard — RedPen" }, { name: "description", content: "Your RedPen overview." }, { property: "og:title", content: "Dashboard — RedPen" }, { property: "og:description", content: "Your RedPen overview." }] }),
   loader: ({ context }) => context.queryClient.ensureQueryData(classesQuery),
   component: Dashboard,
 });

@@ -95,3 +95,25 @@ describe("the 'markers disagreed' flag", () => {
     expect(marksDiffer([{ marks: null, exam_marks: null }, { marks: 0, exam_marks: 0 }])).toBe(false);
   });
 });
+
+describe("only flagging what the teacher needs to settle", () => {
+  it("flags a 6-mark answer only when its markers differed or it is in the random check", () => {
+    const base = { refereed: false, unsure: false, type: "extended", reading: "agree", calcFail: false };
+    expect(reviewReasons({ ...base, extended: { differed: false, sampled: false } })).toEqual([]);
+    expect(reviewReasons({ ...base, extended: { differed: true, sampled: false } })).toEqual(["6-mark question, markers differed"]);
+    expect(reviewReasons({ ...base, extended: { differed: false, sampled: true } })).toEqual(["random check"]);
+    expect(reviewReasons({ ...base, refereed: true, marksDiffered: true, extended: { differed: true, sampled: false } })).toEqual(["markers disagreed"]);
+  });
+  it("drops 'markers disagreed' once the referee has settled it with a marker's mark", () => {
+    expect(reviewReasons({ refereed: true, marksDiffered: true, refereeSettled: true, unsure: false, type: "short", reading: "agree", calcFail: false })).toEqual([]);
+    expect(reviewReasons({ refereed: true, marksDiffered: true, refereeSettled: false, unsure: false, type: "short", reading: "agree", calcFail: false })).toEqual(["markers disagreed"]);
+  });
+  it("drops handwriting flags when the markers read the image and were sure", () => {
+    for (const reading of ["unclear", "differ", "illegible"]) expect(reviewReasons({ refereed: false, unsure: false, imageChecked: true, type: "short", reading, calcFail: false })).toEqual([]);
+  });
+  it("keeps handwriting flags when a marker was still unsure, or no one saw the image", () => {
+    expect(reviewReasons({ refereed: false, unsure: true, imageChecked: true, type: "short", reading: "unclear", calcFail: false })).toEqual(["AI unsure", "unclear handwriting"]);
+    expect(reviewReasons({ refereed: false, unsure: false, imageChecked: false, type: "short", reading: "unclear", calcFail: false })).toEqual(["unclear handwriting"]);
+  });
+});
+

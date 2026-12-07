@@ -46,16 +46,43 @@ export function marksDiffer(passes: { marks: number | null; exam_marks: number |
   return new Set(passes.map((p) => `${p.marks ?? 0}/${p.exam_marks ?? 0}`)).size > 1;
 }
 
-export function reviewReasons(o: { refereed: boolean; marksDiffered?: boolean; unsure: boolean; type: string | null; reading: string; calcFail: boolean }): string[] {
+export const SIX_MARK_DIFFERED = "6-mark question, markers differed";
+export const RANDOM_CHECK = "random check";
+
+/**
+ * Why an answer goes to the teacher. Two options keep the list to answers whose mark is really in doubt
+ * (owner's request, December 2026: a triple class came back with about 500 things to check, many of them
+ * "unclear handwriting" on clear writing and disagreements the referee had already settled):
+ * - `refereeSettled`: the referee gave a sure verdict and its mark matches one of the markers'. The
+ *   disagreement is then settled, and "markers disagreed" is not listed.
+ * - `imageChecked`: the markers (and any referee) were shown the answer's image and told to read it
+ *   themselves. If none of them was unsure, the reading doubt is settled, and the handwriting flags
+ *   ("readers disagree", "unclear handwriting", "hard to read") are not listed.
+ * - `extended`: for a 6-mark answer, whether its markers gave different marks and whether it is in the
+ *   random check. A 6-mark answer is then flagged only for one of those, not every time.
+ * Left out, each behaves as before.
+ */
+export function reviewReasons(o: { refereed: boolean; marksDiffered?: boolean; refereeSettled?: boolean; unsure: boolean; imageChecked?: boolean; extended?: { differed: boolean; sampled: boolean }; type: string | null; reading: string; calcFail: boolean }): string[] {
   const r: string[] = [];
   // Only say the markers disagreed when their marks differed; identical marks sent up for a second look are covered by "AI unsure" or the reading flags.
-  if (o.refereed && o.marksDiffered !== false) r.push("markers disagreed");
+  if (o.refereed && o.marksDiffered !== false && !o.refereeSettled) r.push("markers disagreed");
   if (o.unsure) r.push("AI unsure");
-  if (o.type === "extended") r.push("6-mark question");
+  // A 6-mark answer: with `extended` given, only when its markers gave different marks (and "markers disagreed"
+  // is not already listed) or it is in the random check (review-sample.ts); without it, always, as before.
+  if (o.type === "extended") {
+    if (!o.extended) r.push("6-mark question");
+    else {
+      if (o.extended.differed && !r.includes("markers disagreed")) r.push(SIX_MARK_DIFFERED);
+      if (o.extended.sampled) r.push(RANDOM_CHECK);
+    }
+  }
   if (o.type === "graph_diagram") r.push("graph or diagram");
-  if (o.reading === "differ") r.push("readers disagree");
-  if (o.reading === "unclear") r.push("unclear handwriting");
-  if (o.reading === "illegible") r.push("hard to read");
+  const readingSettled = o.imageChecked === true && !o.unsure;
+  if (!readingSettled) {
+    if (o.reading === "differ") r.push("readers disagree");
+    if (o.reading === "unclear") r.push("unclear handwriting");
+    if (o.reading === "illegible") r.push("hard to read");
+  }
   if (o.reading === "not_found") r.push("answer not found");
   if (o.calcFail) r.push("calculation doesn't add up");
   return r;

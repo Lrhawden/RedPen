@@ -104,7 +104,7 @@ export function JobsPanel({ paperId }: { paperId: string }) {
           </div>
         );
       })}
-      {active && <p className="text-xs text-muted-foreground">This runs on Test-Marking's servers, not in your browser: you can leave this page and it carries on. The page updates by itself when each step finishes.</p>}
+      {active && <p className="text-xs text-muted-foreground">This runs on RedPen's servers, not in your browser: you can leave this page and it carries on. The page updates by itself when each step finishes.</p>}
     </div>
   );
 }

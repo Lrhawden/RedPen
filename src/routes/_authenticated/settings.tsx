@@ -16,7 +16,7 @@ import { useInboundInfo } from "@/components/EmailScans";
 import { budgetStatus } from "@/lib/jobs.functions";
 
 export const Route = createFileRoute("/_authenticated/settings")({
-  head: () => ({ meta: [{ title: "Settings — Test-Marking" }, { name: "description", content: "Your profile and marking defaults." }, { property: "og:title", content: "Settings — Test-Marking" }, { property: "og:description", content: "Your profile and marking defaults." }] }),
+  head: () => ({ meta: [{ title: "Settings — RedPen" }, { name: "description", content: "Your profile and marking defaults." }, { property: "og:title", content: "Settings — RedPen" }, { property: "og:description", content: "Your profile and marking defaults." }] }),
   component: Settings,
 });
 
@@ -101,7 +101,7 @@ function Settings() {
         </section>
         <section className="paper grid gap-3 p-6">
           <h2 className="text-lg font-medium">Sorting scans by name</h2>
-          <p className="text-sm text-muted-foreground">Papers not printed by Test-Marking are sorted by name on the split check: you name each paper from a close-up of the top of its front page. That close-up never leaves your browser, and no name is ever sent to the AI.</p>
+          <p className="text-sm text-muted-foreground">Papers not printed by RedPen are sorted by name on the split check: you name each paper from a close-up of the top of its front page. That close-up never leaves your browser, and no name is ever sent to the AI.</p>
         </section>
         <div><Button disabled={busy}>Save settings</Button></div>
       </form>
@@ -160,7 +160,7 @@ function ScanByEmail({ id, domains }: { id: string; domains: string[] }) {
         <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
           <li>In Postmark, create an inbound server and set its inbound domain to a subdomain such as scans.yourschool.org.uk.</li>
           <li>Add an MX record for that subdomain pointing to <code>inbound.postmarkapp.com</code> (priority 10).</li>
-          <li>Set the inbound webhook URL to <code className="break-all">{webhook}</code>, replacing YOUR_TOKEN with the inbound token saved for Test-Marking.</li>
+          <li>Set the inbound webhook URL to <code className="break-all">{webhook}</code>, replacing YOUR_TOKEN with the inbound token saved for RedPen.</li>
         </ol>
       </div>
     </section>
