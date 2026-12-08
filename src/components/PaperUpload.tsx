@@ -10,13 +10,22 @@ import { processPaperUpload } from "@/lib/paper-upload";
 import { useTabTask } from "@/hooks/use-tab-work";
 import { startTabWork } from "@/lib/tab-work";
 import type { Paper } from "@/lib/data";
+import { isOldWordFile, isWordFile } from "@/lib/word-pages";
+
+/** PDF, or a Word document, which is turned into a PDF in this tab first (word-to-pdf.browser.ts). */
+const ACCEPT = "application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 function FilePick({ label, hint, file, onFile, note }: { label: string; hint: string; file: File | null; onFile: (f: File | null) => void; note?: string | undefined }) {
   return (
     <label className="flex cursor-pointer flex-col gap-1 rounded-lg border border-dashed p-4 transition-colors hover:border-ring">
       <span className="flex items-center gap-2 font-medium"><FileUp className="h-4 w-4" />{label}{note && <span className="font-normal text-muted-foreground"> ({note})</span>}</span>
       <span className="text-sm text-muted-foreground">{file ? file.name : hint}</span>
-      <input type="file" accept="application/pdf" className="sr-only" onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
+      <input type="file" accept={ACCEPT} className="sr-only" onChange={(e) => {
+        const f = e.target.files?.[0] ?? null;
+        e.target.value = "";
+        if (f && isOldWordFile(f)) { toast.error(`${f.name} is an old Word file. In Word, save it as .docx or PDF, then upload that.`); return; }
+        onFile(f);
+      }} />
     </label>
   );
 }
@@ -41,7 +50,12 @@ export function PaperUpload({ paper, replacing = false, onDone }: { paper: Paper
     const task = startTabWork(taskId, "Uploading the paper", "Starting…");
     const setProgress = (message: string | null) => { if (message) task.report(message); };
     try {
-      const payload = await processPaperUpload(paper, qp, ms, setProgress);
+      const wordText: { ms?: string; qp?: string } = {};
+      const { wordToPdf } = ms && isWordFile(ms) || qp && isWordFile(qp) ? await import("@/lib/word-to-pdf.browser") : { wordToPdf: null };
+      let msFile = ms, qpFile = qp;
+      if (wordToPdf && ms && isWordFile(ms)) { const w = await wordToPdf(ms, setProgress); msFile = w.pdf; wordText.ms = w.text; }
+      if (wordToPdf && qp && isWordFile(qp)) { const w = await wordToPdf(qp, setProgress); qpFile = w.pdf; wordText.qp = w.text; }
+      const payload = await processPaperUpload(paper, qpFile, msFile, setProgress, wordText);
       setProgress("Queuing…");
       if (payload) {
         await enqueue({ data: { kind: "extract_paper", paperId: paper.id, payload } });
@@ -75,12 +89,12 @@ export function PaperUpload({ paper, replacing = false, onDone }: { paper: Paper
             <p><strong className="font-medium text-foreground">A new question paper on its own</strong> keeps the questions and finds the answer spaces again on the new pages. Answer spaces you drew are removed.</p>
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">The mark scheme is required. Adding the question paper lets RedPen find where each answer is written.</p>
+          <p className="text-sm text-muted-foreground">The mark scheme is required. Adding the question paper lets RedPen find where each answer is written. PDF or Word (.docx). A Word file is turned into a PDF first, and its layout may differ a little from Word's.</p>
         )}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <FilePick label="Mark scheme PDF" hint={replacing ? "Leave empty to keep the current one" : "Required"} file={ms} onFile={setMs} />
-        <FilePick label="Question paper PDF" hint={replacing ? (paper.question_pdf_path ? "Leave empty to keep the current one" : "None yet") : "Blank paper, as printed"} file={qp} onFile={setQp} note={replacing ? undefined : "recommended"} />
+        <FilePick label="Mark scheme" hint={replacing ? "Leave empty to keep the current one" : "Required"} file={ms} onFile={setMs} />
+        <FilePick label="Question paper" hint={replacing ? (paper.question_pdf_path ? "Leave empty to keep the current one" : "None yet") : "Blank paper, as printed"} file={qp} onFile={setQp} note={replacing ? undefined : "recommended"} />
       </div>
       <div>
         <Button disabled={(!ms && !(replacing && qp)) || !!progress} onClick={start}>
