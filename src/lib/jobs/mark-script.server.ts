@@ -22,7 +22,7 @@ import { DIFFERS_REASON, marksDifferALot, NOT_READ_REASON } from "../teacher-mar
 import type { Admin, JobContext } from "./types";
 import { questionKey } from "../question-number";
 import { withMarkTable } from "../mark-note";
-import { lookAgain, MISREAD_REASON, NOT_READ_REASON as UNREAD_REASON, type LookReason } from "../misread";
+import { lookAgain, MISREAD_REASON, NOT_READ_REASON as UNREAD_REASON, seenBlank, type LookReason } from "../misread";
 
 const norm = questionKey;
 
@@ -109,7 +109,7 @@ const cachedTo = (parts: Part[]): Part[] => parts.map((p, i) => (i === parts.len
 type MarkOut = { marks: number; exam_marks: number; verdict: Verdict; reason: string; calc: { substitution: string; stated_answer: string } | null };
 
 /** Final write for one answer once its marks are settled. */
-function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean; refereeSettled?: boolean }) {
+function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; reason: string; agreement: string; unsure: boolean; calc: string; marksDiffered?: boolean; refereeSettled?: boolean; seenBlank?: boolean }) {
   const calcFail = r.calc === "fail" && r.marks >= q.max_marks;
   // Markers are shown the image of a tick-box or drawn answer, and of any answer lookAgain names (an unsure reading among them).
   const imageChecked = markedFromImage(q) || looksAgain(c, q) != null;
@@ -118,7 +118,8 @@ function finalRow(c: Ctx, q: Q, a: Ans, r: { marks: number; exam_marks: number; 
     ...(c.markedByTeacher && a.teacher_marks == null && (a.teacher_marks_status === "unsure" || a.transcription.trim()) ? [NOT_READ_REASON] : []),
     // An answer that lost marks and may have been misread is the teacher's to look at.
     // An unsure reading is already flagged as unclear handwriting, so it gets no second flag here.
-    ...(r.marks < q.max_marks && looksAgain(c, q) && looksAgain(c, q) !== "unclear" ? [looksAgain(c, q) === "not_read" ? UNREAD_REASON : MISREAD_REASON] : [])];
+    // An empty reading that every marker, reading the image, also found blank is a blank answer, not unread writing.
+    ...(r.marks < q.max_marks && looksAgain(c, q) && looksAgain(c, q) !== "unclear" && !(looksAgain(c, q) === "not_read" && r.seenBlank) ? [looksAgain(c, q) === "not_read" ? UNREAD_REASON : MISREAD_REASON] : [])];
   return {
     marks: r.marks, exam_marks: r.exam_marks, reason: maxWords(r.reason, 25), agreement: r.agreement,
     verdict: verdictFor(r.marks, q.max_marks, a.transcription),
@@ -291,7 +292,7 @@ export async function markScript({ admin, job }: JobContext) {
       await admin.from("answers").update({ calc_check: calc, marks: null, exam_marks: null, verdict: null, agreement: null }).eq("id", a.id);
       continue;
     }
-    await admin.from("answers").update(finalRow(c, q, a, { ...r, unsure: ps.some((p) => p.verdict === "unsure"), calc })).eq("id", a.id);
+    await admin.from("answers").update(finalRow(c, q, a, { ...r, unsure: ps.some((p) => p.verdict === "unsure"), calc, seenBlank: seenBlank(ps.map((p) => p.verdict)) })).eq("id", a.id);
   }
   const next = disputes ? "referee" : "feedback";
   await admin.from("scripts").update({ status: disputes ? "refereeing" : "feedback" }).eq("id", c.scriptId);
@@ -349,7 +350,7 @@ ${JSON.stringify(list)}`;
       rows.push({ teacher_id: c.teacherId, job_id: job.id, answer_id: a.id, pass_type: "referee", role: "Referee", model: refMeta.model, marks, exam_marks, verdict: x?.verdict ?? "unsure", reason });
       // Settled: the referee was sure and sided with one of the markers. A mark none of them gave is still the teacher's to check.
       const refereeSettled = !!x && x.verdict !== "unsure" && own.some((p) => (p.marks ?? 0) === marks);
-      await admin.from("answers").update(finalRow(c, q, a, { marks, exam_marks, reason, agreement: "refereed", marksDiffered: marksDiffer(own), refereeSettled, unsure: !x || x.verdict === "unsure" || (!refereeSettled && own.some((p) => p.verdict === "unsure")), calc: a.calc_check })).eq("id", a.id);
+      await admin.from("answers").update(finalRow(c, q, a, { marks, exam_marks, reason, agreement: "refereed", marksDiffered: marksDiffer(own), refereeSettled, unsure: !x || x.verdict === "unsure" || (!refereeSettled && own.some((p) => p.verdict === "unsure")), calc: a.calc_check, seenBlank: seenBlank([x?.verdict]) })).eq("id", a.id);
     }
     await admin.from("passes").delete().eq("job_id", job.id).eq("pass_type", "referee").in("answer_id", disputed.map((q) => c.ans.get(q.id)!.id));
     await admin.from("passes").insert(rows as never);

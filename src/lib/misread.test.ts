@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lookAgain, oneLetterApart, possibleMisread } from "./misread";
+import { lookAgain, oneLetterApart, possibleMisread, seenBlank } from "./misread";
 
 describe("oneLetterApart", () => {
   it("finds one changed, added, dropped or swapped letter", () => {
@@ -74,5 +74,17 @@ describe("lookAgain", () => {
     expect(lookAgain(a("", "teacher"), ["x"])).toBeNull();
     expect(lookAgain(a("", "blank_auto"), ["x"])).toBeNull();
     expect(lookAgain(a("", "not_found"), ["x"])).toBeNull();
+  });
+});
+
+describe("seenBlank", () => {
+  it("is true only when every marker who read the image found it blank", () => {
+    // Print showing through from the back of the sheet passed the ink check on a blank 6(c).
+    expect(seenBlank(["unattempted"])).toBe(true);
+    expect(seenBlank(["unattempted", "unattempted"])).toBe(true);
+    expect(seenBlank(["unattempted", "unsure"])).toBe(false);
+    expect(seenBlank(["unattempted", "incorrect"])).toBe(false);
+    expect(seenBlank([undefined])).toBe(false);
+    expect(seenBlank([])).toBe(false);
   });
 });

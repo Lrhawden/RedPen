@@ -61,6 +61,14 @@ export function possibleMisread(transcription: string, wanted: string[]): Misrea
 export const NOT_READ_REASON = "writing found but not read";
 
 /**
+ * Whether the markers, sent the image of an answer the reader returned nothing for, all found it blank.
+ * Such an answer is not flagged "writing found but not read": the ink check is fooled by print showing
+ * through from the back of the sheet, and a blank 6(c), 8(d) and 10(c) on one script were all flagged.
+ * A single marker who saw writing, or who was unsure, keeps the flag.
+ */
+export const seenBlank = (verdicts: (string | null | undefined)[]) => verdicts.length > 0 && verdicts.every((v) => v === "unattempted");
+
+/**
  * Why a marker should read this answer from its image rather than trust the reading, or null.
  * - "not_read": the ink check found writing in the answer area (it was not filed as blank), but the
  *   reader returned nothing. A faint "rainbow" in light pencil was marked unattempted this way.
