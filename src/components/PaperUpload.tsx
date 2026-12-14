@@ -15,9 +15,9 @@ import { isOldWordFile, isWordFile } from "@/lib/word-pages";
 /** PDF, or a Word document, which is turned into a PDF in this tab first (word-to-pdf.browser.ts). */
 const ACCEPT = "application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-function FilePick({ label, hint, file, onFile, note }: { label: string; hint: string; file: File | null; onFile: (f: File | null) => void; note?: string | undefined }) {
+function FilePick({ label, hint, file, onFile, note, glow }: { label: string; hint: string; file: File | null; onFile: (f: File | null) => void; note?: string | undefined; glow?: boolean }) {
   return (
-    <label className="flex cursor-pointer flex-col gap-1 rounded-lg border border-dashed p-4 transition-colors hover:border-ring">
+    <label className={`${glow ? "glow " : ""}flex cursor-pointer flex-col gap-1 rounded-lg border border-dashed p-4 transition-colors hover:border-ring`}>
       <span className="flex items-center gap-2 font-medium"><FileUp className="h-4 w-4" />{label}{note && <span className="font-normal text-muted-foreground"> ({note})</span>}</span>
       <span className="text-sm text-muted-foreground">{file ? file.name : hint}</span>
       <input type="file" accept={ACCEPT} className="sr-only" onChange={(e) => {
@@ -44,6 +44,9 @@ export function PaperUpload({ paper, replacing = false, onDone }: { paper: Paper
   // Reading the PDFs and uploading their pages runs in this tab; its state is kept outside this component (tab-work.ts).
   const taskId = `paper:${paper.id}`;
   const progress = useTabTask(taskId)?.detail ?? null;
+  // A first upload glows one step at a time: the mark scheme, then the question paper, then the button.
+  const [skipQp, setSkipQp] = useState(false);
+  const next = replacing || progress ? null : !ms ? "ms" : !qp && !skipQp ? "qp" : "go";
 
   async function start() {
     if ((!ms && !(replacing && qp)) || progress) return;
@@ -93,11 +96,12 @@ export function PaperUpload({ paper, replacing = false, onDone }: { paper: Paper
         )}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <FilePick label="Mark scheme" hint={replacing ? "Leave empty to keep the current one" : "Required"} file={ms} onFile={setMs} />
-        <FilePick label="Question paper" hint={replacing ? (paper.question_pdf_path ? "Leave empty to keep the current one" : "None yet") : "Blank paper, as printed"} file={qp} onFile={setQp} note={replacing ? undefined : "recommended"} />
+        <FilePick label="Mark scheme" hint={replacing ? "Leave empty to keep the current one" : "Required"} file={ms} onFile={setMs} glow={next === "ms"} />
+        <FilePick label="Question paper" hint={replacing ? (paper.question_pdf_path ? "Leave empty to keep the current one" : "None yet") : "Blank paper, as printed"} file={qp} onFile={setQp} note={replacing ? undefined : "recommended"} glow={next === "qp"} />
       </div>
+      {next === "qp" && <p className="-mt-1 text-sm text-muted-foreground">Next, add the blank question paper so RedPen can find each answer. No question paper? <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => setSkipQp(true)}>Carry on without it</button>.</p>}
       <div>
-        <Button disabled={(!ms && !(replacing && qp)) || !!progress} onClick={start}>
+        <Button className={next === "go" ? "glow" : ""} disabled={(!ms && !(replacing && qp)) || !!progress} onClick={start}>
           {progress ? <><Loader2 className="h-4 w-4 animate-spin" />{progress} Keep this tab open.</> : replacing ? (ms ? "Upload and set the paper up again" : "Upload the new question paper") : "Upload and read questions"}
         </Button>
       </div>
