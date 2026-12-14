@@ -11,6 +11,8 @@ import { MAX_TYPED_CHARS, newToken } from "./typed-answers";
  */
 
 const token = z.string().min(24).max(64).regex(/^[A-Za-z0-9_-]+$/);
+const drawings = z.record(z.string().uuid(), z.array(z.unknown()).max(400)).refine((d) => Object.keys(d).length <= 100).optional();
+const images = z.record(z.string().uuid(), z.array(z.object({ page: z.number().int().min(1).max(500), data: z.string().max(2_100_000) })).max(6)).refine((d) => Object.keys(d).length <= 24).optional();
 const answers = z.record(z.string().uuid(), z.string().max(MAX_TYPED_CHARS * 2)).refine((a) => Object.keys(a).length <= 300);
 
 export const loadTypedTest = createServerFn({ method: "POST" })
@@ -22,19 +24,19 @@ export const loadTypedTest = createServerFn({ method: "POST" })
   });
 
 export const saveTypedAnswers = createServerFn({ method: "POST" })
-  .inputValidator((d: { token: string; answers: Record<string, string> }) => z.object({ token, answers }).parse(d))
+  .inputValidator((d: { token: string; answers: Record<string, string>; drawings?: Record<string, unknown[]> }) => z.object({ token, answers, drawings }).parse(d))
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { saveTypedDraft } = await import("./typed.server");
-    return saveTypedDraft(supabaseAdmin, data.token, data.answers);
+    return saveTypedDraft(supabaseAdmin, data.token, data.answers, data.drawings ?? {});
   });
 
 export const handInTypedAnswers = createServerFn({ method: "POST" })
-  .inputValidator((d: { token: string; answers: Record<string, string> }) => z.object({ token, answers }).parse(d))
+  .inputValidator((d: { token: string; answers: Record<string, string>; drawings?: Record<string, unknown[]>; images?: Record<string, { page: number; data: string }[]> }) => z.object({ token, answers, drawings, images }).parse(d))
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { submitTyped } = await import("./typed.server");
-    const r = await submitTyped(supabaseAdmin, data.token, data.answers, "link");
+    const r = await submitTyped(supabaseAdmin, data.token, data.answers, "link", data.drawings ?? {}, data.images ?? {});
     return { answered: r.answered, questions: r.questions };
   });
 
