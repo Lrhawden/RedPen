@@ -7,6 +7,10 @@ import { mergeQuestionRegions } from "./regions";
 import { cleanAnswers, typedAnswerRows, typedBlankPass, typedOptions, TOKEN_PATTERN } from "./typed-answers";
 import { printedQuestionText } from "./marked-papers-layout";
 import type { Admin } from "./jobs/types";
+import { DRAWINGS_KEY, MAX_IMAGES, cleanDrawings, drawnTranscription, jpegBytes, type Drawings } from "./typed-drawing";
+
+/** A drawn answer's picture, made in the browser at hand-in: the page with the drawing on it, cut to the answer area. */
+export interface DrawnImage { page: number; data: string }
 
 export interface TypedQuestion {
   id: string; number: string; max_marks: number; type: string | null;
@@ -21,6 +25,7 @@ export interface TypedTest {
   pages: { page_number: number; url: string | null; width: number | null; height: number | null }[];
   questions: TypedQuestion[];
   draft: Record<string, string>;
+  drawings: Drawings;
 }
 
 export const NOT_FOUND = "This link doesn't work any more. Ask your teacher for a new one.";
@@ -70,15 +75,17 @@ export async function loadTyped(admin: Admin, token: string): Promise<TypedTest>
       regions: regions.filter((r) => r.question_id === q.id && usable.has(r.page_number)).map(({ page_number, x, y, w, h }) => ({ page_number, x, y, w, h })),
     })),
     draft: cleanAnswers((link.draft ?? {}) as Record<string, unknown>, ids),
+    drawings: cleanDrawings(((link.draft ?? {}) as Record<string, unknown>)[DRAWINGS_KEY], ids),
   };
 }
 
 /** Saves what the student has typed so far. Refused once the paper is handed in. */
-export async function saveTypedDraft(admin: Admin, token: string, answers: Record<string, string>) {
+export async function saveTypedDraft(admin: Admin, token: string, answers: Record<string, string>, drawings: unknown = {}) {
   const { link, assessment } = await linkFor(admin, token);
   if (link.submitted_at) throw new Error("You've already handed this in.");
   const questions = await questionsOf(admin, assessment.paper_id);
-  const draft = cleanAnswers(answers, questions.map((q) => q.id));
+  const ids = questions.map((q) => q.id);
+  const draft = { ...cleanAnswers(answers, ids), [DRAWINGS_KEY]: cleanDrawings(drawings, ids) };
   const { error } = await admin.from("typed_links").update({ draft, updated_at: new Date().toISOString() }).eq("id", link.id).is("submitted_at", null);
   if (error) throw new Error("Couldn't save your answers. Check your internet connection.");
   return { savedAt: new Date().toISOString() };
@@ -92,13 +99,17 @@ export const SCANNED_ALREADY = "Your teacher already has a paper from you for th
  * `via` "pdf" is the teacher uploading a returned fillable PDF; that may replace an earlier typed
  * hand-in. A scanned script for the same student is never replaced.
  */
-export async function submitTyped(admin: Admin, token: string, answers: Record<string, string>, via: "link" | "pdf") {
+export async function submitTyped(admin: Admin, token: string, answers: Record<string, string>, via: "link" | "pdf", drawings: unknown = {}, images: Record<string, DrawnImage[]> = {}) {
   const { link, assessment } = await linkFor(admin, token);
   if (link.submitted_at && via === "link") throw new Error("You've already handed this in.");
   const questions = await questionsOf(admin, assessment.paper_id);
   if (!questions.length) throw new Error("This test isn't ready yet. Ask your teacher.");
   const ids = questions.map((q) => q.id);
-  const clean = cleanAnswers(answers, ids);
+  const typedText = cleanAnswers(answers, ids);
+  const drawn = cleanDrawings(drawings, ids);
+  // A drawn answer's reading says what was drawn, then anything typed with it; the markers mark its picture.
+  const clean: Record<string, string> = { ...typedText };
+  for (const [id, items] of Object.entries(drawn)) clean[id] = drawnTranscription(items, typedText[id] ?? "");
 
   const { data: existing } = await admin.from("scripts").select("id, source").eq("assessment_id", assessment.id).eq("student_id", link.student_id).maybeSingle();
   if (existing && existing.source !== "typed") throw new Error(SCANNED_ALREADY);
@@ -110,6 +121,7 @@ export async function submitTyped(admin: Admin, token: string, answers: Record<s
     await admin.from("ai_jobs").delete().eq("script_id", scriptId).in("status", ["queued", "failed"]);
     await admin.from("script_feedback").delete().eq("script_id", scriptId);
     await admin.from("answers").delete().eq("script_id", scriptId);
+    await admin.from("answer_crops").delete().eq("script_id", scriptId);
     await admin.from("scripts").update(fresh).eq("id", scriptId);
   } else {
     const { data: s, error } = await admin.from("scripts").insert({ teacher_id: link.teacher_id, assessment_id: assessment.id, student_id: link.student_id, ...fresh }).select("id").single();
@@ -120,7 +132,8 @@ export async function submitTyped(admin: Admin, token: string, answers: Record<s
   if (ansErr) throw new Error("Couldn't hand in your answers. Please try again.");
   const blanks = (rows ?? []).filter((r) => r.reading_status === "blank_auto").map((r) => typedBlankPass(link.teacher_id, r.id));
   if (blanks.length) await admin.from("passes").insert(blanks);
-  await admin.from("typed_links").update({ draft: clean, submitted_at: now, submitted_via: via, script_id: scriptId, updated_at: now }).eq("id", link.id);
+  await saveDrawnImages(admin, link.teacher_id, scriptId, Object.keys(drawn), images);
+  await admin.from("typed_links").update({ draft: { ...typedText, [DRAWINGS_KEY]: drawn }, submitted_at: now, submitted_via: via, script_id: scriptId, updated_at: now }).eq("id", link.id);
   await admin.from("ai_jobs").insert({ teacher_id: link.teacher_id, script_id: scriptId, paper_id: assessment.paper_id, kind: "mark_script", payload: {} });
   await queueBreakdown(admin, link.teacher_id, assessment.id);
   try {
@@ -130,6 +143,26 @@ export async function submitTyped(admin: Admin, token: string, answers: Record<s
     // The one-minute backstop picks the job up.
   }
   return { scriptId, answered: Object.keys(clean).length, questions: ids.length };
+}
+
+/**
+ * Stores each drawn answer's picture as its answer image, as split confirmation stores a scanned
+ * answer's crop, so markers, the review page and the marked papers show it. A picture that is not a
+ * sound JPEG is left out; the answer is then marked from the reading of what was drawn.
+ */
+async function saveDrawnImages(admin: Admin, teacherId: string, scriptId: string, drawnIds: string[], images: Record<string, DrawnImage[]>) {
+  const rows: { teacher_id: string; script_id: string; question_id: string; page_number: number; region_index: number; image_path: string; flags: string[] }[] = [];
+  for (const id of drawnIds) {
+    for (const [i, img] of (images[id] ?? []).entries()) {
+      if (rows.length >= MAX_IMAGES) break;
+      const bytes = jpegBytes(img.data);
+      if (!bytes || !Number.isInteger(img.page)) continue;
+      const path = `${teacherId}/${scriptId}/${id}_${i}.jpg`;
+      const { error } = await admin.storage.from("crops").upload(path, bytes, { upsert: true, contentType: "image/jpeg" });
+      if (!error) rows.push({ teacher_id: teacherId, script_id: scriptId, question_id: id, page_number: img.page, region_index: i, image_path: path, flags: [] });
+    }
+  }
+  if (rows.length) await admin.from("answer_crops").insert(rows);
 }
 
 /** As enqueueReadJobs does: the paper's breakdowns, when this assessment's feedback uses them. */
