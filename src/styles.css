@@ -139,3 +139,23 @@
 @utility margin-rule {
   background-image: linear-gradient(to right, transparent 2.25rem, var(--mark) 2.25rem, var(--mark) calc(2.25rem + 1px), transparent calc(2.25rem + 1px));
 }
+
+/*
+ * The glow on the next step of the workflow (owner's request: "the box that is next glows so the teacher knows where
+ * to click"). A soft red-pen ring that breathes; a still ring for anyone who has asked for less motion.
+ */
+@keyframes rp-glow {
+  0%, 100% { box-shadow: 0 0 0 2px oklch(0.55 0.19 27 / 70%), 0 0 0 4px oklch(0.55 0.19 27 / 10%); }
+  50% { box-shadow: 0 0 0 2px oklch(0.55 0.19 27 / 95%), 0 0 14px 6px oklch(0.55 0.19 27 / 28%); }
+}
+
+@utility glow {
+  animation: rp-glow 2.2s ease-in-out infinite;
+  position: relative;
+  z-index: 1;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    box-shadow: 0 0 0 2px oklch(0.55 0.19 27 / 85%), 0 0 10px 3px oklch(0.55 0.19 27 / 22%);
+  }
+}

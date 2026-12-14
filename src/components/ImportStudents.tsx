@@ -10,6 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { currentUserId, type Student } from "@/lib/data";
 import { nameKey, parseStudents } from "@/lib/student-csv";
 import { formatReadingAge } from "@/lib/reading-age";
+import { cn } from "@/lib/utils";
 
 export function ImportStudents({ open, onOpenChange, classId, existing }: { open: boolean; onOpenChange: (o: boolean) => void; classId: string; existing: Student[] }) {
   const qc = useQueryClient();
@@ -54,13 +55,13 @@ export function ImportStudents({ open, onOpenChange, classId, existing }: { open
         {step === "input" ? (
           <div className="grid gap-4">
             <p className="text-sm text-muted-foreground">Paste from a spreadsheet or upload a CSV. Columns: first name, last name, and optionally candidate number and reading age (such as 9y 6m or 9.5). A header row is fine.</p>
-            <Textarea rows={10} className="font-mono text-sm" placeholder={"Amy,Khan,4021,9y 6m\nBen,Okafor,4022,11y"} value={text} onChange={(e) => setText(e.target.value)} />
+            <Textarea rows={10} className={cn("font-mono text-sm", !text.trim() && "glow")} placeholder={"Amy,Khan,4021,9y 6m\nBen,Okafor,4022,11y"} value={text} onChange={(e) => setText(e.target.value)} />
             <DialogFooter className="sm:justify-between">
               <label className="cursor-pointer text-sm font-medium text-primary">
                 Upload a CSV file
                 <input type="file" accept=".csv,.txt,text/csv" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
               </label>
-              <Button disabled={!text.trim()} onClick={() => setStep("preview")}>Preview</Button>
+              <Button className={cn(text.trim() && "glow")} disabled={!text.trim()} onClick={() => setStep("preview")}>Preview</Button>
             </DialogFooter>
           </div>
         ) : (
@@ -98,7 +99,7 @@ export function ImportStudents({ open, onOpenChange, classId, existing }: { open
             )}
             <DialogFooter>
               <Button variant="ghost" onClick={() => setStep("input")}>Back</Button>
-              <Button disabled={busy || valid.length === 0} onClick={save}>Add {valid.length} student{valid.length === 1 ? "" : "s"}</Button>
+              <Button className="glow" disabled={busy || valid.length === 0} onClick={save}>Add {valid.length} student{valid.length === 1 ? "" : "s"}</Button>
             </DialogFooter>
           </div>
         )}

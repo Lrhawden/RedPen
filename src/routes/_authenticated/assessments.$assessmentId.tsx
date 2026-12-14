@@ -1,5 +1,8 @@
 import { NextStep } from "@/components/NextStep";
 import { assessmentNextStep } from "@/lib/next-step";
+import { AssessmentTrail } from "@/components/WorkflowTrail";
+import { assessmentStage } from "@/lib/workflow";
+import { cn } from "@/lib/utils";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -98,6 +101,17 @@ function AssessmentPage() {
     const b = batches.find((x) => x.id === search.process && x.status === "received");
     if (b) { started.current = true; void process(b); }
   });
+  // Printing leaves no trace in the database, so this browser remembers that a print file was made, and the glow
+  // moves on to the upload box (workflow.ts).
+  const printedKey = `redpen:printed:${assessmentId}`;
+  const [printed, setPrinted] = useState(() => typeof window !== "undefined" && window.localStorage.getItem(printedKey) === "1");
+  const notePrinted = (e: React.MouseEvent) => {
+    const b = (e.target as HTMLElement).closest("button");
+    if (!b || b.disabled || b.getAttribute("role") || /preview/i.test(b.textContent ?? "")) return;
+    try { window.localStorage.setItem(printedKey, "1"); } catch { /* private browsing: the glow just stays on Print */ }
+    setPrinted(true);
+  };
+  const stage = assessmentStage({ printed, batches, scripts, busy: BUSY_STATUSES, sorting: batches.some((b) => !!sorting(b.id)) });
   if (!a || !a.papers || !a.classes) return null;
   const emailed = batches.filter((b) => b.source === "email" && b.status === "received" && !sorting(b.id));
   const paper = a.papers;
@@ -168,6 +182,7 @@ function AssessmentPage() {
           </AlertDialog>
         </div>
       </div>
+      {students.length > 0 && <AssessmentTrail stage={stage} onTab={(t) => navigate({ search: { tab: t }, replace: true })} />}
       <NextStep step={assessmentNextStep({ students: students.length, batches, scripts, sorting: batches.some((b) => !!sorting(b.id)) })}
         currentTab={search.tab ?? "scans"} onTab={(t) => navigate({ search: { tab: t }, replace: true })} />
       <Tabs value={search.tab ?? "scans"} onValueChange={(t) => navigate({ search: { tab: t as "scans" | "mark" | "analysis" }, replace: true })}>
@@ -177,12 +192,12 @@ function AssessmentPage() {
           <TabsTrigger value="analysis">Analysis</TabsTrigger>
         </TabsList>
         <TabsContent value="scans" className="grid gap-6">
-          <Printables assessmentId={a.id} title={a.title || paper.title} className={a.classes.name} paper={paper} students={students} questions={questions} pages={paperPages} />
+          <div onClickCapture={notePrinted} className={cn("rounded-lg", stage === "print" && "glow")}><Printables assessmentId={a.id} title={a.title || paper.title} className={a.classes.name} paper={paper} students={students} questions={questions} pages={paperPages} /></div>
           <TypedAnswers assessmentId={a.id} title={a.title || paper.title} paper={paper} students={students} questions={questions} regions={regions} />
           <section className="grid gap-3">
             <h2 className="text-lg font-medium">Upload scans</h2>
             {emailed.map((b) => <NewScanBanner key={b.id} onProcess={() => process(b)} />)}
-            <ScanUpload assessment={a} openBatch={openUpload(batches, (b) => !!sorting(b.id))} onAppended={async (id, paths) => {
+            <div className={cn("rounded-lg", stage === "scan" && "glow")}><ScanUpload assessment={a} openBatch={openUpload(batches, (b) => !!sorting(b.id))} onAppended={async (id, paths) => {
               const { data } = await qc.fetchQuery({ ...batchesQuery(assessmentId), staleTime: 0 }).then((d) => ({ data: d }));
               const b = data.find((x) => x.id === id);
               if (b) void process(b, false, paths);
@@ -190,14 +205,14 @@ function AssessmentPage() {
               const { data } = await qc.fetchQuery({ ...batchesQuery(assessmentId), staleTime: 0 }).then((d) => ({ data: d }));
               const b = data.find((x) => x.id === id);
               if (b) void process(b);
-            }} />
+            }} /></div>
             <InboxAddress code={a.inbox_code} />
           </section>
           {batches.map((b) => {
             const pr = sorting(b.id);
             const isOpen = open === b.id || (open === null && b.status === "awaiting_confirmation");
             return (
-              <section key={b.id} className="rounded-lg border bg-card p-4">
+              <section key={b.id} className={cn("rounded-lg border bg-card p-4", b.status === "awaiting_confirmation" && !pr && "glow")}>
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-medium">Upload {new Date(b.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</span>
                   <Badge variant={b.status === "error" ? "destructive" : "secondary"}>{STATUS[b.status ?? "received"]}</Badge>
@@ -228,8 +243,8 @@ function AssessmentPage() {
             );
           })}
         </TabsContent>
-        <TabsContent value="mark"><MarkingProgress scripts={scripts} jobs={classJobs} onChanged={refreshMarking} /><FeedbackSettings key={a.id} assessment={a} />{!a.pilot_mode && <FlaggedByQuestion assessmentId={a.id} questions={questions} students={students} returning={search.back === "flagged"} onReturned={clearBack} />}<ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} grades={readScale(paper.grade_boundaries)} /></TabsContent>
-        <TabsContent value="analysis"><Analysis assessmentId={a.id} feedbackParts={a.feedback_parts} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} paper={paper} /></TabsContent>
+        <TabsContent value="mark"><MarkingProgress scripts={scripts} jobs={classJobs} onChanged={refreshMarking} /><FeedbackSettings key={a.id} assessment={a} />{!a.pilot_mode && <div className={cn("rounded-lg", stage === "review" && "glow")}><FlaggedByQuestion assessmentId={a.id} questions={questions} students={students} returning={search.back === "flagged"} onReturned={clearBack} /></div>}<ScriptList assessmentId={a.id} classId={a.class_id} students={students} rigour={a.classes.rigour} board={paper.board ?? "AQA"} maxMarks={paper.total_marks} pagesPerScript={Math.max(1, paperPages.length)} grades={readScale(paper.grade_boundaries)} /></TabsContent>
+        <TabsContent value="analysis"><Analysis assessmentId={a.id} feedbackParts={a.feedback_parts} title={a.title || paper.title} className={a.classes.name} rigour={a.classes.rigour} pilotMode={a.pilot_mode} students={students} questions={questions} maxMarks={paper.total_marks} paper={paper} glowFeedback={stage === "feedback"} /></TabsContent>
       </Tabs>
     </>
   );

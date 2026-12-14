@@ -22,6 +22,8 @@ describe("paperNextStep", () => {
     expect(p()!.title).toBe("Check the answer key");
     expect(p({ openQueries: 2 })!.title).toBe("Settle 2 queries on the answer key");
     expect(p({ ready: true })!.title).toBe("Mark the paper ready");
+    expect(p({ ready: true, unchecked: 3 })).toMatchObject({ title: "Check the answer key", body: expect.stringContaining("3 questions still to tick") });
+    expect(p({ openQueries: 1, unchecked: 3 })!.title).toBe("Settle 1 query on the answer key");
   });
   it("says what still blocks the button", () => {
     expect(p({ blockers: ["Question 4 has no answer region: draw one on the Answer regions tab"] })).toMatchObject({

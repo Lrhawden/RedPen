@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Menu, LogOut } from "lucide-react";
@@ -12,6 +12,9 @@ import { useKeepWorking } from "@/hooks/use-keep-working";
 import { useTabTasks } from "@/hooks/use-tab-work";
 import { ILLUSTRATIONS, type Illustration } from "@/lib/illustrations";
 import { leaveWarning } from "@/lib/tab-work";
+import { useJourney } from "@/hooks/use-journey";
+import { navGlow } from "@/lib/workflow";
+import { cn } from "@/lib/utils";
 
 const NAV = [
   { to: "/dashboard", label: "Dashboard" },
@@ -34,6 +37,9 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
   // closed or refreshed for as long as any of it runs, wherever in the app the teacher is.
   const working = useTabTasks();
   useKeepWorking(working.length > 0);
+  // The menu item that holds the next step of the journey glows, until the teacher is on that page (workflow.ts).
+  const pathname = useRouterState({ select: (r) => r.location.pathname });
+  const glowTo = navGlow(useJourney(), pathname);
 
   async function signOut() {
     // Signing out ends the session the running work is using.
@@ -51,7 +57,7 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
           <Link to="/dashboard"><Logo /></Link>
           <nav className="hidden flex-1 items-center gap-1 md:flex">
             {nav.map((n) => (
-              <Link key={n.to} to={n.to} className={linkCls}>{n.label}</Link>
+              <Link key={n.to} to={n.to} className={cn(linkCls, glowTo === n.to && "glow")}>{n.label}</Link>
             ))}
           </nav>
           <div className="ml-auto hidden items-center gap-3 md:flex">
@@ -60,13 +66,13 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
           </div>
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="ml-auto md:hidden" aria-label="Open menu"><Menu /></Button>
+              <Button variant="ghost" size="icon" className={cn("ml-auto md:hidden", glowTo && "glow")} aria-label="Open menu"><Menu /></Button>
             </SheetTrigger>
             <SheetContent side="right" className="w-64">
               <SheetTitle className="font-display">Menu</SheetTitle>
               <nav className="mt-6 grid gap-1">
                 {nav.map((n) => (
-                  <Link key={n.to} to={n.to} className={linkCls} onClick={() => setOpen(false)}>{n.label}</Link>
+                  <Link key={n.to} to={n.to} className={cn(linkCls, glowTo === n.to && "glow")} onClick={() => setOpen(false)}>{n.label}</Link>
                 ))}
                 <button className={`${linkCls} text-left`} onClick={signOut}>Sign out</button>
               </nav>

@@ -12,6 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { EmptyState, PageHeader } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import { papersQuery, profileQuery } from "@/lib/data";
+import { cn } from "@/lib/utils";
+import { useFieldGuide } from "@/hooks/use-field-guide";
 
 export const Route = createFileRoute("/_authenticated/papers/")({
   head: () => ({ meta: [{ title: "Papers — RedPen" }, { name: "description", content: "Your exam papers and mark schemes." }, { property: "og:title", content: "Papers — RedPen" }, { property: "og:description", content: "Your exam papers and mark schemes." }] }),
@@ -29,6 +31,15 @@ function Papers() {
   const [board, setBoard] = useState<string>(profile.default_board);
   const [tier, setTier] = useState<string>("none");
   const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState({ board: false, tier: false });
+  // A new paper is filled in one field at a time: the next one glows, then Create paper.
+  const guide = useFieldGuide([
+    { key: "title", done: !!title.trim(), required: true },
+    { key: "board", done: touched.board },
+    { key: "tier", done: touched.tier },
+  ]);
+  // The next step glows: New paper when there is none, else the newest paper still a draft when none is ready.
+  const draft = papers.some((p) => p.status === "ready") ? undefined : papers.find((p) => p.status !== "ready");
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -45,7 +56,7 @@ function Papers() {
     navigate({ to: "/papers/$paperId", params: { paperId: data.id } });
   }
 
-  const add = <Button onClick={() => { setTitle(""); setOpen(true); }}><Plus className="h-4 w-4" />New paper</Button>;
+  const add = <Button className={cn(papers.length === 0 && !open && "glow")} onClick={() => { setTitle(""); setTouched({ board: false, tier: false }); guide.reset(); setOpen(true); }}><Plus className="h-4 w-4" />New paper</Button>;
   return (
     <>
       <PageHeader title="Papers" action={papers.length ? add : undefined} />
@@ -54,7 +65,8 @@ function Papers() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {papers.map((p) => (
-            <Link key={p.id} to="/papers/$paperId" params={{ paperId: p.id }} className="paper block p-5 transition-shadow hover:ring-1 hover:ring-ring">
+            <Link key={p.id} to="/papers/$paperId" params={{ paperId: p.id }} className={cn("paper block p-5 transition-shadow hover:ring-1 hover:ring-ring", p.id === draft?.id && "glow")}>
+              {p.id === draft?.id && <p className="text-xs font-semibold uppercase tracking-wide text-mark">Next: check its answer key</p>}
               <div className="flex items-start justify-between gap-2">
                 <p className="font-display text-xl">{p.title}</p>
                 <Badge variant={p.status === "ready" ? "default" : "secondary"}>{p.status === "ready" ? "Ready" : "Draft"}</Badge>
@@ -70,16 +82,16 @@ function Papers() {
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle className="font-display text-2xl font-medium">New paper</DialogTitle></DialogHeader>
           <form onSubmit={create} className="grid gap-4">
-            <div className="grid gap-1.5"><Label htmlFor="pt">Title</Label><Input id="pt" required placeholder="Physics Paper 1 — June 2024" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
+            <div className="grid gap-1.5"><Label htmlFor="pt">Title</Label><Input id="pt" required placeholder="Physics Paper 1 — June 2024" className={guide.glow("title")} {...guide.track("title")} value={title} onChange={(e) => setTitle(e.target.value)} /></div>
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-1.5"><Label>Exam board</Label>
-                <Select value={board} onValueChange={setBoard}><SelectTrigger><SelectValue /></SelectTrigger>
+                <Select value={board} onValueChange={(v) => { setBoard(v); setTouched((t) => ({ ...t, board: true })); }}><SelectTrigger className={guide.glow("board")} {...guide.track("board")}><SelectValue /></SelectTrigger>
                   <SelectContent>{["AQA", "Edexcel", "OCR"].map((b) => <SelectItem key={b} value={b}>{b}</SelectItem>)}</SelectContent></Select></div>
               <div className="grid gap-1.5"><Label>Tier</Label>
-                <Select value={tier} onValueChange={setTier}><SelectTrigger><SelectValue /></SelectTrigger>
+                <Select value={tier} onValueChange={(v) => { setTier(v); setTouched((t) => ({ ...t, tier: true })); }}><SelectTrigger className={guide.glow("tier")} {...guide.track("tier")}><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="none">Not tiered</SelectItem><SelectItem value="foundation">Foundation</SelectItem><SelectItem value="higher">Higher</SelectItem></SelectContent></Select></div>
             </div>
-            <DialogFooter><Button type="button" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button disabled={busy || !title.trim()}>Create paper</Button></DialogFooter>
+            <DialogFooter><Button type="button" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button className={guide.glow("submit")} disabled={busy || !title.trim()}>Create paper</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>

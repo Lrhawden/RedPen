@@ -29,6 +29,8 @@ export function AnswerKey({ questions, guidance, onSave, onGuidance }: {
   const open = rows.filter((r) => r.queries.length > 0).length;
   const done = rows.filter((r) => r.checked).length;
   const rest = rows.filter((r) => !r.checked && r.queries.length === 0);
+  // The next question to check glows: one that needs a decision first, else the first not yet ticked.
+  const nextId = (rows.find((r) => r.queries.length > 0) ?? rows.find((r) => !r.checked))?.q.id;
 
   return (
     <div>
@@ -66,7 +68,7 @@ export function AnswerKey({ questions, guidance, onSave, onGuidance }: {
           </thead>
           <tbody>
             {rows.map(({ q, checked, queries }) => (
-              <KeyRow key={q.id} q={q} g={guidance.get(q.id)} checked={checked} queries={queries} onSave={(p) => onSave(q, p)} onGuidance={(p) => onGuidance(q, p)} />
+              <KeyRow key={q.id} q={q} g={guidance.get(q.id)} checked={checked} queries={queries} next={q.id === nextId} onSave={(p) => onSave(q, p)} onGuidance={(p) => onGuidance(q, p)} />
             ))}
           </tbody>
         </table>
@@ -75,8 +77,9 @@ export function AnswerKey({ questions, guidance, onSave, onGuidance }: {
   );
 }
 
-function KeyRow({ q, g, checked, queries, onSave, onGuidance }: {
+function KeyRow({ q, g, checked, queries, next, onSave, onGuidance }: {
   q: Question;
+  next: boolean;
   g: Guidance | undefined;
   checked: boolean;
   queries: KeyQuery[];
@@ -105,7 +108,7 @@ function KeyRow({ q, g, checked, queries, onSave, onGuidance }: {
         </td>
         <td className="px-3 pt-2 align-top"><ChipList items={g?.accept ?? []} onChange={(v) => onGuidance({ accept: v })} placeholder="Add a wording…" /></td>
         <td className="px-3 pt-2 align-top"><ChipList items={g?.reject ?? []} onChange={(v) => onGuidance({ reject: v })} placeholder="Add a wording…" tone="reject" /></td>
-        <td className="px-3 pt-3 text-center align-top"><Checkbox checked={checked} aria-label={`Question ${q.number} checked`} onCheckedChange={(v) => onGuidance({ approved: v === true })} /></td>
+        <td className="px-3 pt-3 text-center align-top"><Checkbox className={next ? "glow" : undefined} checked={checked} aria-label={`Question ${q.number} checked`} onCheckedChange={(v) => onGuidance({ approved: v === true })} /></td>
       </tr>
       <tr className={`border-b ${queries.length ? "bg-mark-soft/40" : ""}`}>
         <td colSpan={6} className="px-3 pb-3">

@@ -1,6 +1,6 @@
 import { NextStep } from "@/components/NextStep";
 import { paperNextStep } from "@/lib/next-step";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -28,6 +28,7 @@ import { keyIssue, openQueries } from "@/lib/answer-key";
 import { guidanceQuery, pagesQuery, paperQuery, questionsQuery, regionsQuery, type Guidance, type Question } from "@/lib/data";
 import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
 import { readBreakdown, type Breakdown } from "@/lib/feedback-tailoring";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/papers/$paperId")({
   head: () => ({ meta: [{ title: "Paper — RedPen" }, { name: "description", content: "Check the questions and mark scheme." }, { property: "og:title", content: "Paper — RedPen" }, { property: "og:description", content: "Check the questions and mark scheme." }] }),
@@ -78,6 +79,12 @@ function PaperDetail() {
   const blockers = paper ? readinessIssues(paper.layout_mode, questions, regionCounts) : [];
   const issues = [...blockers, ...[keyIssue(keyOpen)].filter((x): x is string => !!x)];
   const ready = issues.length === 0;
+  // The paper's next step glows (workflow.ts): the answer key until every question is ticked, then the answer
+  // regions if they still stop it being marked ready, then Mark paper ready.
+  const [tab, setTab] = useState("key");
+  const unchecked = questions.length - approved;
+  const paperGlow = !paper || paper.status === "ready" || questions.length === 0 || extracting ? null
+    : keyOpen > 0 || unchecked > 0 ? "key" : blockers.length > 0 ? "regions" : "ready";
   const prevProposing = useRef(proposing);
   useEffect(() => {
     if (prevProposing.current && !proposing) qc.invalidateQueries({ queryKey: ["regions", paperId] });
@@ -205,12 +212,12 @@ function PaperDetail() {
         action={questions.length > 0 ? (
           <div className="flex items-center gap-3">
             <span className="font-display text-2xl">{total} <span className="text-base text-muted-foreground">marks</span></span>
-            {paper.status === "ready" ? <Badge>Ready</Badge> : <Button disabled={!ready} onClick={markReady} title={ready ? undefined : issues.join(". ")}>Mark paper ready</Button>}
+            {paper.status === "ready" ? <Badge>Ready</Badge> : <Button className={cn(paperGlow === "ready" && "glow")} disabled={!ready} onClick={markReady} title={ready ? undefined : issues.join(". ")}>Mark paper ready</Button>}
           </div>
         ) : undefined}
       />
       <JobsPanel paperId={paperId} />
-      {(() => { const step = paperNextStep({ questions: questions.length, extracting, status: paper.status, ready, openQueries: keyOpen, blockers }); return step && <NextStep step={step} />; })()}
+      {(() => { const step = paperNextStep({ questions: questions.length, extracting, status: paper.status, ready, openQueries: keyOpen, blockers, unchecked }); return step && <NextStep step={step} />; })()}
       {paper.stated_total != null && questions.length > 0 && paper.stated_total !== total && (
         <div className="mb-6 flex items-start gap-3 rounded-lg border border-mark bg-mark-soft p-4 text-sm">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-mark" />
@@ -220,11 +227,11 @@ function PaperDetail() {
       {questions.length === 0 ? (
         extracting ? null : <div className="grid gap-4"><PaperUpload paper={paper} /><PaperFiles paper={paper} showReplace={false} /></div>
       ) : (
-        <Tabs defaultValue="key">
+        <Tabs value={tab} onValueChange={setTab}>
           <TabsList className="mb-4">
-            <TabsTrigger value="key">Answer key{keyOpen ? " •" : ""}</TabsTrigger>
+            <TabsTrigger value="key" className={cn(paperGlow === "key" && tab !== "key" && "glow")}>Answer key{keyOpen ? " •" : ""}</TabsTrigger>
             <TabsTrigger value="questions">Questions</TabsTrigger>
-            <TabsTrigger value="regions">Answer regions{paper.layout_mode === "template" && questions.some((q) => !regionCounts.get(q.id)) ? " •" : ""}</TabsTrigger>
+            <TabsTrigger value="regions" className={cn(paperGlow === "regions" && tab !== "regions" && "glow")}>Answer regions{paper.layout_mode === "template" && questions.some((q) => !regionCounts.get(q.id)) ? " •" : ""}</TabsTrigger>
             <TabsTrigger value="grades">Grades</TabsTrigger>
             <TabsTrigger value="files">Files</TabsTrigger>
           </TabsList>

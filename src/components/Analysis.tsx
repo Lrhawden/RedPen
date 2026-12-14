@@ -53,9 +53,9 @@ const csvDownload = async (name: string, text: string) => {
 const heat = (p: number | null) => (p == null ? "bg-muted" : p >= 80 ? "bg-primary/70 text-primary-foreground" : p >= 60 ? "bg-primary/40" : p >= 40 ? "bg-mark-soft" : p >= 20 ? "bg-destructive/25" : "bg-destructive/50");
 
 interface GradePaper { id: string; title: string; total_marks: number; grade_boundaries: Json | null }
-interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; feedbackParts: string[]; paper: GradePaper }
+interface Props { assessmentId: string; title: string; className: string; rigour: string; pilotMode: boolean; students: (AStudent & { id: string })[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; feedbackParts: string[]; paper: GradePaper; /** Feedback is the assessment's next step: the downloads glow. */ glowFeedback?: boolean }
 
-export function Analysis({ assessmentId, feedbackParts, title, className, rigour, pilotMode, students, questions, maxMarks, paper }: Props) {
+export function Analysis({ assessmentId, feedbackParts, title, className, rigour, pilotMode, students, questions, maxMarks, paper, glowFeedback = false }: Props) {
   const { data: answers = [] } = useQuery(assessmentAnswersQuery(assessmentId));
   const [threshold, setThreshold] = useState(40);
   const marked = answers.filter((a) => a.status === "marked" || a.status === "reviewed");
@@ -78,7 +78,7 @@ export function Analysis({ assessmentId, feedbackParts, title, className, rigour
     <div className="grid gap-6">
       {!pilotMode && hasPilot && <PilotReport assessmentId={assessmentId} answers={answers} students={students} questions={questions} />}
       <Grades paper={paper} scale={scale} max={an.max} totals={an.rows.map((r) => ({ name: `${r.student.first_name} ${r.student.last_name}`, got: given.get(r.student.id) ?? 0 }))} />
-      <MarkedPapers assessmentId={assessmentId} feedbackParts={feedbackParts} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} grades={scale} />
+      <MarkedPapers assessmentId={assessmentId} feedbackParts={feedbackParts} title={title} className={className} students={students} questions={questions} maxMarks={maxMarks} fname={fname} grades={scale} glow={glowFeedback} />
       <section className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => csvDownload(`${fname} marks.csv`, marksCsv(students, questions, marked, rigour, scale))}><Download className="h-4 w-4" />Marks (CSV)</Button>
         <Button variant="outline" onClick={() => csvDownload(`${fname} analysis.csv`, analysisCsv(an))}><Download className="h-4 w-4" />Analysis (CSV)</Button>
@@ -169,7 +169,7 @@ function Grades({ paper, scale, max, totals }: { paper: GradePaper; scale: Grade
   );
 }
 
-function MarkedPapers({ assessmentId, feedbackParts, title, className, students, questions, maxMarks, fname, grades }: { assessmentId: string; feedbackParts: string[]; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; fname: string; grades: GradeScale | null }) {
+function MarkedPapers({ assessmentId, feedbackParts, title, className, students, questions, maxMarks, fname, grades, glow }: { glow: boolean; assessmentId: string; feedbackParts: string[]; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; fname: string; grades: GradeScale | null }) {
   // "Concise" is one page per student (concise.ts); "full" is every question with the student's answer.
   const [version, setVersion] = useState("concise");
   const [classAverage, setClassAverage] = useState(true);
@@ -271,7 +271,7 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
     finally { task.end(); }
   }
   return (
-    <section className="grid gap-3 rounded-lg border bg-card p-4">
+    <section className={`grid gap-3 rounded-lg border bg-card p-4${glow ? " glow" : ""}`}>
       <h2 className="text-lg font-medium">Marked papers</h2>
       <RadioGroup value={version} onValueChange={setVersion} className="flex flex-wrap gap-4">
         <div className="flex items-center gap-2"><RadioGroupItem value="concise" id="mp-v-c" /><Label htmlFor="mp-v-c">Concise: one page per student, with marks by topic and three questions to fix</Label></div>

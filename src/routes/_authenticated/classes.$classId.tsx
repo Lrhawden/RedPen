@@ -16,6 +16,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { classQuery, RIGOUR_OPTIONS, studentsQuery, type Student } from "@/lib/data";
 import { formatReadingAge } from "@/lib/reading-age";
 import { studentCodes } from "@/lib/anonymity";
+import { cn } from "@/lib/utils";
+import { useJourney } from "@/hooks/use-journey";
 
 export const Route = createFileRoute("/_authenticated/classes/$classId")({
   head: () => ({ meta: [{ title: "Class — RedPen" }, { name: "description", content: "Students in this class." }, { property: "og:title", content: "Class — RedPen" }, { property: "og:description", content: "Students in this class." }] }),
@@ -33,6 +35,7 @@ function ClassDetail() {
   const { data: cls } = useSuspenseQuery(classQuery(classId));
   const { data: students } = useSuspenseQuery(studentsQuery(classId));
   const codes = studentCodes(students.map((s) => s.id));
+  const journey = useJourney();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [editClass, setEditClass] = useState(false);
@@ -87,13 +90,15 @@ function ClassDetail() {
           </div>
         )}
       </div>
-      {students.length > 0 && <NextStep step={{ image: "print", title: "Set an assessment for this class", body: "Choose a ready paper, then print a personalised paper for every student.", to: "/assessments", action: "Go to assessments" }} />}
+      {students.length > 0 && journey && <NextStep step={journey === "paper" || journey === "answerKey"
+        ? { image: "addTest", title: journey === "paper" ? "Next, add a paper" : "Next, check your paper's answer key", body: journey === "paper" ? "Upload the mark scheme and, ideally, the question paper. Every question is listed for you to check." : "Tick each question as checked and mark the paper ready. Then this class can sit it.", to: "/papers", action: "Go to papers" }
+        : { image: "print", title: "Set an assessment for this class", body: "Choose a ready paper, then print a personalised paper for every student.", to: "/assessments", action: "Go to assessments" }} />}
       {students.length === 0 ? (
         <EmptyState
           image="classList"
           title="No students yet"
           body="Paste a list from your MIS or a spreadsheet, or add students one at a time."
-          action={<div className="flex flex-wrap justify-center gap-2"><Button onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" />Paste or upload a list</Button><Button variant="outline" onClick={() => { setEditing(null); setStudentOpen(true); }}>Add one student</Button></div>}
+          action={<div className="flex flex-wrap justify-center gap-2"><Button className={cn(!importOpen && !studentOpen && "glow")} onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" />Paste or upload a list</Button><Button variant="outline" onClick={() => { setEditing(null); setStudentOpen(true); }}>Add one student</Button></div>}
         />
       ) : (
         <div className="paper overflow-x-auto">
