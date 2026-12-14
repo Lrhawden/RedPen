@@ -112,6 +112,19 @@ describe("fillable PDF", () => {
     expect(names).toEqual(expect.arrayContaining([fieldName(Q1, 900), fieldName(Q2, 900), fieldName(Q3, 900)]));
   });
 
+  it("leaves a graph question's area clear for the pen and gives it a typing box on the answer pages", async () => {
+    const graph = { id: Q3, number: "2", max_marks: 2, question_text: "Plot the points.", type: "graph_diagram" };
+    const bytes = await makeTypedPdf({
+      questionPdf: await paper(1), title: "pH", studentName: "Sam", token: "T".repeat(32), printed: (t) => t,
+      questions: [questions[0]!, graph],
+      regions: [{ question_id: Q1, page_number: 1, x: 0.1, y: 0.1, w: 0.8, h: 0.05 }, { question_id: Q3, page_number: 1, x: 0.2, y: 0.3, w: 0.5, h: 0.4 }],
+    });
+    const names = (await PDFDocument.load(bytes)).getForm().getFields().map((f) => f.getName());
+    expect(names).toContain(fieldName(Q1, 0));
+    expect(names).toContain(fieldName(Q3, 900));
+    expect(names).not.toContain(fieldName(Q3, 0));
+  });
+
   it("says plainly when a returned file lost its boxes", async () => {
     const d = await PDFDocument.create();
     d.addPage();

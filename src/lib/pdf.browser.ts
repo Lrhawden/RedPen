@@ -7,6 +7,11 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export type PdfDoc = Awaited<ReturnType<typeof pdfjs.getDocument>["promise"]>;
 
+/** Opens PDF bytes; a copy is handed to pdf.js, which may take the buffer it is given. */
+export async function openPdfBytes(bytes: ArrayBuffer): Promise<PdfDoc> {
+  return pdfjs.getDocument({ ...PDF_DOCUMENT_OPTIONS, data: new Uint8Array(bytes.slice(0)) }).promise;
+}
+
 export async function openPdf(file: File): Promise<PdfDoc> {
   return pdfjs.getDocument({ ...PDF_DOCUMENT_OPTIONS, data: new Uint8Array(await file.arrayBuffer()) }).promise;
 }

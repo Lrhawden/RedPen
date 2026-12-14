@@ -12,6 +12,8 @@ import { optionName, parseOptions, type McqOption } from "./mcq-options";
 export const MAX_TYPED_CHARS = 8000;
 /** Why a question left empty scored 0 without an AI marker. */
 export const TYPED_BLANK_REASON = "Left blank (typed answers).";
+/** The reading of an answer drawn with a PDF viewer's own pen on a returned fillable PDF; markers mark its picture. */
+export const PDF_DRAWN_NOTE = "[drawn on the paper with the PDF's pen: see the image]";
 
 /** A random link token: 32 URL-safe characters (192 bits). */
 export function newToken(): string {

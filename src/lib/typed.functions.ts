@@ -77,12 +77,12 @@ export const reopenTypedLink = createServerFn({ method: "POST" })
 /** A fillable PDF the teacher uploaded: its answers, read in the browser, handed in for the student it was made for. */
 export const handInTypedPdf = createServerFn({ method: "POST" })
   .middleware([requireAppAdmin])
-  .inputValidator((d: { assessmentId: string; token: string; answers: Record<string, string> }) => z.object({ assessmentId: z.string().uuid(), token, answers }).parse(d))
+  .inputValidator((d: { assessmentId: string; token: string; answers: Record<string, string>; images?: Record<string, { page: number; data: string }[]> }) => z.object({ assessmentId: z.string().uuid(), token, answers, images }).parse(d))
   .handler(async ({ data, context }) => {
     const { data: link } = await context.supabase.from("typed_links").select("id, student_id").eq("assessment_id", data.assessmentId).eq("token", data.token).maybeSingle();
     if (!link) throw new Error("This PDF was made for a different test.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { submitTyped } = await import("./typed.server");
-    const r = await submitTyped(supabaseAdmin, data.token, data.answers, "pdf");
+    const r = await submitTyped(supabaseAdmin, data.token, data.answers, "pdf", {}, data.images ?? {});
     return { studentId: link.student_id, answered: r.answered, questions: r.questions };
   });
