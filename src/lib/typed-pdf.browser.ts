@@ -54,8 +54,9 @@ function frontPage(doc: PDFDocument, font: PDFFont, bold: PDFFont, title: string
     "2. Click in a blue box on the test and type your answer. A box scrolls if you write a lot.",
     "3. For tick-box questions, type the letter or the words of the option you choose.",
     "4. Questions without a blue box are on the answer pages at the end.",
-    "5. When you have finished, save the file. Do not print it to PDF, because that throws your typing away.",
-    "6. Email the saved file back to your teacher.",
+    "5. For a graph or drawing question, draw on the graph with your PDF app's pen or Draw tool (Edge: Draw, Acrobat: Comment then the pencil). Keep your drawing inside the graph or diagram. Type any working for it on the answer pages.",
+    "6. When you have finished, save the file. Do not print it to PDF, because that throws your typing away.",
+    "7. Email the saved file back to your teacher.",
   ]) line(step, 12, font, 8);
   // The token the returned file is matched by: a hidden, read-only field (fields survive Save in every viewer that keeps typing).
   const form = doc.getForm();
@@ -80,7 +81,7 @@ function pdfRect(page: PDFPage, r: { x: number; y: number; w: number; h: number 
   return { x: box.x + r.x * box.width, y: box.y + box.height - (r.y + r.h) * box.height, width: Math.max(12, r.w * box.width), height: Math.max(12, r.h * box.height) };
 }
 
-function answerPages(doc: PDFDocument, font: PDFFont, bold: PDFFont, questions: PdfQuestion[], printed: (text: string) => string) {
+function answerPages(doc: PDFDocument, font: PDFFont, bold: PDFFont, questions: PdfQuestion[], printed: (text: string) => string, drawnOn: Map<string, number>) {
   if (!questions.length) return;
   const width = A4[0] - 2 * MARGIN;
   let page = doc.addPage(A4);
@@ -89,7 +90,9 @@ function answerPages(doc: PDFDocument, font: PDFFont, bold: PDFFont, questions: 
   y -= 36;
   for (const q of questions) {
     const head = `${/^\d/.test(q.number) ? `Question ${q.number}` : q.number} (${q.max_marks} mark${q.max_marks === 1 ? "" : "s"})`;
-    const text = wrap(font, 11, printed(q.question_text), width).slice(0, 14);
+    const at = drawnOn.get(q.id);
+    const lead = at ? `Draw your answer on the graph or diagram on page ${at} of this file with your PDF app's pen. Type any working here.\n` : "";
+    const text = wrap(font, 11, lead + printed(q.question_text), width).slice(0, 14);
     const boxH = q.max_marks >= 4 ? 220 : q.max_marks >= 2 ? 110 : 50;
     const need = 18 + text.length * 14 + boxH + 20;
     if (y - need < MARGIN) { page = doc.addPage(A4); y = A4[1] - MARGIN; }
@@ -121,6 +124,8 @@ export async function makeTypedPdf(o: {
   frontPage(doc, font, bold, o.title, o.studentName, o.token);
 
   const boxed = new Set<string>();
+  // Graph and diagram questions get no box over their area: an opaque box would hide the grid the student draws on.
+  const drawnOn = new Map<string, number>();
   if (o.questionPdf) {
     // Exam-board PDFs are usually encrypted with an empty user password; copying the pages leaves their own forms behind.
     const src = await PDFDocument.load(o.questionPdf, { ignoreEncryption: true, password: "" });
@@ -133,13 +138,17 @@ export async function makeTypedPdf(o: {
       const page = pages[r.page_number - 1];
       const rect = page && pdfRect(page, r);
       if (!page || !rect) continue;
+      if (o.questions.find((q) => q.id === r.question_id)?.type === "graph_diagram") {
+        if (!drawnOn.has(r.question_id)) drawnOn.set(r.question_id, r.page_number + 1);
+        continue;
+      }
       const i = count.get(r.question_id) ?? 0;
       count.set(r.question_id, i + 1);
       addBox(doc, page, fieldName(r.question_id, i), rect);
       boxed.add(r.question_id);
     }
   }
-  answerPages(doc, font, bold, o.questions.filter((q) => !boxed.has(q.id)), o.printed);
+  answerPages(doc, font, bold, o.questions.filter((q) => !boxed.has(q.id)), o.printed, drawnOn);
   doc.getForm().updateFieldAppearances(font);
   return doc.save();
 }
@@ -159,4 +168,64 @@ export async function readTypedPdf(bytes: ArrayBuffer): Promise<{ token: string;
   if (!boxes.length) throw new Error(token ? NO_FIELDS : NO_TOKEN);
   if (!token) throw new Error(NO_TOKEN);
   return { token, answers: answersFromFields(boxes.map((f) => ({ name: f.getName(), value: f.getText() ?? "" }))), boxes: boxes.length };
+}
+
+/** Annotations a PDF viewer's pen, shape and text-box tools make. */
+const DRAWN_SUBTYPES = new Set(["Ink", "Line", "Square", "Circle", "Polygon", "PolyLine", "FreeText", "Stamp"]);
+
+/**
+ * Drawings a student made with their PDF viewer's own pen (Edge's Draw, Acrobat's pencil, Preview's
+ * markup) on a graph or diagram question's area. Such marks are annotations, not form fields, so
+ * readTypedPdf never sees them: here each area with a drawing on it is rendered, annotations and all,
+ * as the answer's picture for the markers. The fillable PDF puts the question paper behind a front
+ * page, so paper page n is PDF page n + 1.
+ */
+export async function readPdfDrawings(bytes: ArrayBuffer, graphRegions: PdfRegion[]): Promise<Record<string, { page: number; data: string }[]>> {
+  if (!graphRegions.length) return {};
+  const { openPdfBytes } = await import("./pdf.browser");
+  const { drawingArea } = await import("./typed-drawing");
+  const doc = await openPdfBytes(bytes);
+  const out: Record<string, { page: number; data: string }[]> = {};
+  try {
+    const byPage = new Map<number, PdfRegion[]>();
+    for (const r of graphRegions) byPage.set(r.page_number, [...(byPage.get(r.page_number) ?? []), r]);
+    for (const [paperPage, regions] of byPage) {
+      const n = paperPage + 1;
+      if (n > doc.numPages) continue;
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const marks = (await page.getAnnotations()).filter((a) => DRAWN_SUBTYPES.has(a.subtype as string) && Array.isArray(a.rect));
+      if (!marks.length) continue;
+      // Each mark's box as fractions of the page as shown.
+      const boxes = marks.map((a) => {
+        const r = a.rect as number[];
+        const [x1, y1] = base.convertToViewportPoint(r[0]!, r[1]!) as [number, number];
+        const [x2, y2] = base.convertToViewportPoint(r[2]!, r[3]!) as [number, number];
+        return { x0: Math.min(x1!, x2!) / base.width, x1: Math.max(x1!, x2!) / base.width, y0: Math.min(y1!, y2!) / base.height, y1: Math.max(y1!, y2!) / base.height };
+      });
+      let canvas: HTMLCanvasElement | null = null;
+      for (const r of regions) {
+        const area = drawingArea(r);
+        const touches = boxes.some((b) => b.x1 > area.x && b.x0 < area.x + area.w && b.y1 > area.y && b.y0 < area.y + area.h);
+        if (!touches) continue;
+        if (!canvas) {
+          const viewport = page.getViewport({ scale: 1800 / base.width });
+          canvas = document.createElement("canvas");
+          canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
+          const g = canvas.getContext("2d")!;
+          g.fillStyle = "#fff"; g.fillRect(0, 0, canvas.width, canvas.height);
+          // ENABLE_FORMS (2) leaves typing boxes off the canvas, so a box from an older PDF never hides the drawing.
+          await page.render({ canvas, canvasContext: g, viewport, annotationMode: 2 }).promise;
+        }
+        const crop = document.createElement("canvas");
+        crop.width = Math.round(area.w * canvas.width); crop.height = Math.round(area.h * canvas.height);
+        crop.getContext("2d")!.drawImage(canvas, area.x * canvas.width, area.y * canvas.height, crop.width, crop.height, 0, 0, crop.width, crop.height);
+        (out[r.question_id] ??= []).push({ page: paperPage, data: crop.toDataURL("image/jpeg", 0.85).replace(/^data:image\/jpeg;base64,/, "") });
+      }
+    }
+  } finally {
+    await doc.cleanup();
+    await doc.loadingTask.destroy();
+  }
+  return out;
 }

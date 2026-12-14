@@ -4,7 +4,7 @@
  * student never signs in. Nothing here loads a student's name, and the mark scheme never leaves the server.
  */
 import { mergeQuestionRegions } from "./regions";
-import { cleanAnswers, typedAnswerRows, typedBlankPass, typedOptions, TOKEN_PATTERN } from "./typed-answers";
+import { PDF_DRAWN_NOTE, cleanAnswers, typedAnswerRows, typedBlankPass, typedOptions, TOKEN_PATTERN } from "./typed-answers";
 import { printedQuestionText } from "./marked-papers-layout";
 import type { Admin } from "./jobs/types";
 import { DRAWINGS_KEY, MAX_IMAGES, cleanDrawings, drawnTranscription, jpegBytes, type Drawings } from "./typed-drawing";
@@ -110,6 +110,9 @@ export async function submitTyped(admin: Admin, token: string, answers: Record<s
   // A drawn answer's reading says what was drawn, then anything typed with it; the markers mark its picture.
   const clean: Record<string, string> = { ...typedText };
   for (const [id, items] of Object.entries(drawn)) clean[id] = drawnTranscription(items, typedText[id] ?? "");
+  // A returned PDF with pen marks on a graph or diagram: its picture comes with it, made at upload.
+  const penDrawn = via === "pdf" ? Object.keys(images).filter((id) => ids.includes(id) && !drawn[id] && (images[id]?.length ?? 0) > 0) : [];
+  for (const id of penDrawn) clean[id] = [PDF_DRAWN_NOTE, typedText[id] ?? ""].filter(Boolean).join("\n");
 
   const { data: existing } = await admin.from("scripts").select("id, source").eq("assessment_id", assessment.id).eq("student_id", link.student_id).maybeSingle();
   if (existing && existing.source !== "typed") throw new Error(SCANNED_ALREADY);
@@ -132,7 +135,7 @@ export async function submitTyped(admin: Admin, token: string, answers: Record<s
   if (ansErr) throw new Error("Couldn't hand in your answers. Please try again.");
   const blanks = (rows ?? []).filter((r) => r.reading_status === "blank_auto").map((r) => typedBlankPass(link.teacher_id, r.id));
   if (blanks.length) await admin.from("passes").insert(blanks);
-  await saveDrawnImages(admin, link.teacher_id, scriptId, Object.keys(drawn), images);
+  await saveDrawnImages(admin, link.teacher_id, scriptId, [...Object.keys(drawn), ...penDrawn], images);
   await admin.from("typed_links").update({ draft: { ...typedText, [DRAWINGS_KEY]: drawn }, submitted_at: now, submitted_via: via, script_id: scriptId, updated_at: now }).eq("id", link.id);
   await admin.from("ai_jobs").insert({ teacher_id: link.teacher_id, script_id: scriptId, paper_id: assessment.paper_id, kind: "mark_script", payload: {} });
   await queueBreakdown(admin, link.teacher_id, assessment.id);

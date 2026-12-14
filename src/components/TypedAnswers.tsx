@@ -13,6 +13,7 @@ import { linkEmail, linkState, pdfEmail, type LinkState } from "@/lib/typed-answ
 import { printedQuestionText } from "@/lib/marked-papers-layout";
 import { optionName, parseOptions } from "@/lib/mcq-options";
 import { startTabWork } from "@/lib/tab-work";
+import { mergeQuestionRegions } from "@/lib/regions";
 
 /**
  * The Scans tab's "Typed answers": for a student who struggles to write, a link to type the test on a
@@ -101,14 +102,19 @@ export function TypedAnswers({ assessmentId, title, paper, students, questions, 
     const list = [...files];
     const task = startTabWork(`typed-pdf:${assessmentId}`, "Handing in typed PDFs", `${list.length} file${list.length === 1 ? "" : "s"}`);
     setBusy("upload");
-    const { readTypedPdf } = await import("@/lib/typed-pdf.browser");
+    const { readTypedPdf, readPdfDrawings } = await import("@/lib/typed-pdf.browser");
+    // Graph and diagram answers drawn with the PDF viewer's own pen are kept as pictures.
+    const graphIds = new Set(questions.filter((q) => q.type === "graph_diagram").map((q) => q.id));
+    const graphRegions = paper.question_pdf_path && paper.layout_mode === "template" ? mergeQuestionRegions(regions.filter((r) => graphIds.has(r.question_id))) : [];
     let ok = 0;
     try {
       for (const [i, f] of list.entries()) {
         task.report(`${i + 1} of ${list.length}`, i, list.length);
         try {
-          const read = await readTypedPdf(await f.arrayBuffer());
-          const r = await handIn({ data: { assessmentId, token: read.token, answers: read.answers } });
+          const bytes = await f.arrayBuffer();
+          const read = await readTypedPdf(bytes);
+          const images = await readPdfDrawings(bytes, graphRegions).catch(() => ({}));
+          const r = await handIn({ data: { assessmentId, token: read.token, answers: read.answers, images } });
           const s = students.find((x) => x.id === r.studentId);
           ok++;
           toast.success(`${s ? name(s) : f.name}: ${r.answered} of ${r.questions} answered, now marking`);
