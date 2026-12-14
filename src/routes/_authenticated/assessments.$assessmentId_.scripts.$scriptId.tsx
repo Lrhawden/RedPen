@@ -47,7 +47,7 @@ export const Route = createFileRoute("/_authenticated/assessments/$assessmentId_
   component: ReviewPage,
 });
 
-const READING: Record<string, string> = { agree: "Both readers agree", single: "1 reader", unclear: "Unclear bits", differ: "Readers disagree", illegible: "Hard to read", not_found: "Answer not found", blank_auto: "auto: blank", teacher: "Corrected by you", pending: "Not read yet" };
+const READING: Record<string, string> = { agree: "Both readers agree", single: "1 reader", unclear: "Unclear bits", differ: "Readers disagree", illegible: "Hard to read", not_found: "Answer not found", blank_auto: "auto: blank", teacher: "Corrected by you", typed: "Typed by the student", pending: "Not read yet" };
 const AGREEMENT: Record<string, string> = { unanimous: "All agreed", majority: "2 of 3 agreed", refereed: "Refereed", single: "1 marker" };
 const VERDICT: Record<string, string> = { correct: "Correct", partial: "Partly correct", incorrect: "Incorrect", unattempted: "Not attempted", unsure: "Unsure" };
 const verdictClass = (v: string | null) => v === "correct" ? "bg-primary/10 text-primary" : v === "incorrect" || v === "unattempted" ? "bg-destructive/10 text-destructive" : "bg-mark-soft text-foreground";

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { EmptyState, PageHeader } from "@/components/AppShell";
 import { Printables } from "@/components/Printables";
 import { ScanUpload } from "@/components/ScanUpload";
+import { TypedAnswers } from "@/components/TypedAnswers";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
 import { REPROCESS_BODY, REPROCESS_TITLE, canReprocess, resumeMustReprocess } from "@/lib/batch-reprocess";
 import { SplitCheck } from "@/components/SplitCheck";
@@ -177,6 +178,7 @@ function AssessmentPage() {
         </TabsList>
         <TabsContent value="scans" className="grid gap-6">
           <Printables assessmentId={a.id} title={a.title || paper.title} className={a.classes.name} paper={paper} students={students} questions={questions} pages={paperPages} />
+          <TypedAnswers assessmentId={a.id} title={a.title || paper.title} paper={paper} students={students} questions={questions} regions={regions} />
           <section className="grid gap-3">
             <h2 className="text-lg font-medium">Upload scans</h2>
             {emailed.map((b) => <NewScanBanner key={b.id} onProcess={() => process(b)} />)}

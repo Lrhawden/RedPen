@@ -1154,6 +1154,7 @@ export type Database = {
           needs_review_count: number
           reviewed_at: string | null
           run_started_at: string
+          source: string
           status: string | null
           student_id: string | null
           teacher_id: string
@@ -1171,6 +1172,7 @@ export type Database = {
           needs_review_count?: number
           reviewed_at?: string | null
           run_started_at?: string
+          source?: string
           status?: string | null
           student_id?: string | null
           teacher_id: string
@@ -1188,6 +1190,7 @@ export type Database = {
           needs_review_count?: number
           reviewed_at?: string | null
           run_started_at?: string
+          source?: string
           status?: string | null
           student_id?: string | null
           teacher_id?: string
@@ -1336,6 +1339,73 @@ export type Database = {
           teacher_id?: string
         }
         Relationships: []
+      }
+      typed_links: {
+        Row: {
+          assessment_id: string
+          created_at: string
+          draft: Json
+          id: string
+          opened_at: string | null
+          script_id: string | null
+          student_id: string
+          submitted_at: string | null
+          submitted_via: string | null
+          teacher_id: string
+          token: string
+          updated_at: string
+        }
+        Insert: {
+          assessment_id: string
+          created_at?: string
+          draft?: Json
+          id?: string
+          opened_at?: string | null
+          script_id?: string | null
+          student_id: string
+          submitted_at?: string | null
+          submitted_via?: string | null
+          teacher_id?: string
+          token: string
+          updated_at?: string
+        }
+        Update: {
+          assessment_id?: string
+          created_at?: string
+          draft?: Json
+          id?: string
+          opened_at?: string | null
+          script_id?: string | null
+          student_id?: string
+          submitted_at?: string | null
+          submitted_via?: string | null
+          teacher_id?: string
+          token?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "typed_links_assessment_id_fkey"
+            columns: ["assessment_id"]
+            isOneToOne: false
+            referencedRelation: "assessments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "typed_links_script_id_fkey"
+            columns: ["script_id"]
+            isOneToOne: false
+            referencedRelation: "scripts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "typed_links_student_id_fkey"
+            columns: ["student_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       user_roles: {
         Row: {

@@ -56,7 +56,7 @@ function byOptions(question: McqQuestion, transcription: string): McqDecision | 
 }
 
 export function autoMcq(question: McqQuestion, answer: { transcription: string; reading_status: string }): McqDecision {
-  if (question.type !== "multiple_choice" || !["agree", "single", "teacher"].includes(answer.reading_status)) return { kind: "ai" };
+  if (question.type !== "multiple_choice" || !["agree", "single", "teacher", "typed"].includes(answer.reading_status)) return { kind: "ai" };
   const known = byOptions(question, answer.transcription);
   if (known) return known;
   const correct = singleCorrectOption(question.mark_scheme);
