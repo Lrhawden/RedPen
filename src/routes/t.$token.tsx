@@ -10,7 +10,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { handInTypedAnswers, loadTypedTest, saveTypedAnswers } from "@/lib/typed.functions";
 import { chosenFromText, chosenText } from "@/lib/typed-answers";
-import type { TypedQuestion } from "@/lib/typed.server";
+import type { TypedQuestion, DrawnImage } from "@/lib/typed.server";
+import { DrawingPad, DrawToolbar, type DrawTool } from "@/components/DrawingPad";
+import { drawingArea, drawsAnswer, type DrawItem, type Drawings } from "@/lib/typed-drawing";
+import { drawStyle } from "@/lib/typed-drawing-style";
 
 /**
  * The page a student opens from their typed-answers link: the test's pages with each answer box
@@ -37,6 +40,8 @@ function TypedTestPage() {
 
   const backupKey = `redpen-typed:${token}`;
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [drawings, setDrawings] = useState<Drawings>({});
+  const [tool, setTool] = useState<DrawTool>("cross");
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<Save>("saved");
   const [open, setOpen] = useState<string | null>(null);
@@ -48,13 +53,17 @@ function TypedTestPage() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef(answers);
   latest.current = answers;
+  const latestDrawings = useRef(drawings);
+  latestDrawings.current = drawings;
 
   // What the server holds, with anything typed here that never reached it (kept in the browser as a backup).
   useEffect(() => {
     if (!test || ready) return;
-    let backup: Record<string, string> = {};
-    try { backup = JSON.parse(localStorage.getItem(backupKey) ?? "{}") as Record<string, string>; } catch { /* none */ }
-    setAnswers({ ...test.draft, ...(test.handedIn ? {} : backup) });
+    let backup: { a?: Record<string, string>; d?: Drawings } = {};
+    try { backup = JSON.parse(localStorage.getItem(backupKey) ?? "{}") as typeof backup; } catch { /* none */ }
+    if (test.handedIn) backup = {};
+    setAnswers({ ...test.draft, ...(backup.a ?? {}) });
+    setDrawings({ ...test.drawings, ...(backup.d ?? {}) });
     setReady(true);
     // Questions without a box on a page can only be answered in the list.
     if (!test.pages.length) setView("list");
@@ -64,7 +73,7 @@ function TypedTestPage() {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     setStatus("saving");
     try {
-      await save({ data: { token, answers: latest.current } });
+      await save({ data: { token, answers: latest.current, drawings: latestDrawings.current } });
       setStatus("saved");
       try { localStorage.removeItem(backupKey); } catch { /* ignore */ }
     } catch {
@@ -72,15 +81,21 @@ function TypedTestPage() {
     }
   }, [save, token, backupKey]);
 
-  const setAnswer = (id: string, text: string) => {
-    setAnswers((a) => {
-      const next = { ...a, [id]: text };
-      try { localStorage.setItem(backupKey, JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
-    });
+  const changed = () => {
+    try { localStorage.setItem(backupKey, JSON.stringify({ a: latest.current, d: latestDrawings.current })); } catch { /* ignore */ }
     setStatus("unsaved");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+  };
+  const setAnswer = (id: string, text: string) => {
+    latest.current = { ...latest.current, [id]: text };
+    setAnswers(latest.current);
+    changed();
+  };
+  const setDrawing = (id: string, items: DrawItem[]) => {
+    latestDrawings.current = { ...latestDrawings.current, [id]: items };
+    setDrawings(latestDrawings.current);
+    changed();
   };
 
   useEffect(() => {
@@ -90,7 +105,9 @@ function TypedTestPage() {
   }, [status]);
 
   const questions = test?.questions ?? [];
-  const answered = useMemo(() => questions.filter((q) => (answers[q.id] ?? "").trim()).length, [questions, answers]);
+  const answered = useMemo(() => questions.filter((q) => (answers[q.id] ?? "").trim() || (drawings[q.id]?.length ?? 0) > 0).length, [questions, answers, drawings]);
+  const pageOf = (n: number) => test?.pages.find((p) => p.page_number === n);
+  const aspectOf = (n: number) => { const p = pageOf(n); return p?.width && p.height ? p.height / p.width : 297 / 210; };
   const unboxed = questions.filter((q) => !q.regions.length);
   const order = questions.map((q) => q.id);
   const current = questions.find((q) => q.id === open) ?? null;
@@ -101,7 +118,21 @@ function TypedTestPage() {
     setHandInError(null);
     try {
       if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-      const r = await handIn({ data: { token, answers: latest.current } });
+      // Each drawn answer's picture is made here, from the page the student drew on.
+      const images: Record<string, DrawnImage[]> = {};
+      const drawn = questions.filter((q) => drawsAnswer(q) && (latestDrawings.current[q.id]?.length ?? 0) > 0);
+      if (drawn.length) {
+        const { drawnImage } = await import("@/lib/typed-drawing.browser");
+        for (const q of drawn) {
+          const items = latestDrawings.current[q.id]!;
+          images[q.id] = [];
+          for (const r of q.regions) {
+            if (!items.some((i) => i.page === r.page_number)) continue;
+            images[q.id]!.push({ page: r.page_number, data: await drawnImage(pageOf(r.page_number)?.url ?? null, aspectOf(r.page_number), r.page_number, drawingArea(r), items) });
+          }
+        }
+      }
+      const r = await handIn({ data: { token, answers: latest.current, drawings: latestDrawings.current, images } });
       try { localStorage.removeItem(backupKey); } catch { /* ignore */ }
       setDone(r);
     } catch (e) {
@@ -154,14 +185,17 @@ function TypedTestPage() {
             {test.pages.map((p) => (
               <section key={p.page_number} aria-label={`Page ${p.page_number}`} className="relative overflow-hidden rounded-md border bg-white shadow-sm">
                 {p.url ? <img src={p.url} alt={`Page ${p.page_number} of the test`} className="block w-full select-none" draggable={false} /> : <div className="p-8 text-muted-foreground">This page couldn't be loaded. Use the List view.</div>}
+                <PageDrawings drawings={drawings} page={p.page_number} aspect={aspectOf(p.page_number)} />
                 {questions.flatMap((q) => q.regions.filter((r) => r.page_number === p.page_number).map((r, i) => {
+                  const draws = drawsAnswer(q);
+                  const drawnHere = draws && (drawings[q.id] ?? []).length > 0;
                   const text = (answers[q.id] ?? "").trim();
                   return (
                     <button key={`${q.id}-${i}`} type="button" onClick={() => setOpen(q.id)}
-                      aria-label={`${label(q.number)}: ${text ? "answered, tap to change" : "tap to answer"}`}
-                      className={`absolute overflow-hidden rounded-sm border-2 p-1 text-left text-xs leading-tight transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-primary/40 sm:text-sm ${text ? "border-primary bg-primary/10 text-foreground" : "border-dashed border-sky-500 bg-sky-400/15 text-sky-900 hover:bg-sky-400/25"}`}
+                      aria-label={`${label(q.number)}: ${text || drawnHere ? "answered, tap to change" : draws ? "tap to draw your answer" : "tap to answer"}`}
+                      className={`absolute overflow-hidden rounded-sm border-2 p-1 text-left text-xs leading-tight transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-primary/40 sm:text-sm ${drawnHere ? "border-primary bg-transparent" : text ? "border-primary bg-primary/10 text-foreground" : "border-dashed border-sky-500 bg-sky-400/15 text-sky-900 hover:bg-sky-400/25"}`}
                       style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}>
-                      {text ? <span className="whitespace-pre-wrap">{shown(q, text)}</span> : <span className="font-medium">Tap to answer {q.number}</span>}
+                      {drawnHere ? null : text ? <span className="whitespace-pre-wrap">{shown(q, text)}</span> : <span className="font-medium">{draws ? `Tap to draw ${q.number}` : `Tap to answer ${q.number}`}</span>}
                     </button>
                   );
                 }))}
@@ -170,13 +204,13 @@ function TypedTestPage() {
             {unboxed.length > 0 && (
               <section className="grid gap-4">
                 <h2 className="text-lg font-medium">More questions</h2>
-                {unboxed.map((q) => <ListItem key={q.id} q={q} value={answers[q.id] ?? ""} onChange={(t) => setAnswer(q.id, t)} onBlur={() => void flush()} />)}
+                {unboxed.map((q) => <ListItem key={q.id} q={q} value={answers[q.id] ?? ""} drawn={(drawings[q.id] ?? []).length} onDraw={() => setOpen(q.id)} onChange={(t) => setAnswer(q.id, t)} onBlur={() => void flush()} />)}
               </section>
             )}
           </>
         ) : (
           <section className="grid gap-4">
-            {questions.map((q) => <ListItem key={q.id} q={q} value={answers[q.id] ?? ""} onChange={(t) => setAnswer(q.id, t)} onBlur={() => void flush()} />)}
+            {questions.map((q) => <ListItem key={q.id} q={q} value={answers[q.id] ?? ""} drawn={(drawings[q.id] ?? []).length} onDraw={() => setOpen(q.id)} onChange={(t) => setAnswer(q.id, t)} onBlur={() => void flush()} />)}
           </section>
         )}
       </main>
@@ -191,12 +225,27 @@ function TypedTestPage() {
 
       <Dialog open={!!current} onOpenChange={(o) => { if (!o) { setOpen(null); void flush(); } }}>
         {current && (
-          <DialogContent className="max-w-2xl">
+          <DialogContent className={drawsAnswer(current) ? "max-h-[95dvh] max-w-4xl overflow-y-auto" : "max-w-2xl"}>
             <DialogHeader>
               <DialogTitle>{label(current.number)} <span className="font-normal text-muted-foreground">({marks(current.max_marks)})</span></DialogTitle>
-              <DialogDescription>{current.options.length ? "Choose your answer." : "Type your answer. Press Done when you've finished."}</DialogDescription>
+              <DialogDescription>{drawsAnswer(current) ? "Draw your answer on the paper. Press Done when you've finished." : current.options.length ? "Choose your answer." : "Type your answer. Press Done when you've finished."}</DialogDescription>
             </DialogHeader>
-            <AnswerInput q={current} value={answers[current.id] ?? ""} onChange={(t) => setAnswer(current.id, t)} autoFocus />
+            {drawsAnswer(current) ? (
+              <div className="grid gap-3">
+                <DrawToolbar tool={tool} onTool={setTool} canUndo={(drawings[current.id] ?? []).length > 0}
+                  onUndo={() => setDrawing(current.id, (drawings[current.id] ?? []).slice(0, -1))} onClear={() => setDrawing(current.id, [])} />
+                {current.regions.map((r, i) => (
+                  <DrawingPad key={i} url={pageOf(r.page_number)?.url ?? null} page={r.page_number} aspect={aspectOf(r.page_number)} area={drawingArea(r)} tool={tool}
+                    items={drawings[current.id] ?? []} onAdd={(it) => setDrawing(current.id, [...(drawings[current.id] ?? []), it])} />
+                ))}
+                <label className="grid gap-1 text-sm">
+                  <span className="text-muted-foreground">Anything you want to add in words (optional)</span>
+                  <Textarea value={answers[current.id] ?? ""} onChange={(e) => setAnswer(current.id, e.target.value)} rows={2} className="text-base" />
+                </label>
+              </div>
+            ) : (
+              <AnswerInput q={current} value={answers[current.id] ?? ""} onChange={(t) => setAnswer(current.id, t)} autoFocus />
+            )}
             <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
               <div className="flex gap-1">
                 <Button variant="outline" size="sm" onClick={() => step(-1)} disabled={order.indexOf(current.id) === 0}><ChevronLeft className="h-4 w-4" aria-hidden />Previous</Button>
@@ -256,14 +305,34 @@ function AnswerInput({ q, value, onChange, autoFocus }: { q: TypedQuestion; valu
   return <Textarea value={value} onChange={(e) => onChange(e.target.value)} rows={rows} autoFocus={autoFocus} spellCheck autoCapitalize="sentences" aria-label={`Your answer to ${label(q.number)}`} className="text-lg leading-relaxed" placeholder="Type your answer here" />;
 }
 
-function ListItem({ q, value, onChange, onBlur }: { q: TypedQuestion; value: string; onChange: (t: string) => void; onBlur: () => void }) {
+function ListItem({ q, value, drawn, onDraw, onChange, onBlur }: { q: TypedQuestion; value: string; drawn: number; onDraw: () => void; onChange: (t: string) => void; onBlur: () => void }) {
   return (
     <div className="grid gap-2 rounded-md border bg-background p-4" onBlur={onBlur}>
       <h3 className="font-medium">{label(q.number)} <span className="font-normal text-muted-foreground">({marks(q.max_marks)})</span></h3>
       {q.text && <p className="whitespace-pre-wrap text-sm">{q.text}</p>}
       {q.regions.length > 0 && <p className="text-xs text-muted-foreground">Any diagram or table for this question is on the test pages.</p>}
-      <AnswerInput q={q} value={value} onChange={onChange} />
+      {drawsAnswer(q)
+        ? <Button type="button" variant={drawn ? "outline" : "default"} className="w-fit" onClick={onDraw}>{drawn ? "Change your drawing" : "Draw your answer"}</Button>
+        : <AnswerInput q={q} value={value} onChange={onChange} />}
     </div>
+  );
+}
+
+/** The student's drawings over a whole page in the Test pages view. */
+function PageDrawings({ drawings, page, aspect }: { drawings: Drawings; page: number; aspect: number }) {
+  const items = Object.values(drawings).flat().filter((i) => i.page === page);
+  if (!items.length) return null;
+  // Drawn in a box 1000 wide, as tall as the page, so it scales with the image.
+  const W = 1000, H = 1000 * aspect, s = drawStyle(W * 0.6);
+  const px = (x: number, y: number) => `${x * W},${y * H}`;
+  return (
+    <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
+      {items.map((it, i) => it.kind === "cross"
+        ? <path key={i} d={`M${it.x * W - s.cross},${it.y * H - s.cross}L${it.x * W + s.cross},${it.y * H + s.cross}M${it.x * W - s.cross},${it.y * H + s.cross}L${it.x * W + s.cross},${it.y * H - s.cross}`} stroke={s.colour} strokeWidth={s.line} strokeLinecap="round" />
+        : it.kind === "line"
+          ? <polyline key={i} points={it.points.map((p) => px(p[0], p[1])).join(" ")} fill="none" stroke={s.colour} strokeWidth={s.line} strokeLinecap="round" strokeLinejoin="round" />
+          : <text key={i} x={it.x * W + s.cross * 0.8} y={it.y * H + s.font * 0.35} fontSize={s.font} fill={s.colour} fontFamily="Arial, Helvetica, sans-serif">{it.text}</text>)}
+    </svg>
   );
 }
 
