@@ -48,8 +48,8 @@ export function questionDepth(q: DepthQuestion): Depth {
   return isOneMarkShort(q) && isFixedShortAnswer(q.mark_scheme) ? "simple" : "ordinary";
 }
 
-/** A reading one reader was sure of, both readers agreed on, or the teacher checked. */
-const CLEAN_READINGS = new Set(["agree", "single", "teacher"]);
+/** A reading one reader was sure of, both readers agreed on, the teacher checked, or the student typed. */
+const CLEAN_READINGS = new Set(["agree", "single", "teacher", "typed"]);
 
 /**
  * The depth an answer is marked at. A simple question stays simple only while its reading is clean:

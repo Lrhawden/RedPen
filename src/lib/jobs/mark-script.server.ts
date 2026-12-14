@@ -17,6 +17,7 @@ import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
 import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict, marksDiffer } from "../resolveMarks";
 import { image } from "./read-page.server";
+import { TYPED_BLANK_REASON } from "../typed-answers";
 import { examinerNotesFor } from "../examiner-notes";
 import { DIFFERS_REASON, marksDifferALot, NOT_READ_REASON } from "../teacher-marks";
 import type { Admin, JobContext } from "./types";
@@ -242,7 +243,7 @@ export async function markScript({ admin, job }: JobContext) {
   for (const q of qs) {
     const a = c.ans.get(q.id)!;
     if (a.reading_status === "blank_auto") {
-      const reason = "No new ink compared with the blank paper.";
+      const reason = a.reason === TYPED_BLANK_REASON ? a.reason : "No new ink compared with the blank paper.";
       await admin.from("answers").update({ marks: 0, exam_marks: 0, verdict: "unattempted", reason, agreement: "single", review_reasons: [], needs_review: false, calc_check: "na" }).eq("id", a.id);
       ruleRows.push({ teacher_id: c.teacherId, job_id: job.id, answer_id: a.id, pass_type: "mark", role: "Rule", model: "rule", marks: 0, exam_marks: 0, verdict: "unattempted", reason });
       continue;
