@@ -115,3 +115,58 @@ export const applyMarkToAnswers = createServerFn({ method: "POST" })
     }
     return { updated: updated.length, scripts: scriptIds.length, guidanceSaved };
   });
+
+/**
+ * "I'm happy": accepts the flagged answers the teacher was shown, keeping the AI's mark and reading exactly as they
+ * are. The AI's mark is recorded as the teacher's, which clears each flag, and each script's totals and flag count are
+ * worked out again, so the assessment moves on to Give feedback. An answer the AI gave no mark is left flagged.
+ * With `undo`, the same answers lose that recorded mark again and are flagged as before (the toast's Undo).
+ */
+export const acceptFlaggedAnswers = createServerFn({ method: "POST" })
+  .middleware([requireAppAdmin])
+  .inputValidator((d: { assessmentId: string; answerIds: string[]; undo?: boolean }) =>
+    z.object({ assessmentId: z.string().uuid(), answerIds: z.array(z.string().uuid()).max(5000), undo: z.boolean().optional() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const db = context.supabase;
+    const touched = new Set<string>();
+    let accepted = 0;
+    let skipped = 0;
+    const acceptedIds: string[] = [];
+    const { acceptPlan } = await import("./accept-flagged");
+    for (let i = 0; i < data.answerIds.length; i += 200) {
+      const ids = data.answerIds.slice(i, i + 200);
+      // Only this assessment's flagged answers: on accept, those the teacher has not settled; on undo, those accepted.
+      let q = db.from("answers").select("id, marks, script_id, scripts!inner(assessment_id)")
+        .in("id", ids).eq("scripts.assessment_id", data.assessmentId).eq("needs_review", true);
+      q = data.undo ? q.not("teacher_marks", "is", null).is("teacher_marks_status", null) : q.is("teacher_marks", null);
+      const { data: rows, error } = await q;
+      if (error) throw new Error("Couldn't read the flagged answers");
+      if (data.undo) {
+        if (!rows?.length) continue;
+        const { data: done, error: e } = await db.from("answers").update({ teacher_marks: null }).in("id", rows.map((r) => r.id)).select("id, script_id");
+        if (e) throw new Error("Couldn't undo");
+        for (const r of done ?? []) { touched.add(r.script_id); acceptedIds.push(r.id); }
+        accepted += done?.length ?? 0;
+        continue;
+      }
+      const plan = acceptPlan(rows ?? []);
+      skipped += plan.skipped.length;
+      for (const [marks, markIds] of plan.byMark) {
+        const { data: done, error: e } = await db.from("answers").update({ teacher_marks: marks }).in("id", markIds).is("teacher_marks", null).select("id, script_id");
+        if (e) throw new Error("Couldn't accept the answers");
+        for (const r of done ?? []) { touched.add(r.script_id); acceptedIds.push(r.id); }
+        accepted += done?.length ?? 0;
+      }
+    }
+    const { scriptTotals } = await import("./resolveMarks");
+    const scriptIds = [...touched];
+    if (scriptIds.length) {
+      const { data: scripts } = await db.from("scripts").select("id, assessments(classes(rigour))").in("id", scriptIds);
+      for (const s of scripts ?? []) {
+        const rigour = (s.assessments as unknown as { classes: { rigour: string } | null } | null)?.classes?.rigour ?? "standard";
+        const { data: ans } = await db.from("answers").select("marks, exam_marks, teacher_marks, teacher_marks_status, needs_review").eq("script_id", s.id);
+        await db.from("scripts").update(scriptTotals(ans ?? [], rigour)).eq("id", s.id);
+      }
+    }
+    return { accepted, acceptedIds, skipped, scripts: scriptIds.length };
+  });

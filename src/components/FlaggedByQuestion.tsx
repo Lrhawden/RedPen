@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowRight, Loader2 } from "lucide-react";
+import { ArrowRight, Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,7 +12,7 @@ import { SimilarAnswers } from "@/components/SimilarAnswers";
 import { supabase } from "@/integrations/supabase/client";
 import { groupByWording } from "@/lib/answer-similarity";
 import { fetchAllPages } from "@/lib/query-pagination";
-import { applyMarkToAnswers } from "@/lib/similar-answers.functions";
+import { acceptFlaggedAnswers, applyMarkToAnswers } from "@/lib/similar-answers.functions";
 import type { Question, Student } from "@/lib/data";
 import { ALL_FILTER, LEVEL_LABEL, TYPE_LABEL, compareTriage, passes, triage, triageGroup, type Level, type ReviewFilter, type ReviewSort, type ReviewType, type Triage } from "@/lib/review-triage";
 
@@ -93,6 +93,13 @@ export function FlaggedByQuestion({ assessmentId, questions, students, returning
     remember(g);
     void navigate({ to: "/assessments/$assessmentId/scripts/$scriptId", params: { assessmentId, scriptId }, search: { q: q.number, from: "flagged" } });
   };
+  /** Everything the teacher's checks touch, fetched again so the list, the totals and the step bar all move on. */
+  const refresh = (scriptIds: string[]) => {
+    qc.invalidateQueries({ queryKey: ["flagged_answers", assessmentId] });
+    qc.invalidateQueries({ queryKey: ["scripts", assessmentId] });
+    qc.invalidateQueries({ queryKey: ["assessment_answers", assessmentId] });
+    for (const id of new Set(scriptIds)) qc.invalidateQueries({ queryKey: ["script_review", id] });
+  };
   const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown student"; };
   if (!flagged.length) return null;
   const decisions = groups.length;
@@ -150,6 +157,7 @@ export function FlaggedByQuestion({ assessmentId, questions, students, returning
         <img src={ILLUSTRATIONS.review} alt="" className="hidden h-20 w-20 shrink-0 object-contain sm:block" />
         <p className="text-sm text-muted-foreground">Answers that say the same thing are grouped: one mark settles the whole group. Go to a question to see the student's handwriting on their script, then come back here. Severity is how many marks could change; uncertainty is how sure the app is of the mark. Routine checks (extended answers, diagrams) are usually fine.</p>
       </div>
+      <AcceptAll assessmentId={assessmentId} answers={shown.flatMap((x) => x.group)} filtered={shown.length < groups.length} disabled={!!busy} onDone={(ids) => refresh(ids)} scriptOf={(id) => flagged.find((a) => a.id === id)?.script_id} />
       <label className="mt-2 flex items-center gap-2 text-sm"><Checkbox checked={saveGuidance} onCheckedChange={(v) => setSaveGuidance(v === true)} />Save each decision to the mark scheme guidance, so future marking agrees</label>
       <div className="mt-3 grid gap-2 rounded-md border p-3 text-sm">
         <ChipRow label="Type" options={(["reading", "marking", "routine"] as ReviewType[]).map((x) => [x, `${TYPE_LABEL[x]} (${count((t) => t.types.includes(x))})`])} value={filter.types} onChange={(types) => setFilter({ ...filter, types })} />
@@ -182,6 +190,66 @@ export function FlaggedByQuestion({ assessmentId, questions, students, returning
         {!shown.length && <p className="text-sm text-muted-foreground">Nothing matches these filters.</p>}
       </div>
     </details>
+  );
+}
+
+/**
+ * "I'm happy": accepts every answer in the list as the AI marked and read it, so they all clear and the assessment
+ * moves on to Give feedback. It takes two clicks: the first turns the button into "Click again to accept", which goes
+ * back by itself after a few seconds, so a stray click accepts nothing. The toast that follows has Undo.
+ */
+function AcceptAll({ assessmentId, answers, filtered, disabled, onDone, scriptOf }: { assessmentId: string; answers: Flagged[]; filtered: boolean; disabled: boolean; onDone: (scriptIds: string[]) => void; scriptOf: (answerId: string) => string | undefined }) {
+  const accept = useServerFn(acceptFlaggedAnswers);
+  const [armed, setArmed] = useState(false);
+  const [working, setWorking] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 5000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  const markable = answers.filter((a) => a.marks != null).length;
+  const unmarked = answers.length - markable;
+  if (!answers.length) return null;
+  const n = (k: number) => `${k} answer${k === 1 ? "" : "s"}`;
+
+  async function run() {
+    setArmed(false);
+    setWorking(true);
+    try {
+      const ids = answers.map((a) => a.id);
+      const r = await accept({ data: { assessmentId, answerIds: ids } });
+      onDone(ids.map(scriptOf).filter((x): x is string => !!x));
+      const left = r.skipped ? ` ${n(r.skipped)} the AI gave no mark ${r.skipped === 1 ? "is" : "are"} still flagged for you.` : "";
+      toast.success(`Accepted ${n(r.accepted)} as the AI marked ${r.accepted === 1 ? "it" : "them"}.${left}`, {
+        duration: 10000,
+        action: r.acceptedIds.length ? {
+          label: "Undo",
+          onClick: () => void accept({ data: { assessmentId, answerIds: r.acceptedIds, undo: true } })
+            .then(() => { onDone(r.acceptedIds.map(scriptOf).filter((x): x is string => !!x)); toast.success("Undone: those answers are flagged again."); })
+            .catch(() => toast.error("Couldn't undo.")),
+        } : undefined,
+      });
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't accept the answers."); }
+    finally { setWorking(false); }
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-dashed p-3 text-sm">
+      <div className="grid gap-0.5">
+        <span className="font-medium">Happy with the rest?</span>
+        <span className="text-xs text-muted-foreground">
+          Accept {filtered ? `the ${n(answers.length)} shown` : `all ${n(answers.length)}`} with the AI's mark and reading as they are, and they all clear.
+          {unmarked > 0 && ` ${n(unmarked)} the AI gave no mark will stay for you to check.`}
+        </span>
+      </div>
+      <div className="ml-auto flex items-center gap-2">
+        {armed && <Button size="sm" variant="ghost" onClick={() => setArmed(false)}>Cancel</Button>}
+        <Button size="sm" variant={armed ? "default" : "outline"} disabled={disabled || working || markable === 0} onClick={() => (armed ? void run() : setArmed(true))}>
+          {working ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          {armed ? `Click again to accept ${n(markable)}` : "I'm happy: accept all"}
+        </Button>
+      </div>
+    </div>
   );
 }
 
