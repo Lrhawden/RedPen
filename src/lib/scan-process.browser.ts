@@ -9,10 +9,13 @@ import { canvasBlob, cleanUpPage, cropCanvas, splitPageCanvases } from "./page-c
 import { qrSkew, skewAngle, straightenBy, straightenPoint } from "./deskew";
 import type { StampCorner } from "./stamp";
 import { UNREADABLE_SCAN_MESSAGE, everyPageBlank } from "./pdf-options";
+import { textTurn } from "./text-orientation";
 import { MATCH_IMAGE_WIDTH, matchPrint, pageOfPrint, printSignature, sideTurned, turnedSignature, type PaperPageSignature, type Signature } from "./page-match";
 
 /** Pixels across one page. A landscape source may hold two pages, so it is drawn twice as wide. */
 export const SCAN_WIDTH = 2000;
+/** A page no QR code, print match or letters could say the way up of: the teacher is asked to look. */
+export const ORIENTATION_UNSURE = "orientation_unsure";
 
 let worker: Worker | null = null;
 let seq = 0;
@@ -105,6 +108,8 @@ export interface QrInfo {
   match?: number | null;
   /** Degrees the page was turned back by because it was scanned crooked (deskew.ts); absent when it was straight. */
   straightened?: number;
+  /** The clockwise turn its letters called for, when neither a QR code nor its print said which way up it was. */
+  letters?: number;
 }
 
 /** A page reduced to the grid its print is matched on. */
@@ -169,7 +174,15 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
     for await (const { render, doubleSheet } of pageSources(opts.append ?? batch.file_paths)) {
       const source = sourceIndex++;
       onProgress(source - start, null);
-      const original = await render();
+      let original = await render();
+      // A single page lying on its side comes through as a landscape image. Its letters say so (text-orientation.ts),
+      // and it is stood up before anything takes it for two pages side by side. A sheet that holds two pages
+      // has its lines running across, and is left alone.
+      if (!doubleSheet && original.width > original.height) {
+        const d = original.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, original.width, original.height);
+        const t = textTurn(d.data, original.width, original.height);
+        if (t === 90 || t === 270) original = rotateCanvas(original, t);
+      }
       const originalCtx = original.getContext("2d", { willReadFrequently: true })!;
       const originalData = originalCtx.getImageData(0, 0, original.width, original.height);
       const spread = spreadDetection(originalData.data, original.width, original.height);
@@ -209,12 +222,24 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
           };
         }
         const print = prints[side];
-        // A QR code says which way up its page is. Without one, the print does.
+        // A QR code says which way up its page is. Without one, the print does, matched to the question paper.
         const turned = !corners && !!print && turnSide;
         if (turned) { rotation = 180; upright = rotateCanvas(part, 180); }
-        const printPage = !corners && print && !res.blank && (print.match.turned == null || print.match.turned === turnSide)
+        let printPage = !corners && print && !res.blank && (print.match.turned == null || print.match.turned === turnSide)
           ? pageOfPrint(turnSide ? turnedSignature(print.sig) : print.sig, paperPages) : null;
         const flags: string[] = [];
+        // With neither, the letters do (text-orientation.ts). A half of a two-page side can only be upside down.
+        let letters: number | null = null;
+        if (!corners && !res.blank && !prints.some((x) => x.match.turned != null)) {
+          const t = textTurn(ctx.getImageData(0, 0, part.width, part.height).data, part.width, part.height);
+          if (t != null && !(layout === "spread" && (t === 90 || t === 270))) {
+            letters = t;
+            if (t) {
+              rotation = t; upright = rotateCanvas(part, t);
+              if (paperPages.length) printPage = pageOfPrint(signatureOf(upright), paperPages);
+            }
+          } else flags.push(ORIENTATION_UNSURE);
+        }
         if (layout === "unsure" && !res.blank) flags.push("possible_spread");
         const quality = pageQualityIssues(upright.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
         let cleaned = false;
@@ -225,7 +250,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
             const cleanedCtx = upright.getContext("2d", { willReadFrequently: true })!;
             res = await analyse(cleanedCtx.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
             corners = res.corners;
-            rotation = turned ? 180 : 0;
+            rotation = turned ? 180 : (letters ?? 0) as 0 | 90 | 180 | 270;
             if (corners) {
               rotation = rotationFromCorners(corners.tl, corners.tr);
               const cleanedW = upright.width, cleanedH = upright.height;
@@ -261,7 +286,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         const thumbPath = `${batch.teacher_id}/${batch.assessment_id}/${batch.id}/thumbs/${i}.jpg`;
         const thumbOk = !(await supabase.storage.from("scans").upload(thumbPath, await canvasBlob(thumbnail(upright, 400), 0.8), { upsert: true, contentType: "image/jpeg" })).error;
         written.push(path, ...(thumbOk ? [thumbPath] : []));
-        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank, spread: layout === "spread" ? { source, side: side as 0 | 1, ...(turned ? { turned: true } : {}) } : null, match: qr ? null : printPage, ...(straightened ? { straightened } : {}) };
+        const info: QrInfo = { payload: qr, box: qr?.t === "p" ? box : null, corners, blank: res.blank, spread: layout === "spread" ? { source, side: side as 0 | 1, ...(turned ? { turned: true } : {}) } : null, match: qr ? null : printPage, ...(straightened ? { straightened } : {}), ...(letters != null ? { letters } : {}) };
         const row = {
           teacher_id: batch.teacher_id, batch_id: batch.id, page_index: i, image_path: path, thumb_path: thumbOk ? thumbPath : null,
           kind: res.blank ? "blank" : "unassigned", rotation, qr_payload: info as never, flags,

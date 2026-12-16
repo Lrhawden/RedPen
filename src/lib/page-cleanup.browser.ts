@@ -187,7 +187,7 @@ function smallCopy(src: HTMLCanvasElement, width: number) {
   return c;
 }
 
-type TurnablePage = Pick<BatchPage, "id" | "image_path" | "thumb_path" | "rotation" | "qr_payload">;
+type TurnablePage = Pick<BatchPage, "id" | "image_path" | "thumb_path" | "rotation" | "qr_payload"> & { flags?: string[] };
 
 /**
  * Turns a stored page upside down: the page whose QR stamp could not be read and whose print did not say
@@ -216,7 +216,9 @@ export async function turnBatchPage(page: TurnablePage, image?: CanvasImageSourc
     image_path, thumb_path, rotation: ((page.rotation ?? 0) + 180) % 360,
     qr_payload: (opts.byHand ? { ...(info ?? {}), hand_turned: true } : info) as BatchPage["qr_payload"],
   };
-  const { error: rowError } = await supabase.from("batch_pages").update(fields).eq("id", page.id);
+  // A page turned by hand has been looked at: it no longer asks to be checked.
+  const flags = opts.byHand && page.flags ? { flags: page.flags.filter((f) => f !== "orientation_unsure") } : {};
+  const { error: rowError } = await supabase.from("batch_pages").update({ ...fields, ...flags }).eq("id", page.id);
   if (rowError) {
     await supabase.storage.from("scans").remove([image_path, ...(thumb_path ? [thumb_path] : [])]);
     throw new Error("Couldn't save the turned page.");
