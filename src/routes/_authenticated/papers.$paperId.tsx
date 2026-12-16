@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, PageHeader } from "@/components/AppShell";
 import { JobsPanel } from "@/components/JobsPanel";
 import { PaperUpload } from "@/components/PaperUpload";
-import { PaperFiles } from "@/components/PaperFiles";
+import { DeletePaperButton, PaperFiles } from "@/components/PaperFiles";
 import { QuestionCard } from "@/components/QuestionCard";
 import { RegionEditor } from "@/components/RegionEditor";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -209,12 +209,15 @@ function PaperDetail() {
       <PageHeader
         title={paper.title}
         description={[paper.board, paper.tier && (paper.tier === "higher" ? "Higher" : "Foundation"), paper.layout_mode === "whole_page" ? "No question paper" : null].filter(Boolean).join(" · ")}
-        action={questions.length > 0 ? (
+        action={
           <div className="flex items-center gap-3">
-            <span className="font-display text-2xl">{total} <span className="text-base text-muted-foreground">marks</span></span>
-            {paper.status === "ready" ? <Badge>Ready</Badge> : <Button className={cn(paperGlow === "ready" && "glow")} disabled={!ready} onClick={markReady} title={ready ? undefined : issues.join(". ")}>Mark paper ready</Button>}
+            {questions.length > 0 && <>
+              <span className="font-display text-2xl">{total} <span className="text-base text-muted-foreground">marks</span></span>
+              {paper.status === "ready" ? <Badge>Ready</Badge> : <Button className={cn(paperGlow === "ready" && "glow")} disabled={!ready} onClick={markReady} title={ready ? undefined : issues.join(". ")}>Mark paper ready</Button>}
+            </>}
+            <DeletePaperButton paper={paper} />
           </div>
-        ) : undefined}
+        }
       />
       <JobsPanel paperId={paperId} />
       {(() => { const step = paperNextStep({ questions: questions.length, extracting, status: paper.status, ready, openQueries: keyOpen, blockers, unchecked }); return step && <NextStep step={step} />; })()}
