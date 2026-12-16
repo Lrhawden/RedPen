@@ -143,16 +143,18 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     void patch(next.map((p) => p.id), next.map((_, i) => ({ template_page_number: i + 1 })));
   }
 
-  async function recover(p: Page, action: "split" | "cleanup") {
+  async function recover(p: Page, action: "split" | "cleanup" | "turn") {
     if (busy) return;
+    const words = { split: ["Splitting a page", "Splitting…", "Split into left and right pages."], cleanup: ["Cleaning up a page", "Cleaning up…", "Page cleaned up."], turn: ["Turning a page", "Turning…", "Page turned the right way up."] }[action];
     try {
-      await withTabWork(`page:${batch.id}`, action === "split" ? "Splitting a page" : "Cleaning up a page", async () => {
+      await withTabWork(`page:${batch.id}`, words[0]!, async () => {
         const m = await import("@/lib/page-cleanup.browser");
         if (action === "split") await m.splitBatchPage(p);
+        else if (action === "turn") await m.turnBatchPage(p, undefined, { byHand: true });
         else await m.cleanUpBatchPage(p, paper.stamp_corner as StampCorner);
         await qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] });
-      }, action === "split" ? "Splitting…" : "Cleaning up…");
-      toast.success(action === "split" ? "Split into left and right pages." : "Page cleaned up.");
+      }, words[1]!);
+      toast.success(words[2]!);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't fix this page."); }
   }
 
@@ -223,7 +225,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
 
   const thumb = (p: Page, sid: string | null) => <Thumb key={p.id} p={p} sid={sid} students={students} onZoom={() => setZoom(p)} onNumber={(n) => patch([p.id], { template_page_number: n })}
     onMove={(s) => moveTo(p, s)} onKind={(k) => patch([p.id], { kind: k, ...(k === "unassigned" ? { student_id: null, template_page_number: null } : k === "blank" ? {} : { template_page_number: null }) })}
-    onSplit={() => recover(p, "split")} onCleanup={() => recover(p, "cleanup")} onDelete={() => void deletePage(p)} />;
+    onSplit={() => recover(p, "split")} onCleanup={() => recover(p, "cleanup")} onTurn={() => recover(p, "turn")} onDelete={() => void deletePage(p)} />;
 
   return (
     <div className="grid gap-4">
@@ -396,8 +398,8 @@ function CropPreview({ studentId, pages, questions, regions, paper, paperPages, 
   </details>;
 }
 
-function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, onCleanup, onDelete }: {
-  p: Page; sid: string | null; students: Student[]; onZoom: () => void; onNumber: (n: number) => void; onMove: (sid: string) => void; onKind: (k: string) => void; onSplit: () => void; onCleanup: () => void; onDelete: () => void;
+function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, onCleanup, onTurn, onDelete }: {
+  p: Page; sid: string | null; students: Student[]; onZoom: () => void; onNumber: (n: number) => void; onMove: (sid: string) => void; onKind: (k: string) => void; onSplit: () => void; onCleanup: () => void; onTurn: () => void; onDelete: () => void;
 }) {
   const sortable = useSortable({ id: p.id, disabled: !sid || !p.kind || !ANSWER.has(p.kind) });
   const [num, setNum] = useState(String(p.template_page_number ?? ""));
@@ -422,6 +424,7 @@ function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, on
           <DropdownMenuContent className="max-h-80 overflow-y-auto">
             {p.flags.includes("possible_spread") && <DropdownMenuItem onClick={onSplit}>Split into two pages</DropdownMenuItem>}
             {(p.flags.includes("cleanup_failed") || p.flags.includes("possible_spread")) && <DropdownMenuItem onClick={onCleanup}>Clean up page</DropdownMenuItem>}
+            {p.image_path && <DropdownMenuItem onClick={onTurn}>Turn upside down</DropdownMenuItem>}
             {p.kind === "blank" && sid && <><DropdownMenuItem onClick={() => onMove(sid)}>Not blank: put it back</DropdownMenuItem><DropdownMenuSeparator /></>}
             <DropdownMenuLabel>Move to</DropdownMenuLabel>
             {students.filter((s) => s.id !== sid || !p.kind || !ANSWER.has(p.kind)).map((s) => <DropdownMenuItem key={s.id} onClick={() => onMove(s.id)}>{s.first_name} {s.last_name}</DropdownMenuItem>)}

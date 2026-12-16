@@ -432,3 +432,24 @@ export const pageCountMessage = (expected: number, found: number) => `Expected $
 /** Natural file-name ordering: "page2" before "page10". */
 export const sortFilesByName = <T extends { name: string }>(files: T[]) =>
   [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+
+/**
+ * A page's stored scan facts (batch_pages.qr_payload) once its image has been turned upside down by
+ * hand or at confirmation: the QR corners (pixels of a w×h image) and box (fractions) move with the page.
+ * Everything else is kept.
+ */
+export function turnedPageInfo<T extends { corners?: { tl: Pt; tr: Pt; br: Pt; bl: Pt } | null; box?: { x: number; y: number; w: number; h: number } | null }>(info: T | null, w: number, h: number): T | null {
+  if (!info || typeof info !== "object") return info;
+  const out = { ...info };
+  if (info.corners) {
+    const at = (p: Pt) => rotatePoint(p, w, h, 180);
+    out.corners = { tl: at(info.corners.tl), tr: at(info.corners.tr), br: at(info.corners.br), bl: at(info.corners.bl) };
+  }
+  if (info.box) out.box = { x: 1 - info.box.x - info.box.w, y: 1 - info.box.y - info.box.h, w: info.box.w, h: info.box.h };
+  return out;
+}
+
+/** A new name for a page image turned by hand, so no browser or CDN copy of the old image is shown under it. */
+export function turnedImagePath(path: string, stamp: number): string {
+  return path.replace(/(-t\d+)?(\.[a-z]+)$/i, `-t${stamp}$2`);
+}

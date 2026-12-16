@@ -10,6 +10,7 @@ import { alignedRegion, autoBlankCrop, fittedRegion, pageInk, qualityFlags, rend
 import { allCropsBlank, newAnswerRow, noInkPass } from "./answer-rows";
 import { oneConfirmAtATime } from "./confirm-lock";
 import { grewToInk } from "./ink-fit";
+import { MATCH_IMAGE_WIDTH, printSignature, upsideDownAgainst, type Signature } from "./page-match";
 
 export const ANSWER_KINDS = new Set(["personalised", "answer"]);
 
@@ -40,6 +41,34 @@ export function cleanFrontPage(img: ImageBitmap, page: BatchPage, ink: ReturnTyp
     ctx.fillRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
   }
   return c;
+}
+
+/** A page image reduced to the grid its print is matched on (page-match.ts). */
+function signatureOf(src: ImageBitmap): Signature {
+  const c = document.createElement("canvas");
+  c.width = Math.min(MATCH_IMAGE_WIDTH, src.width); c.height = Math.max(1, Math.round((src.height / src.width) * c.width));
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(src, 0, 0, c.width, c.height);
+  return printSignature(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+}
+
+/**
+ * A numbered page with no QR code read, checked against its own blank paper page both ways up and turned
+ * the right way up (in storage too, so the teacher sees it upright) when it came through upside down.
+ * Sorting only turns a page whose print clearly says so against every page of the paper; a page that looked
+ * like several pages was left as scanned, and its answer boxes were then cut from the wrong part of the page.
+ * Returns the turned image, or null to keep the page as it is.
+ */
+async function turnedIfUpsideDown(page: BatchPage, raw: ImageBitmap, blankSig: Signature): Promise<ImageBitmap | null> {
+  const info = page.qr_payload as { corners?: unknown; hand_turned?: boolean } | null;
+  // A QR code says which way up its page is, and a page the teacher turned stays as they left it.
+  if (info?.corners || info?.hand_turned) return null;
+  if (!upsideDownAgainst(signatureOf(raw), blankSig)) return null;
+  const { turnBatchPage } = await import("./page-cleanup.browser");
+  const { fields, image } = await turnBatchPage(page, raw);
+  Object.assign(page, fields);
+  return createImageBitmap(image);
 }
 
 async function loadImage(path: string) {
@@ -96,6 +125,7 @@ async function confirmOnce({ assessment, paper, batch, pages, questions, regions
       for (const p of list) if (p.template_page_number != null && !pageFor.has(p.template_page_number)) pageFor.set(p.template_page_number, p);
       const images = new Map<string, ImageBitmap>();
       const blanks = new Map<number, ImageBitmap>();
+      const blankSigs = new Map<number, Signature>();
       const inks = new Map<string, ReturnType<typeof pageInk>>();
       const crops = [];
       for (const q of questions) {
@@ -104,12 +134,21 @@ async function confirmOnce({ assessment, paper, batch, pages, questions, regions
           const region = rs[ri]!;
           const page = pageFor.get(region.page_number);
           if (!page?.image_path) continue;
-          let raw = images.get(page.id);
-          if (!raw) { raw = await loadImage(page.image_path); images.set(page.id, raw); }
           const aspect = pageAspect.get(region.page_number) ?? 297 / 210;
           const paperPage = paperPages.find((p) => p.page_number === region.page_number);
           let blank = blanks.get(region.page_number);
           if (!blank && paperPage?.url) { blank = await createImageBitmap(await (await fetch(paperPage.url)).blob()); blanks.set(region.page_number, blank); }
+          let raw = images.get(page.id);
+          if (!raw) {
+            raw = await loadImage(page.image_path!);
+            if (blank && !wrongPrintedPage(page)) {
+              let blankSig = blankSigs.get(region.page_number);
+              if (!blankSig) { blankSig = signatureOf(blank); blankSigs.set(region.page_number, blankSig); }
+              const turned = await turnedIfUpsideDown(page, raw, blankSig).catch(() => null);
+              if (turned) { raw.close(); raw = turned; }
+            }
+            images.set(page.id, raw);
+          }
           const front = fronts.has(region.page_number);
           let r = region;
           let ink: ReturnType<typeof pageInk> | undefined;
