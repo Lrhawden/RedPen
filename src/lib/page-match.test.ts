@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MATCH_H, MATCH_W, matchPrint, pageOfPrint, printSignature, sideTurned, signatureInk, signatureScore, turnedSignature, type PaperPageSignature, type Signature } from "./page-match";
+import { MATCH_H, MATCH_W, matchPrint, pageOfPrint, printSignature, sideTurned, signatureInk, signatureScore, turnedSignature, upsideDownAgainst, type PaperPageSignature, type Signature } from "./page-match";
 
 /** A page as a grid of cells, each either printed or not: blocks of "text" placed by a seeded generator. */
 function page(seed: number, blocks = 14): Signature {
@@ -92,5 +92,18 @@ describe("which way up a scanned side is", () => {
   it("goes with the clearer half when they disagree", () => {
     expect(sideTurned([says(true, 0.2, 0.8), says(false, 0.45, 0.3)])).toBe(true);
     expect(sideTurned([says(true, 0.3, 0.45), says(false, 0.8, 0.2)])).toBe(false);
+  });
+});
+
+describe("which way up a numbered page is, against its own paper page", () => {
+  it("turns a written, shifted page that came through upside down", () => {
+    expect(upsideDownAgainst(turnedSignature(shifted(written(page(4), 2))), page(4))).toBe(true);
+  });
+  it("leaves a page that is the right way up", () => {
+    expect(upsideDownAgainst(shifted(written(page(4), 2)), page(4))).toBe(false);
+  });
+  it("leaves a page whose print says nothing either way", () => {
+    expect(upsideDownAgainst(new Float32Array(MATCH_W * MATCH_H), page(4))).toBe(false);
+    expect(upsideDownAgainst(turnedSignature(page(4)), new Float32Array(MATCH_W * MATCH_H))).toBe(false);
   });
 });

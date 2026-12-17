@@ -131,3 +131,15 @@ export function sideTurned(matches: PrintMatch[]): boolean {
   for (const m of matches) if (m.turned != null) lean += (m.turned ? 1 : -1) * Math.abs(m.upsideDown - m.upright);
   return lean > 0;
 }
+
+/**
+ * Whether a scanned page is upside down, judged against the one paper page it has been given. Used once
+ * the split check has numbered the page: a page whose QR stamp could not be read, and whose print looked
+ * enough like several pages for the sort to leave it as it was, is compared with its own page only, both
+ * ways up. Turned only when the upside-down copy matches clearly better.
+ */
+export function upsideDownAgainst(sig: Signature, paperPage: Signature): boolean {
+  if (signatureInk(sig) < MIN_INK || signatureInk(paperPage) < MIN_INK) return false;
+  const up = signatureScore(sig, paperPage), down = signatureScore(turnedSignature(sig), paperPage);
+  return down >= TURN_SCORE && down - up >= TURN_MARGIN;
+}

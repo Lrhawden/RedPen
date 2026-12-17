@@ -100,6 +100,8 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     const res = await Promise.all(ids.map((id, i) => supabase.from("batch_pages").update(list[i] as never).eq("id", id)));
     if (res.some((r) => r.error)) { toast.error("Couldn't save the change."); qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] }); }
   }
+  /** Moving a page clears what sorting said about where it belonged, but not that nobody could tell which way up it is. */
+  const keptFlags = (p: Page) => p.flags.filter((f) => f === "orientation_unsure");
   const nextNumber = (sid: string) => Math.max(0, ...(groups.get(sid) ?? []).map((p) => p.template_page_number ?? 0)) + 1;
   /** Gives a run of loose pages to one student in scan order, blank pages kept in their place (looseNumbers). */
   async function assignRun(run: Page[], sid: string) {
@@ -110,10 +112,10 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     const isBlank = (p: Page) => p.kind === "blank";
     // A student who already has pages is being added to, so the run is not a whole paper on its own.
     const numbers = looseNumbers(run.map(isBlank), run.map((p) => info(p)?.match ?? null), start === 1 ? expected : null, start, needed?.size ? { answerPages: needed } : undefined);
-    await patch(run.map((p) => p.id), run.map((p, i) => ({ student_id: sid, kind: isBlank(p) ? "blank" : "answer", template_page_number: numbers[i]!, flags: [] as string[] })));
+    await patch(run.map((p) => p.id), run.map((p, i) => ({ student_id: sid, kind: isBlank(p) ? "blank" : "answer", template_page_number: numbers[i]!, flags: keptFlags(p) })));
   }
   // A page taken for blank that goes back to its own student returns to its place in the paper, not to the end.
-  const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: p.kind === "blank" && p.student_id === sid && p.template_page_number != null ? p.template_page_number : nextNumber(sid), flags: [] });
+  const moveTo = (p: Page, sid: string) => patch([p.id], { student_id: sid, kind: p.kind === "personalised" ? "personalised" : "answer", template_page_number: p.kind === "blank" && p.student_id === sid && p.template_page_number != null ? p.template_page_number : nextNumber(sid), flags: keptFlags(p) });
 
   /**
    * Removes a scanned page from the upload for good. Its image goes at the next clean-up, which leaves it
@@ -143,16 +145,18 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     void patch(next.map((p) => p.id), next.map((_, i) => ({ template_page_number: i + 1 })));
   }
 
-  async function recover(p: Page, action: "split" | "cleanup") {
+  async function recover(p: Page, action: "split" | "cleanup" | "turn") {
     if (busy) return;
+    const words = { split: ["Splitting a page", "Splitting…", "Split into left and right pages."], cleanup: ["Cleaning up a page", "Cleaning up…", "Page cleaned up."], turn: ["Turning a page", "Turning…", "Page turned the right way up."] }[action];
     try {
-      await withTabWork(`page:${batch.id}`, action === "split" ? "Splitting a page" : "Cleaning up a page", async () => {
+      await withTabWork(`page:${batch.id}`, words[0]!, async () => {
         const m = await import("@/lib/page-cleanup.browser");
         if (action === "split") await m.splitBatchPage(p);
+        else if (action === "turn") await m.turnBatchPage(p, undefined, { byHand: true });
         else await m.cleanUpBatchPage(p, paper.stamp_corner as StampCorner);
         await qc.invalidateQueries({ queryKey: ["batch_pages", batch.id] });
-      }, action === "split" ? "Splitting…" : "Cleaning up…");
-      toast.success(action === "split" ? "Split into left and right pages." : "Page cleaned up.");
+      }, words[1]!);
+      toast.success(words[2]!);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't fix this page."); }
   }
 
@@ -223,7 +227,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
 
   const thumb = (p: Page, sid: string | null) => <Thumb key={p.id} p={p} sid={sid} students={students} onZoom={() => setZoom(p)} onNumber={(n) => patch([p.id], { template_page_number: n })}
     onMove={(s) => moveTo(p, s)} onKind={(k) => patch([p.id], { kind: k, ...(k === "unassigned" ? { student_id: null, template_page_number: null } : k === "blank" ? {} : { template_page_number: null }) })}
-    onSplit={() => recover(p, "split")} onCleanup={() => recover(p, "cleanup")} onDelete={() => void deletePage(p)} />;
+    onSplit={() => recover(p, "split")} onCleanup={() => recover(p, "cleanup")} onTurn={() => recover(p, "turn")} onDelete={() => void deletePage(p)} />;
 
   return (
     <div className="grid gap-4">
@@ -396,21 +400,23 @@ function CropPreview({ studentId, pages, questions, regions, paper, paperPages, 
   </details>;
 }
 
-function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, onCleanup, onDelete }: {
-  p: Page; sid: string | null; students: Student[]; onZoom: () => void; onNumber: (n: number) => void; onMove: (sid: string) => void; onKind: (k: string) => void; onSplit: () => void; onCleanup: () => void; onDelete: () => void;
+function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, onCleanup, onTurn, onDelete }: {
+  p: Page; sid: string | null; students: Student[]; onZoom: () => void; onNumber: (n: number) => void; onMove: (sid: string) => void; onKind: (k: string) => void; onSplit: () => void; onCleanup: () => void; onTurn: () => void; onDelete: () => void;
 }) {
   const sortable = useSortable({ id: p.id, disabled: !sid || !p.kind || !ANSWER.has(p.kind) });
   const [num, setNum] = useState(String(p.template_page_number ?? ""));
   useEffect(() => setNum(String(p.template_page_number ?? "")), [p.template_page_number]);
   const label = p.kind === "cover" ? "Cover" : p.kind === "blank" ? (p.template_page_number != null ? `Blank · p${p.template_page_number}` : "Blank") : p.kind === "extra" ? "Extra" : null;
   const flag = p.flags.includes("other_assessment") ? "Not this class" : p.flags.includes("unknown_student") ? "Unknown student" : p.flags.includes("possible_spread") ? "Two-page spread" : p.flags.includes("cleanup_failed") ? "Clean-up needed" : null;
+  const askTurn = !flag && p.flags.includes("orientation_unsure");
   return (
     <div ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }} className="w-28">
       <div className="relative overflow-hidden rounded border bg-muted touch-none" {...sortable.attributes} {...sortable.listeners}>
         {p.thumbUrl ? <img src={p.thumbUrl} alt={`Scan page ${p.page_index + 1}`} className="block aspect-[1/1.414] w-full object-cover object-top" loading="lazy" draggable={false} /> : <div className="aspect-[1/1.414]" />}
         <button className="absolute right-1 top-1 rounded bg-background/90 p-1" aria-label="Zoom" onPointerDown={(e) => e.stopPropagation()} onClick={onZoom}><ZoomIn className="h-3.5 w-3.5" /></button>
         {flag && <span className="absolute bottom-1 left-1 rounded bg-destructive px-1 text-[10px] text-destructive-foreground">{flag}</span>}
-        {!flag && p.flags.includes("printed_for_other_assessment") && <span className="absolute bottom-1 left-1 rounded bg-background/90 px-1 text-[10px]" title="Printed for another assessment of this class">Earlier print</span>}
+        {askTurn && <span className="absolute bottom-1 left-1 rounded bg-mark px-1 text-[10px] text-white" title="No QR code, print or lettering said which way up this page is. If it is upside down or on its side, use Turn upside down on its menu.">Check which way up</span>}
+        {!flag && !askTurn && p.flags.includes("printed_for_other_assessment") && <span className="absolute bottom-1 left-1 rounded bg-background/90 px-1 text-[10px]" title="Printed for another assessment of this class">Earlier print</span>}
       </div>
       <div className="mt-1 flex items-center gap-1">
         {label ? <span className="flex-1 text-xs text-muted-foreground">{label}</span> : (
@@ -422,6 +428,7 @@ function Thumb({ p, sid, students, onZoom, onNumber, onMove, onKind, onSplit, on
           <DropdownMenuContent className="max-h-80 overflow-y-auto">
             {p.flags.includes("possible_spread") && <DropdownMenuItem onClick={onSplit}>Split into two pages</DropdownMenuItem>}
             {(p.flags.includes("cleanup_failed") || p.flags.includes("possible_spread")) && <DropdownMenuItem onClick={onCleanup}>Clean up page</DropdownMenuItem>}
+            {p.image_path && <DropdownMenuItem onClick={onTurn}>Turn upside down</DropdownMenuItem>}
             {p.kind === "blank" && sid && <><DropdownMenuItem onClick={() => onMove(sid)}>Not blank: put it back</DropdownMenuItem><DropdownMenuSeparator /></>}
             <DropdownMenuLabel>Move to</DropdownMenuLabel>
             {students.filter((s) => s.id !== sid || !p.kind || !ANSWER.has(p.kind)).map((s) => <DropdownMenuItem key={s.id} onClick={() => onMove(s.id)}>{s.first_name} {s.last_name}</DropdownMenuItem>)}

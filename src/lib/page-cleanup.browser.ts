@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { BatchPage } from "./data";
 import { detectQr } from "./qr-detect";
 import { parseQr } from "./qr-payload";
-import { boxOf, isBlank, type Pt } from "./scan-analysis";
+import { boxOf, isBlank, turnedImagePath, turnedPageInfo, type Pt } from "./scan-analysis";
 import { stampRect, type StampCorner } from "./stamp";
 
 type Cv = any;
@@ -167,4 +167,64 @@ export async function cleanUpBatchPage(page: BatchPage, stampCorner: StampCorner
   await uploadPage(page.image_path, cleaned);
   const { error: updateError } = await supabase.from("batch_pages").update({ flags: page.flags.filter((f) => f !== "cleanup_failed"), qr_payload: qrInfo(cleaned) as never }).eq("id", page.id);
   if (updateError) throw new Error("Couldn't save the cleaned page.");
+}
+
+function turnedCanvas(src: CanvasImageSource & { width: number; height: number }) {
+  const c = document.createElement("canvas");
+  c.width = src.width; c.height = src.height;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.translate(c.width, c.height);
+  ctx.rotate(Math.PI);
+  ctx.drawImage(src, 0, 0);
+  return c;
+}
+
+function smallCopy(src: HTMLCanvasElement, width: number) {
+  const c = document.createElement("canvas");
+  c.width = Math.min(width, src.width); c.height = Math.round((src.height / src.width) * c.width);
+  c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+type TurnablePage = Pick<BatchPage, "id" | "image_path" | "thumb_path" | "rotation" | "qr_payload"> & { flags?: string[] };
+
+/**
+ * Turns a stored page upside down: the page whose QR stamp could not be read and whose print did not say
+ * which way up it was, so it was kept as it came through the scanner. The turned image is saved under a new
+ * name (the old one could still be shown from a cached copy), the page row and any script page made from it
+ * point at it, and the old image is removed. `image` is the page already loaded, if the caller has it.
+ * A page turned by hand is marked so (qr_payload.hand_turned) and confirming never turns it back.
+ * Returns the page's new fields and the turned image.
+ */
+export async function turnBatchPage(page: TurnablePage, image?: CanvasImageSource & { width: number; height: number }, opts: { byHand?: boolean } = {}) {
+  if (!page.image_path) throw new Error("This page has no image.");
+  let src = image;
+  if (!src) {
+    const { data: blob, error } = await supabase.storage.from("scans").download(page.image_path);
+    if (error || !blob) throw new Error("Couldn't read the scanned page.");
+    src = await bitmapCanvas(blob);
+  }
+  const turned = turnedCanvas(src);
+  const stamp = Date.now();
+  const image_path = turnedImagePath(page.image_path, stamp);
+  const thumb_path = page.thumb_path ? turnedImagePath(page.thumb_path, stamp) : null;
+  await uploadPage(image_path, turned);
+  if (thumb_path) await supabase.storage.from("scans").upload(thumb_path, await canvasBlob(smallCopy(turned, 400), 0.8), { upsert: true, contentType: "image/jpeg" });
+  const info = turnedPageInfo(page.qr_payload as unknown as { corners?: Corners | null; box?: { x: number; y: number; w: number; h: number } | null } | null, turned.width, turned.height);
+  const fields = {
+    image_path, thumb_path, rotation: ((page.rotation ?? 0) + 180) % 360,
+    qr_payload: (opts.byHand ? { ...(info ?? {}), hand_turned: true } : info) as BatchPage["qr_payload"],
+  };
+  // A page turned by hand has been looked at: it no longer asks to be checked.
+  const flags = opts.byHand && page.flags ? { flags: page.flags.filter((f) => f !== "orientation_unsure") } : {};
+  const { error: rowError } = await supabase.from("batch_pages").update({ ...fields, ...flags }).eq("id", page.id);
+  if (rowError) {
+    await supabase.storage.from("scans").remove([image_path, ...(thumb_path ? [thumb_path] : [])]);
+    throw new Error("Couldn't save the turned page.");
+  }
+  const { error: scriptError } = await supabase.from("script_pages").update({ image_path, thumb_path }).eq("batch_page_id", page.id);
+  // The old image goes only once nothing points at it.
+  if (!scriptError) await supabase.storage.from("scans").remove([page.image_path, ...(page.thumb_path ? [page.thumb_path] : [])]);
+  return { fields, image: turned };
 }

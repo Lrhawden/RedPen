@@ -3,7 +3,7 @@ import { createFileRoute, Link, notFound, useNavigate } from "@tanstack/react-ro
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { SimilarAnswers } from "@/components/SimilarAnswers";
-import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, RefreshCw, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/AppShell";
 import { SCRIPT_LABEL } from "@/components/ScriptList";
@@ -18,9 +18,11 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { supabase } from "@/integrations/supabase/client";
-import { assessmentQuery, profileQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Question, type Region } from "@/lib/data";
+import { assessmentQuery, pagesQuery, paperQuery, profileQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Question, type Region } from "@/lib/data";
 import { guidanceEntry, hasReaderNote, READER_NOTE_MESSAGE } from "@/lib/answer-similarity";
-import { kickWorker, remarkScript, rewriteFeedback } from "@/lib/jobs.functions";
+import { enqueueReadJobs, kickWorker, remarkScript, rewriteFeedback } from "@/lib/jobs.functions";
+import { withTabWork } from "@/lib/tab-work";
+import { useTabTask } from "@/hooks/use-tab-work";
 import { recalcScript, scriptReviewQuery, type ReviewAnswer, type ScriptReview } from "@/lib/review";
 import { gradeFor, gradeText, readScale } from "@/lib/grades";
 
@@ -67,6 +69,10 @@ function ReviewPage() {
   const remark = useServerFn(remarkScript);
   const rewrite = useServerFn(rewriteFeedback);
   const kick = useServerFn(kickWorker);
+  const enqueue = useServerFn(enqueueReadJobs);
+  const { data: paper } = useQuery(paperQuery(a!.paper_id));
+  const { data: paperPages } = useQuery(pagesQuery(a!.paper_id));
+  const turnTask = useTabTask(`turn:${scriptId}`);
   const rigour = a!.classes!.rigour;
   const script = review.script!;
   const student = students.find((s) => s.id === script.student_id);
@@ -136,7 +142,21 @@ function ReviewPage() {
     catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't re-mark."); }
   }
 
-  const busy = !["marked", "reviewed", "error"].includes(script.status ?? "");
+  /** A page that came through upside down: turned, then this student's paper is read and marked again (turn-script-page.browser.ts). */
+  async function turnPage(batchPageId: string) {
+    if (!paper || !paperPages || turnTask) return;
+    try {
+      await withTabWork(`turn:${scriptId}`, "Turning a page and reading the paper again", async (task) => {
+        const { turnPageAndReadAgain } = await import("@/lib/turn-script-page.browser");
+        await turnPageAndReadAgain({ assessment: a!, paper, questions, regions, paperPages, scriptId, batchPageId, enqueue: (jobs) => enqueue({ data: { assessmentId, jobs } }), onProgress: (m) => task.report(m.replace(/…$/, "")) });
+      }, "Turning…");
+      void kick().catch(() => {});
+      invalidate();
+      toast.success("Page turned. This paper is being read and marked again; the page updates when it's done.", { duration: 8000 });
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't turn the page."); }
+  }
+
+  const busy = !!turnTask || !["marked", "reviewed", "error"].includes(script.status ?? "");
   const edited = review.answers.some((x) => x.reading_status === "teacher");
 
   return (
@@ -193,7 +213,8 @@ function ReviewPage() {
 
       {cur ? (
         <AnswerCard key={cur.ans.id} item={cur} review={review} regions={regions.filter((r) => r.question_id === cur.q.id)} isAdmin={profile.is_admin} pilot={pilot}
-          scripts={scripts} scriptId={scriptId} teacherId={script.teacher_id}
+          scripts={scripts} scriptId={scriptId} teacherId={script.teacher_id} studentName={student ? student.first_name : "this student"}
+          onTurnPage={paper && paperPages && !busy && !pilot ? turnPage : undefined}
           onSave={saveAnswer} onMark={(n) => setMark(cur, n)}
           onPrev={idx > 0 ? () => step(-1) : undefined} onNext={idx < list.length - 1 ? () => step(1) : undefined} />
       ) : (
@@ -215,12 +236,13 @@ function ReviewPage() {
 
 interface CardProps {
   item: { q: Question; ans: ReviewAnswer }; review: ScriptReview; regions: Region[]; isAdmin: boolean; pilot: boolean;
-  scripts: { id: string; status: string | null }[]; scriptId: string; teacherId: string;
+  scripts: { id: string; status: string | null }[]; scriptId: string; teacherId: string; studentName: string;
+  onTurnPage: ((batchPageId: string) => void) | undefined;
   onSave: (id: string, patch: Partial<ReviewAnswer>, recalc?: boolean) => Promise<void>; onMark: (n: number) => void;
   onPrev: (() => void) | undefined; onNext: (() => void) | undefined;
 }
 
-function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts, scriptId, teacherId, onSave, onMark, onPrev, onNext }: CardProps) {
+function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts, scriptId, teacherId, studentName, onTurnPage, onSave, onMark, onPrev, onNext }: CardProps) {
   const qc = useQueryClient();
   const remark = useServerFn(remarkScript);
   const kick = useServerFn(kickWorker);
@@ -231,6 +253,7 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
   const [full, setFull] = useState(false);
   const [added, setAdded] = useState<null | "accept" | "reject">(null);
   const [confirm, setConfirm] = useState(false);
+  const [turnAsk, setTurnAsk] = useState(false);
   const crops = review.crops.filter((c) => c.question_id === q.id);
   const effective = ans.teacher_marks ?? ans.marks ?? 0;
   const fromPaper = ans.teacher_marks_status != null;
@@ -288,8 +311,19 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
         </div>
         {q.question_text && <p className="line-clamp-4 text-sm text-muted-foreground">{q.question_text}</p>}
         {page?.url && (
-          <div className="flex items-center gap-2"><Switch id="full" checked={full} onCheckedChange={setFull} /><Label htmlFor="full" className="text-sm">Show full page</Label></div>
+          <div className="flex flex-wrap items-center gap-2"><Switch id="full" checked={full} onCheckedChange={setFull} /><Label htmlFor="full" className="text-sm">Show full page</Label>
+            {onTurnPage && page.batch_page_id && <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs" onClick={() => setTurnAsk(true)}><RotateCw className="h-3.5 w-3.5" />Page upside down?</Button>}
+          </div>
         )}
+        <AlertDialog open={turnAsk} onOpenChange={setTurnAsk}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Turn this page the right way up?</AlertDialogTitle>
+              <AlertDialogDescription>The answer boxes were cut from the page as it was scanned, so after turning it {studentName}'s whole paper is read and marked again. That takes a few minutes and costs about the same as marking one paper. Any readings or marks you've changed on this paper are replaced. Keep this tab open until the page has been turned.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => { setTurnAsk(false); if (page?.batch_page_id) onTurnPage?.(page.batch_page_id); }}>Turn and read again</AlertDialogAction></AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         {full && page?.url ? (
           <button className="relative block w-full overflow-hidden rounded-md border" onClick={() => setZoom(true)}>
             <img src={page.url} alt={`Page with question ${q.number}`} className="w-full" />
