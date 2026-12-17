@@ -16,6 +16,20 @@ describe("turning a stored page upside down", () => {
     expect(back.box!.x).toBeCloseTo(0.1);
     expect(back.box!.y).toBeCloseTo(0.2);
   });
+  it("moves the QR corners and box with a quarter turn either way", () => {
+    const info = { corners: { tl: { x: 10, y: 20 }, tr: { x: 30, y: 20 }, br: { x: 30, y: 40 }, bl: { x: 10, y: 40 } }, box: { x: 0.1, y: 0.2, w: 0.3, h: 0.1 } };
+    // A 100 × 200 page turned right becomes 200 × 100: its top-left corner goes to the top right.
+    const right = turnedPageInfo(info, 100, 200, 90)!;
+    expect(right.corners!.tl).toEqual({ x: 180, y: 10 });
+    expect(right.box!.x).toBeCloseTo(0.7);
+    expect(right.box!.y).toBeCloseTo(0.1);
+    expect(right.box!.w).toBeCloseTo(0.1);
+    expect(right.box!.h).toBeCloseTo(0.3);
+    const back = turnedPageInfo(right, 200, 100, 270)!;
+    expect(back.corners).toEqual(info.corners);
+    expect(back.box!.x).toBeCloseTo(0.1);
+    expect(back.box!.y).toBeCloseTo(0.2);
+  });
   it("leaves a page with no scan facts alone", () => {
     expect(turnedPageInfo(null, 100, 200)).toBeNull();
     expect(turnedPageInfo({ corners: null, box: null }, 100, 200)).toEqual({ corners: null, box: null });

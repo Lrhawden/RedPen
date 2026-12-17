@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendedPaths, combinePages, openUpload, orderPages } from "./upload-group";
+import { appendedPaths, combinePages, ignoresQr, openUpload, orderPages, UPLOAD_IGNORING_QR } from "./upload-group";
 
 const b = (id: string, status: string, created_at: string, source = "upload") => ({ id, status, created_at, source });
 const p = (id: string, batch_id: string, page_index: number, template_page_number: number | null) => ({ id, batch_id, page_index, template_page_number });
@@ -15,6 +15,12 @@ describe("openUpload", () => {
   });
   it("leaves alone an upload that stopped with a problem", () => {
     expect(openUpload([b("a", "error", "2026-11-17T09:00")])).toBeNull();
+  });
+  it("can be an upload whose QR codes are ignored, and says so", () => {
+    const open = openUpload([b("a", "received", "2026-11-17T09:00", UPLOAD_IGNORING_QR)]);
+    expect(open?.id).toBe("a");
+    expect(ignoresQr(open!)).toBe(true);
+    expect(ignoresQr(b("x", "received", "2026-11-17T09:00"))).toBe(false);
   });
 });
 

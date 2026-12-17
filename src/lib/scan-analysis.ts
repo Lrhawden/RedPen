@@ -434,18 +434,23 @@ export const sortFilesByName = <T extends { name: string }>(files: T[]) =>
   [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
 
 /**
- * A page's stored scan facts (batch_pages.qr_payload) once its image has been turned upside down by
- * hand or at confirmation: the QR corners (pixels of a w×h image) and box (fractions) move with the page.
- * Everything else is kept.
+ * A page's stored scan facts (batch_pages.qr_payload) once its image has been turned clockwise by `deg`, by
+ * hand or at confirmation: the QR corners (pixels of the w×h image before turning) and box (fractions) move
+ * with the page. Everything else is kept.
  */
-export function turnedPageInfo<T extends { corners?: { tl: Pt; tr: Pt; br: Pt; bl: Pt } | null; box?: { x: number; y: number; w: number; h: number } | null }>(info: T | null, w: number, h: number): T | null {
+export function turnedPageInfo<T extends { corners?: { tl: Pt; tr: Pt; br: Pt; bl: Pt } | null; box?: { x: number; y: number; w: number; h: number } | null }>(info: T | null, w: number, h: number, deg: 90 | 180 | 270 = 180): T | null {
   if (!info || typeof info !== "object") return info;
   const out = { ...info };
   if (info.corners) {
-    const at = (p: Pt) => rotatePoint(p, w, h, 180);
+    const at = (p: Pt) => rotatePoint(p, w, h, deg);
     out.corners = { tl: at(info.corners.tl), tr: at(info.corners.tr), br: at(info.corners.br), bl: at(info.corners.bl) };
   }
-  if (info.box) out.box = { x: 1 - info.box.x - info.box.w, y: 1 - info.box.y - info.box.h, w: info.box.w, h: info.box.h };
+  if (info.box) {
+    const b = info.box;
+    out.box = deg === 180 ? { x: 1 - b.x - b.w, y: 1 - b.y - b.h, w: b.w, h: b.h }
+      : deg === 90 ? { x: 1 - b.y - b.h, y: b.x, w: b.h, h: b.w }
+      : { x: b.y, y: 1 - b.x - b.w, w: b.h, h: b.w };
+  }
   return out;
 }
 

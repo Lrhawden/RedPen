@@ -9,7 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { useTabTask } from "@/hooks/use-tab-work";
 import { startTabWork } from "@/lib/tab-work";
-import { appendedPaths } from "@/lib/upload-group";
+import { appendedPaths, ignoresQr, UPLOAD_IGNORING_QR } from "@/lib/upload-group";
 import { sortFilesByName } from "@/lib/scan-analysis";
 import { cn } from "@/lib/utils";
 import { PART_LIMIT_BYTES } from "@/lib/pdf-parts";
@@ -30,6 +30,9 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [join, setJoin] = useState(true);
+  const [noQr, setNoQr] = useState(false);
+  // An open upload is joined only when it reads QR codes the same way as these files will be.
+  const joinable = openBatch && ignoresQr(openBatch) === noQr ? openBatch : null;
   // The upload's state is kept outside this component (tab-work.ts), so it is still shown, and a second
   // upload still held off, if the teacher looks at another tab of the page and comes back.
   const taskId = `upload:${assessment.id}`;
@@ -43,7 +46,7 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
     const task = startTabWork(taskId, "Uploading scans", "Starting…");
     try {
       const ready = await splitBig(files, task.report);
-      if (openBatch && join && await addTo(openBatch, ready, task.report)) return;
+      if (joinable && join && await addTo(joinable, ready, task.report)) return;
       await uploadNew(ready, task.report);
     } finally { task.end(); }
   }
@@ -72,7 +75,7 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
         if (error) throw new Error("Upload failed. Please try again.");
         paths.push(path);
       }
-      const { error } = await supabase.from("batches").insert({ id, teacher_id: assessment.teacher_id, assessment_id: assessment.id, source: "upload", status: "received", file_paths: paths });
+      const { error } = await supabase.from("batches").insert({ id, teacher_id: assessment.teacher_id, assessment_id: assessment.id, source: noQr ? UPLOAD_IGNORING_QR : "upload", status: "received", file_paths: paths });
       if (error) throw new Error("Couldn't save the upload.");
       qc.invalidateQueries({ queryKey: ["batches", assessment.id] });
       onUploaded(id);
@@ -110,11 +113,17 @@ export function ScanUpload({ assessment, openBatch, onUploaded, onAppended }: {
         <>
           <p className="mb-3 text-sm">Drop scanned PDFs or photos here. A whole class in one big PDF is fine: it is split for you.</p>
           <Button variant="outline" onClick={() => input.current?.click()}><Upload className="h-4 w-4" />Choose files</Button>
-          {openBatch && (
+          <div className="mx-auto mt-3 flex max-w-md items-start justify-center gap-2 text-left">
+            <Checkbox id="ignore-qr" checked={noQr} onCheckedChange={(v) => setNoQr(v === true)} className="mt-0.5" />
+            <Label htmlFor="ignore-qr" className="text-sm font-normal">
+              Ignore QR codes: for rescanned or photocopied papers, or papers printed for another test. Pages are matched to the question paper by their print, and you give them to students on the split check.
+            </Label>
+          </div>
+          {joinable && (
             <div className="mx-auto mt-3 flex max-w-md items-start justify-center gap-2 text-left">
               <Checkbox id="join-upload" checked={join} onCheckedChange={(v) => setJoin(v === true)} className="mt-0.5" />
               <Label htmlFor="join-upload" className="text-sm font-normal">
-                Add to the upload from {new Date(openBatch.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}, so the class is sorted and checked together. Its pages are sorted again with the new ones, so page changes you made on its split check are redone.
+                Add to the upload from {new Date(joinable.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}, so the class is sorted and checked together. Its pages are sorted again with the new ones, so page changes you made on its split check are redone.
               </Label>
             </div>
           )}
