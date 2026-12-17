@@ -169,14 +169,15 @@ export async function cleanUpBatchPage(page: BatchPage, stampCorner: StampCorner
   if (updateError) throw new Error("Couldn't save the cleaned page.");
 }
 
-function turnedCanvas(src: CanvasImageSource & { width: number; height: number }) {
+/** The image turned clockwise by `deg`. */
+function turnedCanvas(src: CanvasImageSource & { width: number; height: number }, deg: 90 | 180 | 270 = 180) {
   const c = document.createElement("canvas");
-  c.width = src.width; c.height = src.height;
+  c.width = deg === 180 ? src.width : src.height; c.height = deg === 180 ? src.height : src.width;
   const ctx = c.getContext("2d")!;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-  ctx.translate(c.width, c.height);
-  ctx.rotate(Math.PI);
-  ctx.drawImage(src, 0, 0);
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((deg * Math.PI) / 180);
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
   return c;
 }
 
@@ -197,7 +198,8 @@ type TurnablePage = Pick<BatchPage, "id" | "image_path" | "thumb_path" | "rotati
  * A page turned by hand is marked so (qr_payload.hand_turned) and confirming never turns it back.
  * Returns the page's new fields and the turned image.
  */
-export async function turnBatchPage(page: TurnablePage, image?: CanvasImageSource & { width: number; height: number }, opts: { byHand?: boolean } = {}) {
+export async function turnBatchPage(page: TurnablePage, image?: CanvasImageSource & { width: number; height: number }, opts: { byHand?: boolean; deg?: 90 | 180 | 270 } = {}) {
+  const deg = opts.deg ?? 180;
   if (!page.image_path) throw new Error("This page has no image.");
   let src = image;
   if (!src) {
@@ -205,15 +207,15 @@ export async function turnBatchPage(page: TurnablePage, image?: CanvasImageSourc
     if (error || !blob) throw new Error("Couldn't read the scanned page.");
     src = await bitmapCanvas(blob);
   }
-  const turned = turnedCanvas(src);
+  const turned = turnedCanvas(src, deg);
   const stamp = Date.now();
   const image_path = turnedImagePath(page.image_path, stamp);
   const thumb_path = page.thumb_path ? turnedImagePath(page.thumb_path, stamp) : null;
   await uploadPage(image_path, turned);
   if (thumb_path) await supabase.storage.from("scans").upload(thumb_path, await canvasBlob(smallCopy(turned, 400), 0.8), { upsert: true, contentType: "image/jpeg" });
-  const info = turnedPageInfo(page.qr_payload as unknown as { corners?: Corners | null; box?: { x: number; y: number; w: number; h: number } | null } | null, turned.width, turned.height);
+  const info = turnedPageInfo(page.qr_payload as unknown as { corners?: Corners | null; box?: { x: number; y: number; w: number; h: number } | null } | null, src.width, src.height, deg);
   const fields = {
-    image_path, thumb_path, rotation: ((page.rotation ?? 0) + 180) % 360,
+    image_path, thumb_path, rotation: ((page.rotation ?? 0) + deg) % 360,
     qr_payload: (opts.byHand ? { ...(info ?? {}), hand_turned: true } : info) as BatchPage["qr_payload"],
   };
   // A page turned by hand has been looked at: it no longer asks to be checked.

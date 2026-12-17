@@ -116,6 +116,18 @@ function AssessmentPage() {
   const emailed = batches.filter((b) => b.source === "email" && b.status === "received" && !sorting(b.id));
   const paper = a.papers;
 
+  /** Checks every page of a sorted upload again and turns any that are not upright (reorientBatch). */
+  async function reorient(b: Batch) {
+    if (tabTask(`sort:${b.id}`)) return;
+    const task = startTabWork(`sort:${b.id}`, "Turning pages upright", "Checking pages");
+    try {
+      const { reorientBatch } = await import("@/lib/scan-process.browser");
+      const r = await reorientBatch(b, (done, total) => task.report(`Page ${Math.min(done + 1, total)} of ${total}`, done, total));
+      toast.success(`${r.turned ? `${r.turned} page${r.turned === 1 ? "" : "s"} turned the right way up.` : "Every page was already the right way up."}${r.unsure ? ` ${r.unsure} could not be told: they are labelled "Check which way up".` : ""}`, { duration: 8000 });
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't turn the pages."); }
+    finally { task.end(); qc.invalidateQueries({ queryKey: ["batch_pages", b.id] }); }
+  }
+
   /** Sorts an unconfirmed upload again with its QR codes ignored, or used again (upload-group.ts). */
   async function setIgnoreQr(b: Batch, ignore: boolean) {
     const source = ignore ? UPLOAD_IGNORING_QR : "upload";
@@ -230,6 +242,7 @@ function AssessmentPage() {
                     {b.status === "awaiting_confirmation" && <Button size="sm" variant="ghost" onClick={() => setOpen(isOpen ? "" : b.id)}>{isOpen ? "Hide" : "Check the split"}</Button>}
                     {!pr && canReprocess(b) && <ConfirmDelete title={REPROCESS_TITLE} body={REPROCESS_BODY} confirmLabel="Re-process" onConfirm={() => void process(b, true)}
                       trigger={<Button size="sm" variant="ghost">Re-process this upload</Button>} />}
+                    {!pr && b.status === "awaiting_confirmation" && <Button size="sm" variant="ghost" onClick={() => void reorient(b)}>Turn pages upright</Button>}
                     {!pr && canReprocess(b) && b.source !== "email" && <ConfirmDelete title={ignoresQr(b) ? "Sort again using QR codes?" : "Sort again ignoring QR codes?"}
                       body={ignoresQr(b) ? "Pages are given to students and numbered by their QR codes again. Changes you made on the split check are redone." : "For rescanned or photocopied papers, or papers printed for another test: their QR codes name the wrong student or page. Pages are matched to the question paper by their print instead, and you give them to students on the split check (Sort by name). Changes you made on the split check are redone."}
                       confirmLabel="Sort again" onConfirm={() => void setIgnoreQr(b, !ignoresQr(b))}

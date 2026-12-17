@@ -1,17 +1,17 @@
 /** Browser-only scan processing: split spreads, clean phone photos, detect QR and store pages. */
 import { REPROCESS_IN_USE_MESSAGE, stalePagePaths } from "./batch-reprocess";
 import { supabase } from "@/integrations/supabase/client";
-import type { Batch } from "./data";
+import type { Batch, BatchPage } from "./data";
 import { parseQr } from "./qr-payload";
 import { ASSIGNMENT_FLAGS, LANDSCAPE_ASPECT, assignPages, boxOf, centredPageLeft, isDoubleSheet, pageQualityIssues, rotatePoint, rotationFromCorners, sheetLayout, spreadDetection, type GapHints, type Pt } from "./scan-analysis";
 import type { ScanResult } from "./scan.worker";
-import { canvasBlob, cleanUpPage, cropCanvas, splitPageCanvases } from "./page-cleanup.browser";
+import { canvasBlob, cleanUpPage, cropCanvas, splitPageCanvases, turnBatchPage } from "./page-cleanup.browser";
 import { qrSkew, skewAngle, straightenBy, straightenPoint } from "./deskew";
 import type { StampCorner } from "./stamp";
 import { UNREADABLE_SCAN_MESSAGE, everyPageBlank } from "./pdf-options";
 import { textTurn } from "./text-orientation";
 import { ignoresQr } from "./upload-group";
-import { MATCH_IMAGE_WIDTH, matchPrint, pageOfPrint, printSignature, sideTurned, turnedSignature, type PaperPageSignature, type Signature } from "./page-match";
+import { MATCH_IMAGE_WIDTH, matchPrint, pageOfPrint, printSignature, sideTurned, turnedSignature, upsideDownAgainst, type PaperPageSignature, type Signature } from "./page-match";
 
 /** Pixels across one page. A landscape source may hold two pages, so it is drawn twice as wide. */
 export const SCAN_WIDTH = 2000;
@@ -350,4 +350,63 @@ async function assignBatch(batch: Batch, studentIds: Set<string>) {
     // Flags from an earlier assignment are dropped, so re-processing can clear them.
     ...out[i]!, flags: [...new Set([...r.flags.filter((f) => !ASSIGNMENT_FLAGS.includes(f)), ...out[i]!.flags])], template_page_number: out[i]!.template_page_number,
   }).eq("id", r.id)));
+}
+
+/**
+ * The clockwise turn a stored page needs, from what can be seen on it now (owner's request: a "re-orientate"
+ * button once papers are scanned). Its own page of the question paper decides up from down when the page has
+ * a number; otherwise the paper's pages, both ways up; and the letters (text-orientation.ts) decide when it
+ * lies on its side or nothing else can tell. Null when nothing says.
+ */
+function neededTurn(page: Pick<BatchPage, "template_page_number">, img: HTMLCanvasElement, paperPages: PaperPageSignature[]): 0 | 90 | 180 | 270 | null {
+  const data = img.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, img.width, img.height).data;
+  const letters = textTurn(data, img.width, img.height);
+  if (letters === 90 || letters === 270) return letters;
+  const sig = signatureOf(img);
+  const own = paperPages.find((p) => p.page === page.template_page_number);
+  if (own) {
+    if (upsideDownAgainst(sig, own.sig)) return 180;
+    if (upsideDownAgainst(turnedSignature(sig), own.sig)) return 0;
+  } else {
+    const match = paperPages.length ? matchPrint(sig, paperPages) : null;
+    if (match?.turned != null) return match.turned ? 180 : 0;
+  }
+  return letters;
+}
+
+/**
+ * Checks which way up every page of an unconfirmed upload is, and turns the ones that are not upright.
+ * A page with a QR code read (its code says which way up it is) and a page the teacher turned by hand are
+ * left alone. A page that nothing could decide keeps, or gets, the "Check which way up" flag.
+ * Returns how many pages were turned and how many are still unsure.
+ */
+export async function reorientBatch(batch: Batch, onProgress: (done: number, total: number) => void): Promise<{ turned: number; unsure: number }> {
+  const { pages: paperPages } = await paperFor(batch);
+  const { data: rows, error } = await supabase.from("batch_pages").select("*").eq("batch_id", batch.id).order("page_index");
+  if (error) throw new Error("Couldn't load the pages.");
+  const pages = (rows ?? []).filter((p) => p.image_path && p.kind !== "blank");
+  let turned = 0, unsure = 0;
+  for (const [i, page] of pages.entries()) {
+    onProgress(i, pages.length);
+    const info = page.qr_payload as { corners?: unknown; hand_turned?: boolean } | null;
+    if (info?.corners || info?.hand_turned) continue;
+    const { data: blob } = await supabase.storage.from("scans").download(page.image_path!);
+    if (!blob) continue;
+    const bmp = await createImageBitmap(blob);
+    const img = document.createElement("canvas");
+    img.width = bmp.width; img.height = bmp.height;
+    const ctx = img.getContext("2d")!;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, img.width, img.height); ctx.drawImage(bmp, 0, 0); bmp.close();
+    const t = neededTurn(page, img, paperPages);
+    const flags = page.flags.filter((f) => f !== ORIENTATION_UNSURE);
+    if (t == null) {
+      unsure++;
+      if (!page.flags.includes(ORIENTATION_UNSURE)) await supabase.from("batch_pages").update({ flags: [...flags, ORIENTATION_UNSURE] }).eq("id", page.id);
+      continue;
+    }
+    if (t) { await turnBatchPage({ ...page, flags }, img, { deg: t }); turned++; }
+    if (flags.length !== page.flags.length) await supabase.from("batch_pages").update({ flags }).eq("id", page.id);
+  }
+  onProgress(pages.length, pages.length);
+  return { turned, unsure };
 }
