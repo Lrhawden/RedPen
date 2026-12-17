@@ -420,6 +420,15 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
           </Collapsible>
         )}
 
+        {q.mark_scheme.trim() && (
+          <Collapsible defaultOpen>
+            <CollapsibleTrigger className="flex items-center gap-1 text-sm font-medium"><ChevronDown className="h-4 w-4" />Mark scheme</CollapsibleTrigger>
+            <CollapsibleContent className="mt-2">
+              <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border bg-background p-2 text-sm">{q.mark_scheme}</div>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+
         <div className="grid gap-2">
           <div className="flex items-center justify-between gap-3">
             <Label htmlFor="fb">Feedback</Label>
