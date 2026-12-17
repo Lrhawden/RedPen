@@ -34,7 +34,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTabTasks } from "@/hooks/use-tab-work";
 import { startTabWork, tabTask } from "@/lib/tab-work";
 import { BUSY_STATUSES } from "@/lib/marking-progress";
-import { openUpload } from "@/lib/upload-group";
+import { ignoresQr, openUpload, UPLOAD_IGNORING_QR } from "@/lib/upload-group";
 import { assessmentQuery, batchesQuery, classJobsQuery, pagesQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Batch } from "@/lib/data";
 import { MarkingProgress } from "@/components/MarkingProgress";
 import { readScale } from "@/lib/grades";
@@ -115,6 +115,14 @@ function AssessmentPage() {
   if (!a || !a.papers || !a.classes) return null;
   const emailed = batches.filter((b) => b.source === "email" && b.status === "received" && !sorting(b.id));
   const paper = a.papers;
+
+  /** Sorts an unconfirmed upload again with its QR codes ignored, or used again (upload-group.ts). */
+  async function setIgnoreQr(b: Batch, ignore: boolean) {
+    const source = ignore ? UPLOAD_IGNORING_QR : "upload";
+    const { error } = await supabase.from("batches").update({ source }).eq("id", b.id);
+    if (error) { toast.error("Couldn't change the upload."); return; }
+    await process({ ...b, source }, true);
+  }
 
   async function process(b: Batch, reprocess = resumeMustReprocess(b), append?: string[]) {
     if (tabTask(`sort:${b.id}`)) return;
@@ -216,12 +224,16 @@ function AssessmentPage() {
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-medium">Upload {new Date(b.created_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</span>
                   <Badge variant={b.status === "error" ? "destructive" : "secondary"}>{STATUS[b.status ?? "received"]}</Badge>
-                  <span className="text-sm text-muted-foreground">{b.source === "email" ? `Emailed${b.sender_email ? ` by ${b.sender_email}` : ""} · ` : ""}{b.file_paths.length} file{b.file_paths.length === 1 ? "" : "s"}{b.page_count ? ` · ${b.page_count} pages` : ""}</span>
+                  <span className="text-sm text-muted-foreground">{b.source === "email" ? `Emailed${b.sender_email ? ` by ${b.sender_email}` : ""} · ` : ""}{ignoresQr(b) ? "QR codes ignored · " : ""}{b.file_paths.length} file{b.file_paths.length === 1 ? "" : "s"}{b.page_count ? ` · ${b.page_count} pages` : ""}</span>
                   <div className="ml-auto flex gap-2">
                     {!pr && b.status !== "awaiting_confirmation" && b.status !== "confirmed" && b.status !== "rejected" && b.file_paths.length > 0 && <Button size="sm" variant="outline" onClick={() => process(b)}>{b.status === "received" ? "Sort pages" : "Continue"}</Button>}
                     {b.status === "awaiting_confirmation" && <Button size="sm" variant="ghost" onClick={() => setOpen(isOpen ? "" : b.id)}>{isOpen ? "Hide" : "Check the split"}</Button>}
                     {!pr && canReprocess(b) && <ConfirmDelete title={REPROCESS_TITLE} body={REPROCESS_BODY} confirmLabel="Re-process" onConfirm={() => void process(b, true)}
                       trigger={<Button size="sm" variant="ghost">Re-process this upload</Button>} />}
+                    {!pr && canReprocess(b) && b.source !== "email" && <ConfirmDelete title={ignoresQr(b) ? "Sort again using QR codes?" : "Sort again ignoring QR codes?"}
+                      body={ignoresQr(b) ? "Pages are given to students and numbered by their QR codes again. Changes you made on the split check are redone." : "For rescanned or photocopied papers, or papers printed for another test: their QR codes name the wrong student or page. Pages are matched to the question paper by their print instead, and you give them to students on the split check (Sort by name). Changes you made on the split check are redone."}
+                      confirmLabel="Sort again" onConfirm={() => void setIgnoreQr(b, !ignoresQr(b))}
+                      trigger={<Button size="sm" variant="ghost">{ignoresQr(b) ? "Use QR codes" : "Ignore QR codes"}</Button>} />}
                   </div>
                 </div>
                 {b.error && <p className="mt-2 text-sm text-destructive">{b.error}</p>}

@@ -10,6 +10,7 @@ import { qrSkew, skewAngle, straightenBy, straightenPoint } from "./deskew";
 import type { StampCorner } from "./stamp";
 import { UNREADABLE_SCAN_MESSAGE, everyPageBlank } from "./pdf-options";
 import { textTurn } from "./text-orientation";
+import { ignoresQr } from "./upload-group";
 import { MATCH_IMAGE_WIDTH, matchPrint, pageOfPrint, printSignature, sideTurned, turnedSignature, type PaperPageSignature, type Signature } from "./page-match";
 
 /** Pixels across one page. A landscape source may hold two pages, so it is drawn twice as wide. */
@@ -165,6 +166,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
   await supabase.from("batches").update({ status: "processing", error: null }).eq("id", batch.id);
   try {
     const { stampCorner, pages: paperPages } = await paperFor(batch);
+    const noQr = ignoresQr(batch);
     const { data: existing } = await supabase.from("batch_pages").select("page_index, image_path, thumb_path").eq("batch_id", batch.id);
     const written: string[] = [];
     const have = new Set(opts.reprocess ? [] : (existing ?? []).map((r) => r.page_index));
@@ -209,7 +211,9 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
         if (have.has(i)) continue;
         const ctx = part.getContext("2d", { willReadFrequently: true })!;
         const img = ctx.getImageData(0, 0, part.width, part.height);
-        let res = await analyse(img.data, part.width, part.height);
+        // An upload set to ignore QR codes reads them as if they were not there.
+        const read = async (d: Uint8ClampedArray, w: number, h: number) => { const r = await analyse(d, w, h); return noQr ? { ...r, text: null, corners: null } : r; };
+        let res = await read(img.data, part.width, part.height);
         let rotation: 0 | 90 | 180 | 270 = 0;
         let upright = part;
         let corners = res.corners;
@@ -248,7 +252,7 @@ export async function processBatch(batch: Batch, studentIds: Set<string>, onProg
             upright = await cleanUpPage(upright, corners, stampCorner);
             cleaned = true;
             const cleanedCtx = upright.getContext("2d", { willReadFrequently: true })!;
-            res = await analyse(cleanedCtx.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
+            res = await read(cleanedCtx.getImageData(0, 0, upright.width, upright.height).data, upright.width, upright.height);
             corners = res.corners;
             rotation = turned ? 180 : (letters ?? 0) as 0 | 90 | 180 | 270;
             if (corners) {

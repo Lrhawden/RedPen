@@ -16,9 +16,18 @@
  */
 const JOINABLE = new Set(["received", "awaiting_confirmation"]);
 
+/**
+ * An upload whose QR codes are not used (owner's request, December 2026): papers photocopied or printed for
+ * another test carry codes that name the wrong student, page or test. Its pages are sorted like papers not
+ * printed by RedPen: matched to the question paper by their print, turned by their print or letters, and
+ * given to students on the split check (Sort by name). Kept in batches.source, so no migration is needed.
+ */
+export const UPLOAD_IGNORING_QR = "upload_no_qr";
+export const ignoresQr = (b: { source: string | null }) => b.source === UPLOAD_IGNORING_QR;
+
 /** The upload new files should join: the newest one uploaded by hand that is not yet confirmed, or null. */
 export function openUpload<B extends { source: string | null; status: string | null; created_at: string }>(batches: B[], sorting: (b: B) => boolean = () => false): B | null {
-  const open = batches.filter((b) => b.source === "upload" && JOINABLE.has(b.status ?? "received") && !sorting(b));
+  const open = batches.filter((b) => (b.source === "upload" || ignoresQr(b)) && JOINABLE.has(b.status ?? "received") && !sorting(b));
   return open.sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
 }
 
