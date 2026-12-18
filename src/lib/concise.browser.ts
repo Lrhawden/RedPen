@@ -102,7 +102,6 @@ export function heading(doc: JsPDF, x: number, y: number, w: number, title: stri
 }
 
 export interface ConciseOptions {
-  showClassAverage: boolean;
   /** An "Extension questions" side behind each sheet, and a file of answer slips for marking it in class. */
   extension?: boolean;
   /** How many extension questions each explained question gets (EXTENSION_COUNTS). */
@@ -135,6 +134,9 @@ function fixRows(f: Fix): CellIn[][] {
 }
 
 /**
+ * A student's sheet shows the student's own marks only, never the class average beside them (owner's
+ * decision: a comparison to the mean is not feedback, and makes students feel bad). The class report has it.
+ *
  * Draws one student's sheet and returns the explained questions that would not fit on it, for the top of
  * the next side (backPage). It is meant to be one side: with two questions explained in full, a long
  * paper's list of questions goes to three columns (without the topic, which the table above it gives),
@@ -145,30 +147,29 @@ function fixRows(f: Fix): CellIn[][] {
 function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptions): Fix[] {
   const t = pen(doc);
   measure = (x, pt) => { t.size(pt); return t.width(x); };
-  const cls = opt.showClassAverage;
   const grade = gradeFor(ctx.grades ?? null, s.total, s.max);
-  let y = heading(doc, M, M, W, s.name, `${grade != null ? `${gradeText(grade)}     ` : ""}${s.total} / ${s.max}`, [ctx.className, ctx.title].filter(Boolean).join(", "), `${s.pct}%${cls ? `   Class average ${s.classPct}%` : ""}`);
+  let y = heading(doc, M, M, W, s.name, `${grade != null ? `${gradeText(grade)}     ` : ""}${s.total} / ${s.max}`, [ctx.className, ctx.title].filter(Boolean).join(", "), `${s.pct}%`);
 
   // Marks by topic and by skill, side by side. A paper set up with many small topics (one Year 8 paper had
   // 21) gets its topics in two columns across the page and the skills beneath, so the sheet still fits one side.
   const summary = (title: string, rows: GroupRow[], x: number, nameW: number, top = y) => table(doc, x, top,
-    [{ w: nameW + 10 }, { w: 12, align: "right" }, { w: 13, align: "right" }, ...(cls ? [{ w: 14, align: "right" as const }] : [])],
-    [[H(title), H("Score", { align: "right" }), H("You %", { align: "right" }), ...(cls ? [H("Class %", { align: "right" })] : [])],
-      ...rows.map((r) => [{ t: r.name, wrap: true }, score(r.you, r.max), shadeCell(`${pct(r.you, r.max)}%`, pctShade(pct(r.you, r.max))), ...(cls ? [`${pct(r.classAvg, r.max)}%`] : [])])]);
+    [{ w: nameW + 10 }, { w: 12, align: "right" }, { w: 13, align: "right" }],
+    [[H(title), H("Score", { align: "right" }), H("You %", { align: "right" })],
+      ...rows.map((r) => [{ t: r.name, wrap: true }, score(r.you, r.max), shadeCell(`${pct(r.you, r.max)}%`, pctShade(pct(r.you, r.max)))])]);
   const revise = (x: number, top: number) => {
     if (!s.reviseFirst) return;
     t.size(10); const label = "Revise first: ";
     t.text(label, x, top + 3.5, "bold"); t.text(`${s.reviseFirst.name} (${s.reviseFirst.you} of ${s.reviseFirst.max} marks)`, x + t.width(label, "bold"), top + 3.5);
   };
   if (s.topics.length <= MANY_TOPICS) {
-    y = Math.max(summary("Topic", s.topics, M, cls ? 43 : 57), summary("Skill", s.skills, M + 96, cls ? 35 : 49)) + 2;
+    y = Math.max(summary("Topic", s.topics, M, 57), summary("Skill", s.skills, M + 96, 49)) + 2;
     revise(M, y);
     y += 8;
   } else {
     const half = Math.ceil(s.topics.length / 2);
-    y = Math.max(summary("Topic", s.topics.slice(0, half), M, cls ? 39 : 53), summary("Topic", s.topics.slice(half), M + 92, cls ? 39 : 53)) + 3;
+    y = Math.max(summary("Topic", s.topics.slice(0, half), M, 53), summary("Topic", s.topics.slice(half), M + 92, 53)) + 3;
     revise(M, y);
-    y = summary("Skill", s.skills, M + 92, cls ? 39 : 53) + 5;
+    y = summary("Skill", s.skills, M + 92, 53) + 5;
   }
 
   // Every question, in blocks side by side: two with the topic, or three without it.
@@ -176,15 +177,15 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
   const questionList = (blocks: number, draw: boolean): number => {
     const per = Math.ceil(s.questions.length / blocks);
     const gap = 4, blockW = (W - gap * (blocks - 1)) / blocks;
-    const fixed = 14 + 13 + 9 + (cls ? 12 : 0);
-    const cols: Col[] = [{ w: 14 }, ...(blocks === 2 ? [{ w: blockW - fixed }] : []), { w: blocks === 2 ? 13 : blockW - 14 - 9 - (cls ? 12 : 0), align: "right" }, { w: 9, align: "right" }, ...(cls ? [{ w: 12, align: "right" as const }] : [])];
+    const fixed = 14 + 13 + 9;
+    const cols: Col[] = [{ w: 14 }, ...(blocks === 2 ? [{ w: blockW - fixed }] : []), { w: blocks === 2 ? 13 : blockW - 14 - 9, align: "right" }, { w: 9, align: "right" }];
     let end = y;
     for (let b = 0; b < blocks; b++) {
-      const rows: CellIn[][] = [[H("Q"), ...(blocks === 2 ? [H("Topic")] : []), H("Score", { align: "right" }), H("Lost", { align: "right" }), ...(cls ? [H("Class", { align: "right" })] : [])],
+      const rows: CellIn[][] = [[H("Q"), ...(blocks === 2 ? [H("Topic")] : []), H("Score", { align: "right" }), H("Lost", { align: "right" })],
         ...s.questions.slice(b * per, (b + 1) * per).map((q) => {
           const mark = q.mark;
           const you: Cell = mark == null ? { t: `–/${q.max}` } : shadeCell(score(mark, q.max), markShade(mark, q.max));
-          return [q.number, ...(blocks === 2 ? [clip(q.topic, blockW - fixed - 2.4)] : []), you, mark == null || mark >= q.max ? "" : q.max - mark, ...(cls ? [`${oneDp(q.classAvg)}/${q.max}`] : [])];
+          return [q.number, ...(blocks === 2 ? [clip(q.topic, blockW - fixed - 2.4)] : []), you, mark == null || mark >= q.max ? "" : q.max - mark];
         })];
       end = Math.max(end, table(doc, M + b * (blockW + gap), y, cols, rows, { pt: 8.5, rowH: 4.5 }, draw));
     }
