@@ -12,6 +12,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { classJobsQuery, RIGOUR_OPTIONS, scriptsQuery, type Student } from "@/lib/data";
 import { readingProgress } from "@/lib/reading-progress";
 import { kickWorker, remarkScript, retryScript } from "@/lib/jobs.functions";
+import { usePayForRemark } from "@/hooks/use-pay-for-remark";
 import { estimateRequests } from "@/lib/resolveMarks";
 import { gradeFor, gradeText, type GradeScale } from "@/lib/grades";
 
@@ -26,6 +27,7 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, max
   const retry = useServerFn(retryScript);
   const kick = useServerFn(kickWorker);
   const remark = useServerFn(remarkScript);
+  const payForRemark = usePayForRemark();
   const { data: scripts = [] } = useQuery(scriptsQuery(assessmentId));
   const { data: classJobs = [] } = useQuery(classJobsQuery(assessmentId));
   const [shown, setShown] = useState(50);
@@ -45,7 +47,7 @@ export function ScriptList({ assessmentId, classId, students, rigour, board, max
   const refresh = () => qc.invalidateQueries({ queryKey: ["scripts", assessmentId] });
   const doRemark = async (scriptId: string, mode: "keep_transcriptions" | "full") => {
     try { await remark({ data: { scriptId, mode } }); void kick().catch(() => {}); refresh(); toast.success("Re-marking started."); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't re-mark."); }
+    catch (e) { if (!payForRemark(e, assessmentId, [scripts.find((x) => x.id === scriptId)?.student_id])) toast.error(e instanceof Error ? e.message : "Couldn't re-mark."); }
   };
   if (!scripts.length) return <EmptyState image="scan" title="No scripts yet" body="Upload scans and confirm the split to start." />;
   const name = (id: string | null) => { const s = students.find((x) => x.id === id); return s ? `${s.first_name} ${s.last_name}` : "Unknown student"; };

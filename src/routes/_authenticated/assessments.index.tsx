@@ -11,6 +11,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { useServerFn } from "@tanstack/react-start";
+import { billingEstimate } from "@/lib/billing.functions";
+import { formatPence } from "@/lib/billing";
 import { assessmentsQuery, classesQuery, papersQuery, profileQuery, scriptStatusesQuery } from "@/lib/data";
 import { BUSY_STATUSES, listStatus } from "@/lib/marking-progress";
 import { cn } from "@/lib/utils";
@@ -80,6 +83,14 @@ function NewAssessment({ open, onOpenChange }: { open: boolean; onOpenChange: (o
     { key: "title", done: !!title.trim() },
   ]);
   const { reset } = guide;
+  // Pay per batch: the most this class set can cost, before anything is printed (billing.ts).
+  const estimateFn = useServerFn(billingEstimate);
+  const { data: estimate } = useQuery({
+    queryKey: ["billing-estimate", classId, paperId],
+    queryFn: () => estimateFn({ data: { classId, paperId } }),
+    enabled: open && !!classId && !!paperId,
+    staleTime: 60_000,
+  });
   useEffect(() => { if (open) reset(); }, [open, reset]);
 
   async function create(e: React.FormEvent) {
@@ -111,6 +122,11 @@ function NewAssessment({ open, onOpenChange }: { open: boolean; onOpenChange: (o
               <SelectContent>{ready.map((p) => <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>)}</SelectContent></Select>
           </div>
           <div className="grid gap-1.5"><Label htmlFor="at">Title</Label><Input id="at" className={guide.glow("title")} {...guide.track("title")} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Year 10 mock — Physics 1" /></div>
+          {estimate && !estimate.free && estimate.students > 0 && estimate.pages > 0 && (
+            <p className="rounded-md border bg-muted/40 p-3 text-sm">
+              Marking costs up to <strong className="font-medium">{formatPence(estimate.upToPence)}</strong> ({estimate.students} student{estimate.students === 1 ? "" : "s"} × {estimate.pages} page{estimate.pages === 1 ? "" : "s"} at 2p{estimate.setupDue ? ", plus £3 once for a new paper" : ""}). You pay only for the pages you scan, after uploading them.
+            </p>
+          )}
           <DialogFooter><Button type="submit" className={guide.glow("submit")} disabled={busy || !classId || !paperId}>Create</Button></DialogFooter>
         </form>
       </DialogContent>

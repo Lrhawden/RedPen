@@ -12,6 +12,7 @@ import { shouldChain, shouldWaitForRetry, workerLeaseSeconds } from "../worker-c
 import { JobCancelledError } from "./cancellation";
 import { CALLER_TIMEOUT_MS, chainWorker } from "./worker-config.server";
 import { BudgetPausedError, BUDGET_MESSAGE } from "../budget.server";
+import { CAP_MESSAGE, SpendCapError } from "../billing.server";
 
 const CONCURRENCY = 4;
 const MARKING_JOB_KINDS = ["mark_script", "referee", "feedback"];
@@ -157,6 +158,13 @@ export async function runOne(admin: JobContext["admin"], job: AiJob, handlerOver
       await admin.from("ai_jobs").update({ status: "failed", error: BUDGET_MESSAGE, locked_at: null })
         .eq("teacher_id", job.teacher_id).eq("status", "queued").in("kind", MARKING_JOB_KINDS);
       if (job.script_id) await admin.from("scripts").update({ status: "error", error: BUDGET_MESSAGE }).eq("id", job.script_id);
+      return "retry";
+    }
+    if (e instanceof SpendCapError) {
+      // The class has used what was paid for it: stop this job without retrying. Its other jobs stop the same way
+      // at their first request, so nothing more is spent and other classes carry on.
+      await admin.from("ai_jobs").update({ status: "failed", error: CAP_MESSAGE, locked_at: null }).eq("id", job.id);
+      if (job.script_id) await admin.from("scripts").update({ status: "error", error: CAP_MESSAGE }).eq("id", job.script_id);
       return "retry";
     }
     if (e instanceof AiBlockedError) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -18,6 +18,8 @@ import { batchPagesQuery, profileQuery, type Assessment, type Batch, type Paper,
 import { looseNumbers, pageCountMessage, splitIssues } from "@/lib/scan-analysis";
 import { enqueueReadJobs, kickWorker, budgetStatus } from "@/lib/jobs.functions";
 import { estimateClassSet } from "@/lib/cost-estimate";
+import { billingQuote, confirmPayment, startCheckout, type Quote } from "@/lib/billing.functions";
+import { formatPence, PAGE_PENCE, PAYMENT_NEEDED } from "@/lib/billing";
 import { isExtendedAnswer } from "@/lib/question-depth";
 import { budgetLevel } from "@/lib/budget";
 import type { StampCorner } from "@/lib/stamp";
@@ -30,9 +32,14 @@ import { startTabWork, withTabWork } from "@/lib/tab-work";
  type Page = Awaited<ReturnType<ReturnType<typeof batchPagesQuery>["queryFn"] & {}>>[number];
 const ANSWER = new Set(["personalised", "answer"]);
 
-interface Props { batch: Batch; assessment: Assessment; paper: Paper; students: Student[]; questions: Question[]; regions: Region[]; paperPages: PaperPage[]; /** Called once the scripts are queued for reading and marking. */ onStarted?: () => void }
+interface Props {
+  batch: Batch; assessment: Assessment; paper: Paper; students: Student[]; questions: Question[]; regions: Region[]; paperPages: PaperPage[];
+  /** Called once the scripts are queued for reading and marking. */ onStarted?: () => void;
+  /** Stripe Checkout's return: a session id once paid, or "cancelled". */ paid?: string | undefined;
+  /** Called once the return from Stripe has been dealt with, to take it out of the address. */ onPaidSeen?: () => void;
+}
 
-export function SplitCheck({ batch, assessment, paper, students, questions, regions, paperPages, onStarted }: Props) {
+export function SplitCheck({ batch, assessment, paper, students, questions, regions, paperPages, onStarted, paid, onPaidSeen }: Props) {
   const qc = useQueryClient();
   const { data } = useSuspenseQuery(batchPagesQuery(batch.id));
   const [pages, setPages] = useState<Page[]>(data);
@@ -57,7 +64,11 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
   const sorting: string | null = null;
   // Students who already have pages from an earlier upload: the teacher adds these pages to theirs, or replaces them.
   const [earlier, setEarlier] = useState<Map<string, BatchPage[]> | null>(null);
-  const [costCheck, setCostCheck] = useState<{ estimate: ReturnType<typeof estimateClassSet>; monthly: { spent: number; limit: number | null } } | null>(null);
+  const [costCheck, setCostCheck] = useState<{ estimate: ReturnType<typeof estimateClassSet>; monthly: { spent: number; limit: number | null }; quote: Quote } | null>(null);
+  const getQuote = useServerFn(billingQuote);
+  const checkout = useServerFn(startCheckout);
+  const confirmPaid = useServerFn(confirmPayment);
+  const [paying, setPaying] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }));
   const expected = paper.layout_mode === "template" ? paperPages.length || null : null;
   // Only a page with somewhere to write an answer can be missing: not the cover, the paper's own blank pages or a booklet's padding.
@@ -165,17 +176,56 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
     if (paper.layout_mode === "template" && !regions.length) { toast.error("The paper has no answer regions."); return; }
     setBusy("Estimating…");
     try {
-      const [{ data: history, error }, monthly] = await Promise.all([
+      const [{ data: history, error }, monthly, quote] = await Promise.all([
         supabase.from("ai_calls").select("kind, role, input_tokens, output_tokens").eq("teacher_id", assessment.teacher_id).eq("ok", true).order("created_at", { ascending: false }).limit(2000),
         getBudget(),
+        getQuote({ data: { assessmentId: assessment.id, papers: papersOf(pages) } }),
       ]);
       if (error) throw error;
       const pageTotal = [...groups.values()].reduce((n, list) => n + list.length, 0);
       const estimate = estimateClassSet({ scripts: groups.size, pagesPerScript: groups.size ? pageTotal / groups.size : 1, questionsPerScript: questions.length, extendedQuestions: questions.filter(isExtendedAnswer).length, history: (history ?? []).filter((h): h is { kind: string; role: string; input_tokens: number | null; output_tokens: number | null } => !!h.kind && !!h.role) });
-      setCostCheck({ estimate, monthly });
-    } catch { toast.error("Couldn't estimate the class-set cost."); }
+      setCostCheck({ estimate, monthly, quote });
+    } catch { toast.error("Couldn't work out the cost of marking."); }
     finally { setBusy(null); }
   }
+
+  /** Each student's pages that will be read, as the server is asked to price them (billing.functions.ts). */
+  function papersOf(list: BatchPage[]) {
+    const m = new Map<string, number>();
+    for (const p of list) if (p.student_id && p.kind && ANSWER.has(p.kind)) m.set(p.student_id, (m.get(p.student_id) ?? 0) + 1);
+    return [...m].map(([studentId, n]) => ({ studentId, pages: n }));
+  }
+
+  /** Sends the teacher to Stripe Checkout. Marking starts when they come back paid (the paid prop). */
+  async function pay() {
+    setPaying(true);
+    try {
+      const { url } = await checkout({ data: { assessmentId: assessment.id, papers: papersOf(pages) } });
+      if (url) { window.location.assign(url); return; }
+      // Already covered (paid in another tab): carry straight on.
+      setCostCheck(null);
+      void startMarking();
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't start the payment."); }
+    setPaying(false);
+  }
+
+  // Back from Stripe: check the payment with Stripe, then start marking. Runs once per return.
+  const paidSeen = useRef<string | null>(null);
+  useEffect(() => {
+    if (!paid || paidSeen.current === paid) return;
+    paidSeen.current = paid;
+    onPaidSeen?.();
+    if (paid === "cancelled") { toast("Payment cancelled. Nothing was charged, and the papers are here when you are ready."); return; }
+    void (async () => {
+      try {
+        const r = await confirmPaid({ data: { sessionId: paid } });
+        if (!r.paid) { toast.error("Stripe hasn't confirmed the payment yet. Press Confirm and start marking again in a minute."); return; }
+        toast.success("Payment received. Starting the marking now.");
+        await startMarking();
+      } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't check the payment."); }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paid]);
 
   /** Pages from other uploads already in these students' scripts, by student. */
   async function pagesFromEarlierUploads(): Promise<Map<string, BatchPage[]>> {
@@ -214,6 +264,12 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
         for (const [sid, before] of earlier) list.push(...combinePages(before, pages.filter((p) => p.student_id === sid)));
       }
       setEarlier(null);
+      // Pages added from an earlier upload change the bill: ask again before anything is changed.
+      const quote = await getQuote({ data: { assessmentId: assessment.id, papers: papersOf(list) } });
+      if (quote.mode === "pay") {
+        setCostCheck((old) => old ? { ...old, quote } : { estimate: { credits: 0, historicalRoles: 0, totalRoles: 0 }, monthly: { spent: 0, limit: null }, quote });
+        return;
+      }
       const { confirmSplit } = await import("@/lib/split-confirm.browser");
       const r = await confirmSplit({ assessment, paper, batch, pages: list, questions, regions, paperPages, reopenBlankKeys, enqueue: (jobs) => enqueue({ data: { assessmentId: assessment.id, jobs } }), onProgress: report });
       void kick().catch(() => console.warn("Worker will start on the next scheduled check"));
@@ -221,7 +277,10 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
       qc.invalidateQueries({ queryKey: ["batches", assessment.id] });
       qc.invalidateQueries({ queryKey: ["scripts", assessment.id] });
       onStarted?.();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't start marking."); }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "";
+      toast.error(message === PAYMENT_NEEDED ? "These pages need paying for first. Press Confirm and start marking to see the bill." : message || "Couldn't start marking.");
+    }
     finally { task.end(); }
   }
 
@@ -347,6 +406,17 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
       </Dialog>
       <Dialog open={!!costCheck} onOpenChange={(o) => !o && setCostCheck(null)}>
         <DialogContent>
+          {costCheck && costCheck.quote.mode !== "free" ? <>
+            <DialogHeader><DialogTitle>{costCheck.quote.mode === "pay" ? "Pay and mark" : "Start marking"}</DialogTitle><DialogDescription>{groups.size} paper{groups.size === 1 ? "" : "s"} · {costCheck.quote.bill.newPages + costCheck.quote.bill.remarkPages} page{costCheck.quote.bill.newPages + costCheck.quote.bill.remarkPages === 1 ? "" : "s"} to read</DialogDescription></DialogHeader>
+            <BillSummary quote={costCheck.quote} />
+            {warnings.length > 0 && <p role="alert" className="rounded-md border border-mark bg-mark-soft p-3 text-sm">{warnings.length} paper{warnings.length === 1 ? " does" : "s do"} not have every page. Questions on a page that was not scanned will be shown as "answer not found".</p>}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setCostCheck(null)}>Back</Button>
+              {costCheck.quote.mode === "pay"
+                ? <Button disabled={paying || !!busy} onClick={() => void pay()}>{paying ? <><Loader2 className="h-4 w-4 animate-spin" />Opening payment…</> : `Pay ${formatPence(costCheck.quote.bill.amountPence)} and mark`}</Button>
+                : <Button disabled={!!busy} onClick={() => { setCostCheck(null); void startMarking(); }}>Confirm and start marking</Button>}
+            </DialogFooter>
+          </> : <>
           <DialogHeader><DialogTitle>Confirm estimated marking cost</DialogTitle><DialogDescription>{groups.size} script{groups.size === 1 ? "" : "s"}</DialogDescription></DialogHeader>
           {costCheck && <div className="grid gap-3 text-sm">
             <p className="font-display text-3xl">About US${costCheck.estimate.credits.toFixed(3)}</p>
@@ -357,6 +427,7 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
             {budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "stopped" && <p role="alert" className="rounded-md border border-destructive bg-destructive/10 p-3">This estimate would reach your monthly limit. Raise the limit in Settings before starting.</p>}
           </div>}
           <DialogFooter><Button variant="outline" onClick={() => setCostCheck(null)}>Back</Button><Button disabled={!!busy || !costCheck || budgetLevel(costCheck.monthly.spent, costCheck.monthly.limit, costCheck.estimate.credits) === "stopped"} onClick={() => { setCostCheck(null); void startMarking(); }}>Confirm and start marking</Button></DialogFooter>
+          </>}
         </DialogContent>
       </Dialog>
 
@@ -368,6 +439,24 @@ export function SplitCheck({ batch, assessment, paper, students, questions, regi
       </Dialog>
     </div>
   );
+}
+
+/** The bill for confirming a class set, in plain words. */
+export function BillSummary({ quote }: { quote: Exclude<Quote, { mode: "free" }> }) {
+  const b = quote.bill;
+  const pagesPence = b.amountPence - b.setupFeePence;
+  return <div className="grid gap-2 text-sm">
+    <p className="font-display text-3xl">{quote.mode === "pay" ? formatPence(b.amountPence) : "Nothing to pay"}</p>
+    <ul className="grid gap-1 text-muted-foreground">
+      {b.newPages > 0 && <li>{b.newPages} page{b.newPages === 1 ? "" : "s"} to mark at {PAGE_PENCE}p a page</li>}
+      {b.freeRemarks > 0 && <li>{b.freeRemarks} paper{b.freeRemarks === 1 ? "" : "s"} marked again free (you have a few free re-marks for each class)</li>}
+      {b.remarkPages > 0 && <li>{b.remarkPages} page{b.remarkPages === 1 ? "" : "s"} marked again at {PAGE_PENCE}p a page</li>}
+      {b.pagesCovered > 0 && <li>{b.pagesCovered} page{b.pagesCovered === 1 ? " is" : "s are"} already paid for</li>}
+      {quote.mode === "pay" && <li>{b.pagesDue} page{b.pagesDue === 1 ? "" : "s"}: {formatPence(pagesPence)}{b.minimumApplied ? " (the smallest payment is £2; pages left over cover later re-marks of this class)" : ""}</li>}
+      {b.setupFeePence > 0 && <li>New paper set-up, once only: {formatPence(b.setupFeePence)}</li>}
+    </ul>
+    {quote.mode === "pay" && <p>You pay by card, Google Pay or Apple Pay on a secure Stripe page. Marking starts as soon as the payment goes through.</p>}
+  </div>;
 }
 
 function CropPreview({ studentId, pages, questions, regions, paper, paperPages, reopened, onReopen, markedByTeacher }: { studentId: string; pages: Page[]; questions: Question[]; regions: Region[]; paper: Paper; paperPages: PaperPage[]; reopened: Set<string>; onReopen: (key: string) => void; markedByTeacher: boolean }) {

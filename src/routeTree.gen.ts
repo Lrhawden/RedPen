@@ -28,6 +28,7 @@ import { Route as AuthenticatedPapersIndexRouteImport } from './routes/_authenti
 import { Route as AuthenticatedPapersPaperIdRouteImport } from './routes/_authenticated/papers.$paperId'
 import { Route as ApiPublicInboundScanRouteImport } from './routes/api/public/inbound-scan'
 import { Route as ApiPublicRetentionRouteImport } from './routes/api/public/retention'
+import { Route as ApiPublicStripeWebhookRouteImport } from './routes/api/public/stripe-webhook'
 import { Route as ApiPublicWorkerRouteImport } from './routes/api/public/worker'
 import { Route as ApiPublicWorkerWakeRouteImport } from './routes/api/public/worker-wake'
 import { Route as AuthenticatedAssessmentsAssessmentIdScriptsScriptIdRouteImport } from './routes/_authenticated/assessments.$assessmentId_.scripts.$scriptId'
@@ -132,6 +133,11 @@ const ApiPublicRetentionRoute = ApiPublicRetentionRouteImport.update({
   path: '/api/public/retention',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicStripeWebhookRoute = ApiPublicStripeWebhookRouteImport.update({
+  id: '/api/public/stripe-webhook',
+  path: '/api/public/stripe-webhook',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicWorkerRoute = ApiPublicWorkerRouteImport.update({
   id: '/api/public/worker',
   path: '/api/public/worker',
@@ -165,6 +171,7 @@ export interface FileRoutesByFullPath {
   '/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/api/public/inbound-scan': typeof ApiPublicInboundScanRoute
   '/api/public/retention': typeof ApiPublicRetentionRoute
+  '/api/public/stripe-webhook': typeof ApiPublicStripeWebhookRoute
   '/api/public/worker': typeof ApiPublicWorkerRoute
   '/api/public/worker-wake': typeof ApiPublicWorkerWakeRoute
   '/assessments/': typeof AuthenticatedAssessmentsIndexRoute
@@ -188,6 +195,7 @@ export interface FileRoutesByTo {
   '/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/api/public/inbound-scan': typeof ApiPublicInboundScanRoute
   '/api/public/retention': typeof ApiPublicRetentionRoute
+  '/api/public/stripe-webhook': typeof ApiPublicStripeWebhookRoute
   '/api/public/worker': typeof ApiPublicWorkerRoute
   '/api/public/worker-wake': typeof ApiPublicWorkerWakeRoute
   '/assessments': typeof AuthenticatedAssessmentsIndexRoute
@@ -213,6 +221,7 @@ export interface FileRoutesById {
   '/_authenticated/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/api/public/inbound-scan': typeof ApiPublicInboundScanRoute
   '/api/public/retention': typeof ApiPublicRetentionRoute
+  '/api/public/stripe-webhook': typeof ApiPublicStripeWebhookRoute
   '/api/public/worker': typeof ApiPublicWorkerRoute
   '/api/public/worker-wake': typeof ApiPublicWorkerWakeRoute
   '/_authenticated/assessments/': typeof AuthenticatedAssessmentsIndexRoute
@@ -238,6 +247,7 @@ export interface FileRouteTypes {
     | '/papers/$paperId'
     | '/api/public/inbound-scan'
     | '/api/public/retention'
+    | '/api/public/stripe-webhook'
     | '/api/public/worker'
     | '/api/public/worker-wake'
     | '/assessments/'
@@ -261,6 +271,7 @@ export interface FileRouteTypes {
     | '/papers/$paperId'
     | '/api/public/inbound-scan'
     | '/api/public/retention'
+    | '/api/public/stripe-webhook'
     | '/api/public/worker'
     | '/api/public/worker-wake'
     | '/assessments'
@@ -285,6 +296,7 @@ export interface FileRouteTypes {
     | '/_authenticated/papers/$paperId'
     | '/api/public/inbound-scan'
     | '/api/public/retention'
+    | '/api/public/stripe-webhook'
     | '/api/public/worker'
     | '/api/public/worker-wake'
     | '/_authenticated/assessments/'
@@ -304,6 +316,7 @@ export interface RootRouteChildren {
   TTokenRoute: typeof TTokenRoute
   ApiPublicInboundScanRoute: typeof ApiPublicInboundScanRoute
   ApiPublicRetentionRoute: typeof ApiPublicRetentionRoute
+  ApiPublicStripeWebhookRoute: typeof ApiPublicStripeWebhookRoute
   ApiPublicWorkerRoute: typeof ApiPublicWorkerRoute
   ApiPublicWorkerWakeRoute: typeof ApiPublicWorkerWakeRoute
 }
@@ -443,6 +456,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicRetentionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/stripe-webhook': {
+      id: '/api/public/stripe-webhook'
+      path: '/api/public/stripe-webhook'
+      fullPath: '/api/public/stripe-webhook'
+      preLoaderRoute: typeof ApiPublicStripeWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/worker': {
       id: '/api/public/worker'
       path: '/api/public/worker'
@@ -509,6 +529,7 @@ const rootRouteChildren: RootRouteChildren = {
   TTokenRoute: TTokenRoute,
   ApiPublicInboundScanRoute: ApiPublicInboundScanRoute,
   ApiPublicRetentionRoute: ApiPublicRetentionRoute,
+  ApiPublicStripeWebhookRoute: ApiPublicStripeWebhookRoute,
   ApiPublicWorkerRoute: ApiPublicWorkerRoute,
   ApiPublicWorkerWakeRoute: ApiPublicWorkerWakeRoute,
 }
