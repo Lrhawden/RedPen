@@ -137,7 +137,7 @@ function pill(doc: JsPDF, text: string, x: number, y: number, pt: number, fill: 
   return w;
 }
 
-/** The three headline cards: the total, the topic to start with, and the strongest topic. */
+/** The three headline cards: the total, "Room to improve" (the topic to start with) and "Strengths" (the strongest topic); the owner's wording. */
 function headlineCards(doc: JsPDF, s: StudentSummary, grade: string | null, y: number): number {
   const t = pen(doc);
   const gap = 4, w = (W - 2 * gap) / 3, h = 20;
@@ -158,9 +158,9 @@ function headlineCards(doc: JsPDF, s: StudentSummary, grade: string | null, y: n
   doc.setTextColor(...TEAL); t.size(20); t.text(`${s.total}/${s.max}`, x, y + 15, "bold");
   if (grade) { t.size(11); t.text(grade, M + w - 3.5, y + 15, "bold", "right"); }
   doc.setTextColor(...INK);
-  x = card(1, s.reviseFirst ? "Start with" : "Nothing to fix", AMBER_SOFT, AMBER);
+  x = card(1, "Room to improve", AMBER_SOFT, AMBER);
   if (s.reviseFirst) topic(x, s.reviseFirst); else { t.size(11); t.text("Full marks", x, y + 11, "bold"); }
-  if (s.strongest) { x = card(2, statusOf(pct(s.strongest.you, s.strongest.max)) === "Secure" ? "Secure" : "Strongest so far", null, TEAL); topic(x, s.strongest); }
+  if (s.strongest) { x = card(2, "Strengths", null, TEAL); topic(x, s.strongest); }
   return y + h;
 }
 
@@ -171,7 +171,7 @@ function headlineCards(doc: JsPDF, s: StudentSummary, grade: string | null, y: n
  */
 function marksByTopic(doc: JsPDF, s: StudentSummary, top: number, draw: boolean): number {
   const t = pen(doc);
-  const nameW = 46, scoreX = M + nameW + 12, statusX = scoreX + 3, tilesX = statusX + 27, tilesW = M + W - tilesX;
+  const tick = 5.5, nameW = 46, scoreX = M + tick + nameW + 9, statusX = scoreX + 3, tilesX = statusX + 27, tilesW = M + W - tilesX;
   const pt = 9.5, tilePt = 8, tileH = 5, pitch = 6.2;
   const label = (q: StudentSummary["questions"][number]) => ({ n: q.number, m: q.mark == null ? `–/${q.max}` : `${q.mark}/${q.max}` });
   t.size(tilePt);
@@ -179,8 +179,8 @@ function marksByTopic(doc: JsPDF, s: StudentSummary, top: number, draw: boolean)
   const per = Math.max(1, Math.floor((tilesW + 1.2) / (tileW + 1.2)));
   let y = top;
   if (draw) {
-    doc.setTextColor(...TEAL); t.size(11.5); t.text("Where your marks came from", M, y + 3.5, "bold");
-    doc.setTextColor(...MUTED); t.size(8); t.text("Each question:  green = full marks,  light green = some marks", M + W, y + 3.5, "normal", "right");
+    doc.setTextColor(...TEAL); t.size(11.5); t.text("1  Where your marks came from", M, y + 3.5, "bold");
+    doc.setTextColor(...MUTED); t.size(8); t.text("Tick a topic when you have revised it.   Green = full marks,  light green = some marks", M + W, y + 3.5, "normal", "right");
     doc.setTextColor(...INK);
   }
   y += 6;
@@ -192,7 +192,9 @@ function marksByTopic(doc: JsPDF, s: StudentSummary, top: number, draw: boolean)
     const h = Math.max(name.length * lead(pt), lines * pitch) + 1.6;
     if (draw) {
       doc.setLineWidth(0.15); doc.setDrawColor(...HAIR); doc.line(M, y, M + W, y);
-      t.size(pt); name.forEach((l, i) => t.text(l, M, y + 4.6 + i * lead(pt), "bold"));
+      // A box to tick when the topic has been revised: the sheet is something to work through, not only to read.
+      doc.setLineWidth(0.3); doc.setDrawColor(...MUTED); doc.roundedRect(M, y + 1.7, 3.4, 3.4, 0.6, 0.6, "S");
+      t.size(pt); name.forEach((l, i) => t.text(l, M + tick, y + 4.6 + i * lead(pt), "bold"));
       t.text(`${row.you}/${row.max}`, scoreX, y + 4.6, "normal", "right");
       const first = row === s.reviseFirst, status = statusOf(pct(row.you, row.max));
       if (first) pill(doc, "Start here", statusX, y + 1.1, 8.5, AMBER_SOFT);
@@ -229,8 +231,9 @@ function explainCard(doc: JsPDF, f: Fix, top: number, pt: number, draw: boolean)
   const pad = 3.5, labelW = 33, textX = M + pad + labelW, textW = W - 2 * pad - labelW, lh = lead(pt), gap = 1.7;
   t.size(pt);
   const wrapAll = (text: string) => text.split("\n").flatMap((p) => t.wrap(p, textW));
+  const missed = f.todo.trim() ? t.wrap(f.todo.trim(), textW) : [];
+  const missedH = missed.length ? missed.length * lh + 3 : 0;
   const parts = ([
-    ["What you missed", f.todo],
     ["The idea", f.explainer],
     ["How to answer it", f.steps.map((x, i) => `${i + 1}. ${x}`).join("\n")],
     f.keyFacts.length ? ["Key facts", f.keyFacts.map((k) => `• ${k}`).join("\n")] : ["Key words", f.keywords],
@@ -240,7 +243,7 @@ function explainCard(doc: JsPDF, f: Fix, top: number, pt: number, draw: boolean)
   const headH = 8.5;
   const bodyH = parts.reduce((n, p) => n + p.lines.length * lh + gap, 0);
   const modelH = model.length ? model.length * lh + 3 : 0;
-  const h = headH + bodyH + modelH + (model.length ? pad : pad - gap);
+  const h = headH + (missedH ? missedH + 2.2 : 0) + bodyH + modelH + (model.length ? pad : pad - gap);
   if (!draw) return top + h;
 
   doc.setLineWidth(0.3); doc.setDrawColor(...HAIR); doc.roundedRect(M, top, W, h, 2, 2, "S");
@@ -253,6 +256,14 @@ function explainCard(doc: JsPDF, f: Fix, top: number, pt: number, draw: boolean)
   doc.setTextColor(...MUTED); t.size(10); t.text(clip(f.topic, W - 2 * pad - qW - markW - 8, 10), M + pad + qW + 3, top + 6);
   doc.setTextColor(...INK);
   let y = top + headH;
+  if (missed.length) {
+    // What this student missed is the one part written for them, so it is picked out first.
+    doc.setFillColor(...AMBER_SOFT); doc.roundedRect(M + pad - 1.5, y, W - 2 * pad + 3, missedH, 1.5, 1.5, "F");
+    doc.setFillColor(...AMBER); doc.rect(M + pad - 1.5, y + 1, 1, missedH - 2, "F");
+    t.size(pt - 0.5); t.text("What you missed", M + pad + 1.5, y + 1.5 + lh * 0.78, "bold");
+    t.size(pt); missed.forEach((l, i) => t.text(l, textX, y + 1.5 + lh * 0.78 + i * lh));
+    y += missedH + 2.2;
+  }
   for (const p of parts) {
     t.size(pt - 0.5); doc.setTextColor(...TEAL); t.text(p.label, M + pad, y + lh * 0.78, "bold");
     t.size(pt); doc.setTextColor(...INK);
@@ -271,7 +282,7 @@ function explainCard(doc: JsPDF, f: Fix, top: number, pt: number, draw: boolean)
 /** A run of explained questions under their title; returns where they end. */
 function explained(doc: JsPDF, list: Fix[], top: number, pt: number, draw: boolean, more = false): number {
   if (!list.length) return top;
-  if (draw) { const t = pen(doc); doc.setTextColor(...TEAL); t.size(11.5); t.text(explainedTitle(list.length, more), M, top + 3.5, "bold"); doc.setTextColor(...INK); }
+  if (draw) { const t = pen(doc); doc.setTextColor(...TEAL); t.size(11.5); t.text(`2  ${explainedTitle(list.length, more)}`, M, top + 3.5, "bold"); doc.setTextColor(...INK); }
   return list.reduce((at, f) => explainCard(doc, f, at, pt, draw) + FIX_GAP, top + 6) - FIX_GAP;
 }
 
@@ -359,10 +370,10 @@ function extensionBlock(doc: JsPDF, b: ExtensionBlock, first: number, x: number,
 function backPage(doc: JsPDF, ctx: Ctx, name: string, carried: Fix[], blocks: ExtensionBlock[]) {
   const t = pen(doc);
   doc.addPage("a4", "portrait");
-  let y = studentHeading(doc, name, blocks.length && !carried.length ? "Extension questions" : "", [ctx.className, ctx.title].filter(Boolean).join(", "));
+  let y = studentHeading(doc, name, blocks.length && !carried.length ? "3  Extension questions" : "", [ctx.className, ctx.title].filter(Boolean).join(", "));
   if (carried.length) {
     y = explained(doc, carried, y, CARRY_PT, true, true) + 7;
-    if (blocks.length) { doc.setTextColor(...TEAL); t.size(11.5); t.text("Extension questions", M, y + 3.5, "bold"); doc.setTextColor(...INK); y += 7; }
+    if (blocks.length) { doc.setTextColor(...TEAL); t.size(11.5); t.text("3  Extension questions", M, y + 3.5, "bold"); doc.setTextColor(...INK); y += 7; }
   }
   if (!blocks.length) return;
   const own = blocks.some((b) => !b.stretch);
