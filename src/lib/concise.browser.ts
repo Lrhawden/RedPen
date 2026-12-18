@@ -1,23 +1,22 @@
 /**
  * Browser-only: the "concise" downloads as PDFs. Import dynamically.
  *
- * Each student's sheet is one side of A4 (the questions to fix go overleaf only on a very long paper),
- * with, when asked for, a "Try it again" side behind it: three short questions with explainers, the last
- * leading into one question from the test, cut word for word from the blank question paper (tryAgainPlan,
- * concise.ts). Their answers and what full marks looks like on that question (slipMarking) go on slips, one per student, in a file of
- * their own for marking in class. The class report is a landscape grid followed by one page on what to teach next. Both are laid
- * out as tables cut from a spreadsheet, at the owner's request: the Calibri-like paper font, thin grey
- * gridlines, a grey bold header row, numbers to the right, and the pale red, amber and green fills of
- * conditional formatting. The figures come from concise.ts.
+ * Each student's sheet is one side of A4: marks by topic and skill, every question's mark, and two
+ * questions explained in full (the explanations go overleaf only when nothing else makes them fit), with,
+ * when asked for, an "Extension questions" side behind it: new questions on the two ideas just explained
+ * (extensionPlan, concise.ts). Their answers go on slips, one per student, in a file of their own for
+ * marking in class. The class report is a landscape grid followed by one page on what to teach next. Both
+ * are laid out as tables cut from a spreadsheet, at the owner's request: the Calibri-like paper font, thin
+ * grey gridlines, a grey bold header row, numbers to the right, and the fills of conditional formatting:
+ * green only on a student's sheet (SHADE), red, amber and green on the teacher's report (RAG). The figures
+ * come from concise.ts.
  */
 import type { jsPDF as JsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
 import { addPaperFonts } from "./pdf-fonts.browser";
-import { questionSnips, slipMarking, type SnipRegion } from "./retry-snip";
 import { finish, pen } from "./marked-papers.browser";
-import { readBreakdown } from "./feedback-tailoring";
 import { gradeCounts, gradeFor, gradeText, type GradeScale } from "./grades";
-import { clipped, classSummary, oneDp, pct, rag, share, shortQuestion, studentSummary, tryAgainPlan, type CQuestion, type Fix, type Support, type TryPlan, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type StudentSummary } from "./concise";
+import { clipped, classSummary, extensionPlan, markShade, oneDp, pct, pctShade, rag, share, studentSummary, type CQuestion, type ExtensionBlock, type Fix, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type Shade, type StudentSummary } from "./concise";
 
 type RGB = [number, number, number];
 export const INK: RGB = [0, 0, 0], GRID: RGB = [128, 128, 128], HEAD: RGB = [217, 217, 217];
@@ -37,6 +36,13 @@ export interface TableStyle { pt?: number; rowH?: number; pad?: number }
 export const H = (t: string | number, extra: Partial<Cell> = {}): Cell => ({ t, bold: true, fill: HEAD, ...extra });
 export const R = (t: string | number, extra: Partial<Cell> = {}): Cell => ({ t, align: "right", ...extra });
 export const ragCell = (t: string | number, percent: number, extra: Partial<Cell> = {}): Cell => ({ t, ...RAG[rag(percent)], ...extra });
+/** A student's own sheet: green for marks gained, light green for some of them, and no fill for none (markShade, concise.ts). */
+export const SHADE: Record<Shade, { fill?: RGB; color?: RGB }> = {
+  full: { fill: [160, 218, 171], color: [0, 80, 0] },
+  part: { fill: [218, 240, 222] },
+  none: {},
+};
+const shadeCell = (t: string | number, shade: Shade): Cell => ({ t, ...SHADE[shade] });
 
 /** A ruled table, like a range pasted from a spreadsheet. Returns where it ends; with `draw` false it only measures. */
 export function table(doc: JsPDF, x: number, y: number, cols: Col[], rows: CellIn[][], { pt = 9, rowH = 4.8, pad = 1.2 }: TableStyle = {}, draw = true): number {
@@ -97,15 +103,45 @@ export function heading(doc: JsPDF, x: number, y: number, w: number, title: stri
 
 export interface ConciseOptions {
   showClassAverage: boolean;
-  /** A "Try it again" side behind each sheet, and a file of answer slips for marking it in class. */
-  tryAgain?: boolean;
-  /** Key words and sentence starters on the "Try it again" side, for lower sets. */
-  support?: Support;
+  /** An "Extension questions" side behind each sheet, and a file of answer slips for marking it in class. */
+  extension?: boolean;
+  /** How many extension questions each explained question gets (EXTENSION_COUNTS). */
+  extensionCount?: number;
 }
 /** grades: the paper's grade boundaries (grades.ts), when it has any; every total is then shown with its grade. */
 interface Ctx { title: string; className: string; questions: CQuestion[]; author?: string; grades?: GradeScale | null }
 
-/** Draws one student's sheet and returns the questions to fix it shows (fewer than chosen when they would not fit). */
+/** The explained questions' table: a label beside each part, and the question's topic and the student's mark in its header row. */
+const FIX_COLS: Col[] = [{ w: 34 }, { w: 114 }, { w: 32, align: "right" }];
+/** Tried in turn until the sheet fits one side: the type the explained questions are set in. */
+const FIX_STYLES: TableStyle[] = [{ pt: 9.5, rowH: 5 }, { pt: 9, rowH: 4.7 }, { pt: 8.5, rowH: 4.4 }];
+
+/** The type an explanation is set in when it has moved overleaf, and the space between two explanations. */
+const CARRY_STYLE: TableStyle = { pt: 9, rowH: 4.7 }, FIX_GAP = 2.5;
+const explainedTitle = (n: number, more = false) => `${n === 1 ? "One" : "Two"} ${more ? "more " : ""}question${n === 1 ? "" : "s"} explained`;
+
+/** One question explained: what this student missed, then the paper's breakdown of it, a labelled row for each part it has. */
+function fixRows(f: Fix): CellIn[][] {
+  const row = (label: string, text: string): CellIn[][] => (text.trim() ? [[{ t: label, bold: true }, { t: text, wrap: true, span: 2 }]] : []);
+  return [
+    [H(`Question ${f.number}`), H(clip(f.topic, 111, 9)), H(`Your mark ${f.mark}/${f.max}`, { align: "right" })],
+    ...row("What you missed", f.todo),
+    ...row("The idea", f.explainer),
+    ...row("How to answer it", f.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")),
+    ...(f.keyFacts.length ? row("Key facts", f.keyFacts.map((k) => `• ${k}`).join("\n")) : row("Key words", f.keywords)),
+    ...row("Where marks are lost", f.mistake),
+    ...row("Model answer", f.modelAnswer),
+  ];
+}
+
+/**
+ * Draws one student's sheet and returns the explained questions that would not fit on it, for the top of
+ * the next side (backPage). It is meant to be one side: with two questions explained in full, a long
+ * paper's list of questions goes to three columns (without the topic, which the table above it gives),
+ * then the explanations are set smaller. Only a long paper with a long question (a 49-part mock and its
+ * six-marker) still does not fit, and then whole explanations move overleaf, in order. No part of an
+ * explanation is ever dropped or split to make it fit.
+ */
 function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptions): Fix[] {
   const t = pen(doc);
   measure = (x, pt) => { t.size(pt); return t.width(x); };
@@ -118,7 +154,7 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
   const summary = (title: string, rows: GroupRow[], x: number, nameW: number, top = y) => table(doc, x, top,
     [{ w: nameW + 10 }, { w: 12, align: "right" }, { w: 13, align: "right" }, ...(cls ? [{ w: 14, align: "right" as const }] : [])],
     [[H(title), H("Score", { align: "right" }), H("You %", { align: "right" }), ...(cls ? [H("Class %", { align: "right" })] : [])],
-      ...rows.map((r) => [{ t: r.name, wrap: true }, score(r.you, r.max), ragCell(`${pct(r.you, r.max)}%`, pct(r.you, r.max)), ...(cls ? [`${pct(r.classAvg, r.max)}%`] : [])])]);
+      ...rows.map((r) => [{ t: r.name, wrap: true }, score(r.you, r.max), shadeCell(`${pct(r.you, r.max)}%`, pctShade(pct(r.you, r.max))), ...(cls ? [`${pct(r.classAvg, r.max)}%`] : [])])]);
   const revise = (x: number, top: number) => {
     if (!s.reviseFirst) return;
     t.size(10); const label = "Revise first: ";
@@ -135,45 +171,43 @@ function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptio
     y = summary("Skill", s.skills, M + 92, cls ? 39 : 53) + 5;
   }
 
-  // Every question, in two blocks side by side (three, without the topic, on a long paper).
-  const blocks = s.questions.length > 46 ? 3 : 2;
-  const per = Math.ceil(s.questions.length / blocks);
-  const gap = 4, blockW = (W - gap * (blocks - 1)) / blocks;
-  // Each question's mark as a score ("1/3"), coloured by how much of it was gained.
-  const fixed = 14 + 13 + 9 + (cls ? 12 : 0);
-  const cols: Col[] = [{ w: 14 }, ...(blocks === 2 ? [{ w: blockW - fixed }] : []), { w: blocks === 2 ? 13 : blockW - 14 - 9 - (cls ? 12 : 0), align: "right" }, { w: 9, align: "right" }, ...(cls ? [{ w: 12, align: "right" as const }] : [])];
-  let end = y;
-  for (let b = 0; b < blocks; b++) {
-    const rows: CellIn[][] = [[H("Q"), ...(blocks === 2 ? [H("Topic")] : []), H("Score", { align: "right" }), H("Lost", { align: "right" }), ...(cls ? [H("Class", { align: "right" })] : [])],
-      ...s.questions.slice(b * per, (b + 1) * per).map((q) => {
-        const mark = q.mark;
-        const you: Cell = mark == null ? { t: `–/${q.max}` } : { t: score(mark, q.max), ...RAG[mark >= q.max ? "green" : mark === 0 ? "red" : "amber"] };
-        return [q.number, ...(blocks === 2 ? [clip(q.topic, blockW - fixed - 2.4)] : []), you, mark == null || mark >= q.max ? "" : q.max - mark, ...(cls ? [`${oneDp(q.classAvg)}/${q.max}`] : [])];
-      })];
-    end = Math.max(end, table(doc, M + b * (blockW + gap), y, cols, rows, { pt: 8.5, rowH: 4.5 }));
-  }
-  y = end + 6;
+  // Every question, in blocks side by side: two with the topic, or three without it.
+  // Each question's mark is a score ("1/3"): green for all of it, light green for some, white for none (SHADE).
+  const questionList = (blocks: number, draw: boolean): number => {
+    const per = Math.ceil(s.questions.length / blocks);
+    const gap = 4, blockW = (W - gap * (blocks - 1)) / blocks;
+    const fixed = 14 + 13 + 9 + (cls ? 12 : 0);
+    const cols: Col[] = [{ w: 14 }, ...(blocks === 2 ? [{ w: blockW - fixed }] : []), { w: blocks === 2 ? 13 : blockW - 14 - 9 - (cls ? 12 : 0), align: "right" }, { w: 9, align: "right" }, ...(cls ? [{ w: 12, align: "right" as const }] : [])];
+    let end = y;
+    for (let b = 0; b < blocks; b++) {
+      const rows: CellIn[][] = [[H("Q"), ...(blocks === 2 ? [H("Topic")] : []), H("Score", { align: "right" }), H("Lost", { align: "right" }), ...(cls ? [H("Class", { align: "right" })] : [])],
+        ...s.questions.slice(b * per, (b + 1) * per).map((q) => {
+          const mark = q.mark;
+          const you: Cell = mark == null ? { t: `–/${q.max}` } : shadeCell(score(mark, q.max), markShade(mark, q.max));
+          return [q.number, ...(blocks === 2 ? [clip(q.topic, blockW - fixed - 2.4)] : []), you, mark == null || mark >= q.max ? "" : q.max - mark, ...(cls ? [`${oneDp(q.classAvg)}/${q.max}`] : [])];
+        })];
+      end = Math.max(end, table(doc, M + b * (blockW + gap), y, cols, rows, { pt: 8.5, rowH: 4.5 }, draw));
+    }
+    return end;
+  };
 
-  if (!s.fixes.length) return [];
-  const fixCols: Col[] = [{ w: 14 }, { w: 16 }, { w: 118 }, { w: 32 }];
-  // With a "Try it again" side, the practice questions are there, so the front keeps only the feedback.
-  const rowsFor = (fixes: StudentSummary["fixes"], box: number): CellIn[][] => [[H("Q"), H("Your mark", { align: "right" }), H("What to do"), H("Key words")],
-    ...fixes.flatMap((f): CellIn[][] => [
-      [{ t: f.number, bold: true }, R(`${f.mark} / ${f.max}`), { t: f.todo, wrap: true }, { t: f.keywords, wrap: true }],
-      ...(opt.tryAgain ? [] : f.practice ? [[{ t: "Now try", span: 2, bold: true }, { t: f.practice, wrap: true, span: 2 }], [{ t: "Your answer", span: 2 }, { t: "", span: 2, minH: box }]] : [[{ t: "Write it again", span: 2, bold: true }, { t: "", span: 2, minH: box }]]),
-    ])];
-  const style = { pt: 9.5, rowH: 5 };
-  // The sheet is meant to be one side: smaller answer boxes first, then fewer questions to fix (the
-  // first ones are the most important), and a second page only if even one will not fit.
-  const fits = (rows: CellIn[][]) => table(doc, M, y + 2, fixCols, rows, style, false) <= PAGE_BOTTOM;
-  let fixes = s.fixes, fixRows = rowsFor(fixes, 15);
-  if (!fits(fixRows)) fixRows = rowsFor(fixes, 9);
-  while (!fits(fixRows) && fixes.length > 1) { fixes = fixes.slice(0, -1); fixRows = rowsFor(fixes, 9); }
-  if (!fits(fixRows)) { doc.addPage("a4", "portrait"); y = M + 4; fixRows = rowsFor(fixes, 15); }
-  const title = fixes.length === 1 ? "One to fix" : fixes.length === 2 ? "Two to fix" : "Three to fix";
-  t.size(11); t.text(title, M, y, "bold");
-  table(doc, M, y + 2, fixCols, fixRows, style);
-  return fixes;
+  /** Where these explained questions end when they start at `top`; drawn or only measured. */
+  const explained = (list: Fix[], top: number, style: TableStyle, draw: boolean): number => {
+    if (!list.length) return top;
+    if (draw) { t.size(11); doc.setTextColor(...INK); t.text(explainedTitle(list.length), M, top, "bold"); }
+    return list.reduce((at, f) => table(doc, M, at, FIX_COLS, fixRows(f), style, draw) + FIX_GAP, top + 2) - FIX_GAP;
+  };
+
+  const wide = s.questions.length > 46 ? 3 : 2;
+  const layouts = [...new Set([wide, 3])].flatMap((blocks) => FIX_STYLES.map((style) => ({ blocks, style })));
+  const fit = layouts.find((l) => explained(s.fixes, questionList(l.blocks, false) + 6, l.style, false) <= PAGE_BOTTOM);
+  y = questionList(fit?.blocks ?? 3, true) + 6;
+  // Nothing fits them all: as many whole explanations as there is room for stay here, the rest go overleaf.
+  const style = fit?.style ?? CARRY_STYLE;
+  let here = s.fixes;
+  while (here.length && explained(here, y, style, false) > PAGE_BOTTOM) here = here.slice(0, -1);
+  explained(here, y, style, true);
+  return s.fixes.slice(here.length);
 }
 
 export async function newDoc(orientation: "portrait" | "landscape"): Promise<JsPDF> {
@@ -184,183 +218,80 @@ export async function newDoc(orientation: "portrait" | "landscape"): Promise<JsP
   return doc;
 }
 
-/** A piece of the blank question paper, cut and ready to place. */
-interface SnipImg { data: Uint8Array; w: number; h: number }
-/** What the "Try it again" side and the answer slips need from the paper: its blank pages, answer boxes and mark scheme. */
-export interface RetrySource {
-  snips: (questionId: string) => Promise<SnipImg[]>;
-  scheme: Map<string, string>;
-  /** The paper, and each question's breakdown as stored now (the page's copy may predate the explainers). */
-  paperId: string | null;
-  breakdown: Map<string, unknown>;
+/**
+ * The paper's breakdowns as stored now, read through the teacher's own session: the page's copy of the
+ * questions may be from before the explainers and extension questions were written.
+ */
+export async function loadBreakdowns(questions: CQuestion[]): Promise<{ paperId: string | null; questions: CQuestion[] }> {
+  const { data: rows } = await supabase.from("questions").select("id, paper_id, breakdown").in("id", questions.map((q) => q.id));
+  const stored = new Map((rows ?? []).map((r) => [r.id, r.breakdown]));
+  return { paperId: rows?.[0]?.paper_id ?? null, questions: questions.map((q) => ({ ...q, breakdown: stored.get(q.id) ?? q.breakdown })) };
 }
 
-/** Cut pieces are at most this many pixels wide: sharp enough to print, small enough for a class in one file. */
-const SNIP_PX = 1400;
+const EXT_STYLE = { pt: 10, rowH: 5.2 };
+const EXT_COLS: Col[] = [{ w: 10 }, { w: 170 }];
+/** Answer boxes on the "Extension questions" side, tallest first: the tallest that keeps the side to one page is used. */
+const EXT_BOXES = [24, 20, 17, 14, 12, 10, 8];
 
 /**
- * Loads the paper behind these questions, read through the teacher's own session. Each question's pieces are
- * cut once and shared by every student. Nothing here comes from a student's script, so no name or writing
- * can appear on the "Try it again" side.
+ * The second side. First any explained question the front had no room for (studentSheet), then the
+ * "Extension questions": under each explained question, new questions on the same idea (extensionPlan),
+ * numbered straight through so the answer slip can be matched to them, each with a box to answer in.
+ * Nothing here is from a student's script.
  */
-export async function loadRetry(questions: CQuestion[]): Promise<RetrySource> {
-  const ids = questions.map((q) => q.id);
-  const { data: rows } = await supabase.from("questions").select("id, paper_id, mark_scheme, breakdown").in("id", ids);
-  const scheme = new Map((rows ?? []).map((r) => { const b = readBreakdown(r.breakdown); return [r.id, slipMarking(b?.mark_points ?? [], b?.model_answer ?? "", r.mark_scheme ?? "")] as const; }));
-  const paperId = rows?.[0]?.paper_id;
-  const [{ data: regions }, { data: pages }] = paperId ? await Promise.all([
-    supabase.from("question_regions").select("question_id, page_number, x, y, w, h").in("question_id", ids),
-    supabase.from("paper_pages").select("page_number, image_path").eq("paper_id", paperId),
-  ]) : [{ data: [] }, { data: [] }];
-  const pagePath = new Map((pages ?? []).filter((p) => p.image_path).map((p) => [p.page_number, p.image_path!]));
-  const bitmaps = new Map<number, Promise<ImageBitmap | null>>();
-  const page = (n: number) => {
-    if (!bitmaps.has(n)) bitmaps.set(n, (async () => {
-      const path = pagePath.get(n);
-      if (!path) return null;
-      const { data } = await supabase.storage.from("papers").download(path);
-      return data ? createImageBitmap(data) : null;
-    })().catch(() => null));
-    return bitmaps.get(n)!;
-  };
-  const cut = new Map<string, Promise<SnipImg[]>>();
-  const snips = (questionId: string) => {
-    if (!cut.has(questionId)) cut.set(questionId, (async () => {
-      const out: SnipImg[] = [];
-      for (const s of questionSnips(questionId, ids, (regions ?? []) as SnipRegion[])) {
-        const bmp = await page(s.page_number);
-        if (!bmp) return [];
-        const sx = s.rect.x * bmp.width, sy = s.rect.y * bmp.height, sw = s.rect.w * bmp.width, sh = s.rect.h * bmp.height;
-        const k = Math.min(1, SNIP_PX / sw);
-        const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
-        const c = new OffscreenCanvas(w, h);
-        const g = c.getContext("2d");
-        if (!g) return [];
-        g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
-        g.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
-        const blob = await c.convertToBlob({ type: "image/jpeg", quality: 0.85 });
-        // The piece's size in millimetres on the page it was cut from, so it can be printed at the paper's own size.
-        out.push({ data: new Uint8Array(await blob.arrayBuffer()), w: s.rect.w * 210, h: s.rect.w * 210 * (sh / sw) });
-      }
-      return out;
-    })().catch(() => []));
-    return cut.get(questionId)!;
-  };
-  return { snips, scheme, paperId: paperId ?? null, breakdown: new Map((rows ?? []).map((r) => [r.id, r.breakdown])) };
-}
-
-/** Pieces are printed at the paper's own size where they fit, and no smaller than this share of it. */
-const MIN_SNIP_SCALE = 0.7, LAST_SNIP_SCALE = 0.6;
-/** Space inside the question's frame, above and below the piece of paper. */
-const SNIP_FRAME_PAD = 1.5;
-const TRY_STYLE = { pt: 9.5, rowH: 5 };
-const TRY_COLS: Col[] = [{ w: 24 }, { w: 156 }];
-
-/**
- * The "Try it again" side: three short questions, each under its explainer (the last, in more depth, leads
- * into the test question), then that question as printed on the paper with its empty answer space, under
- * last time's mark and a space for this time's. Support adds key words and sentence starters, and at the
- * fullest a bank of key words to tick off. Without the question paper the question's words are printed over a box.
- */
-async function tryAgainPage(doc: JsPDF, ctx: Ctx, name: string, plan: TryPlan, support: Support, retry: RetrySource) {
+function backPage(doc: JsPDF, ctx: Ctx, name: string, carried: Fix[], blocks: ExtensionBlock[]) {
   const t = pen(doc);
   doc.addPage("a4", "portrait");
-  let y = heading(doc, M, M, W, name, "Try it again", [ctx.className, ctx.title].filter(Boolean).join(", "), "");
+  let y = heading(doc, M, M, W, name, blocks.length && !carried.length ? "Extension questions" : "", [ctx.className, ctx.title].filter(Boolean).join(", "), "");
+  if (carried.length) {
+    y += 2;
+    t.size(11); t.text(explainedTitle(carried.length, true), M, y, "bold");
+    y = carried.reduce((at, f) => table(doc, M, at, FIX_COLS, fixRows(f), CARRY_STYLE) + FIX_GAP, y + 2) + 6;
+    if (blocks.length) { t.size(11); t.text("Extension questions", M, y, "bold"); y += 5; }
+  }
+  if (!blocks.length) return;
+  const own = blocks.some((b) => !b.stretch);
+  const intro = `${own ? "The questions below are explained on this sheet, each with a model answer. Read the explanations again, then answer these new questions on the same ideas." : "These questions stretch the ideas your class found hardest on this paper."} Then swap with a partner and mark each other's with the answer slip.`;
   t.size(10);
-  for (const l of t.wrap("Read each explainer, then answer the question under it. The last one leads into a question from your test: answer it again. Then swap with a partner and mark each other's with the answer slip.", W)) { t.text(l, M, y); y += 4.4; }
+  for (const l of t.wrap(intro, W)) { t.text(l, M, y); y += 4.4; }
   y += 2;
 
-  if (support === "full" && plan.keyWords.length) {
-    // Key words to tick off as they are used: four to a row, each with an empty box beside it.
-    const per = 4, rows: CellIn[][] = [[H("Key words to use: tick each one off when you have used it", { span: per * 2 })]];
-    for (let i = 0; i < plan.keyWords.length; i += per) rows.push(Array.from({ length: per }, (_, k) => plan.keyWords[i + k]).flatMap((w): CellIn[] => [{ t: w ?? "", wrap: true }, ""]));
-    y = table(doc, M, y, Array.from({ length: per }, () => [{ w: 39 }, { w: 6 }]).flat(), rows, { pt: 9, rowH: 5 }) + 4;
-  }
-
-  const itemRows = (it: TryPlan["items"][number], i: number, box: number): CellIn[][] => [
-    [H(`${i + 1}`), H(`Linked to question ${it.number}${it.stretch ? " (stretch)" : ""}`)],
-    ...(it.explainer ? [[{ t: it.deep ? "In more depth" : "Remember", bold: true }, { t: it.explainer, wrap: true }]] : []) as CellIn[][],
-    [{ t: "Now try", bold: true }, { t: it.practice, wrap: true }],
-    ...(support === "full" && it.starter ? [[{ t: "Start with" }, { t: it.starter, wrap: true }]] : []) as CellIn[][],
-    [{ t: "Your answer" }, { t: "", minH: it.deep ? box + 6 : box }],
-  ];
-  const test = plan.test;
-  const q = test ? ctx.questions.find((x) => x.id === test.id) : undefined;
-  const imgs = test ? await retry.snips(test.id) : [];
-  const testHead: CellIn[][] = test ? [[H(`Question ${test.number}`), H(test.mark == null ? "Last time –" : `Last time ${test.mark}/${test.max}`, { align: "right" }), H(`This time ____/${test.max}`, { align: "right" })]] : [];
-  const supportRows: CellIn[][] = test && support !== "none" ? [
-    ...(test.keyWords.length ? [[{ t: "Key words", bold: true }, { t: test.keyWords.join(", "), wrap: true, span: 2 }]] : []),
-    ...((support === "starters" || support === "full") && test.starter ? [[{ t: "Start with", bold: true }, { t: test.starter, wrap: true, span: 2 }]] : []),
-  ] as CellIn[][] : [];
-  const testCols: Col[] = [{ w: 110 }, { w: 35, align: "right" }, { w: 35, align: "right" }];
-  const supportCols: Col[] = [{ w: 24 }, { w: 121 }, { w: 35 }];
-  const textRows: CellIn[][] = [[{ t: (q ? shortQuestion(q) : "") || `Question ${test?.number ?? ""}`, wrap: true, span: 3 }], [{ t: "", span: 3, minH: Math.min(70, 14 + 7 * (test?.max ?? 1)) }]];
-
-  // Room the test question needs besides its picture, and the picture at the paper's own size.
-  const measure = (rows: CellIn[][], cols: Col[]) => (rows.length ? table(doc, M, 0, cols, rows, TRY_STYLE, false) : 0);
-  const titleH = test ? 9 : 0;
-  // Each piece sits in a frame as wide as the tables, SNIP_FRAME_PAD above and below it.
-  const testFixed = titleH + measure(testHead, testCols) + measure(supportRows, supportCols) + (imgs.length ? imgs.length * 2 * SNIP_FRAME_PAD : measure(textRows, testCols));
-  const natural = imgs.reduce((n, i) => n + i.h * Math.min(1, W / i.w), 0);
-
-  // Answer boxes shrink before the test question does; the question is then shrunk, to a limit.
-  const itemsH = (box: number) => plan.items.reduce((n, it, i) => n + measure(itemRows(it, i, box), TRY_COLS) + 3, 0);
-  const room = PAGE_BOTTOM - y;
-  const fits = (box: number, k: number) => itemsH(box) + testFixed + natural * k <= room;
-  const box = [16, 12].find((b) => fits(b, 1)) ?? [12, 9].find((b) => fits(b, MIN_SNIP_SCALE)) ?? 9;
-  // Below MIN_SNIP_SCALE only as far as LAST_SNIP_SCALE, to keep the side to one page; past that it goes overleaf.
-  const scale = natural > 0 ? Math.max(LAST_SNIP_SCALE, Math.min(1, (room - itemsH(box) - testFixed) / natural)) : 1;
-
-  for (const [i, it] of plan.items.entries()) {
-    const rows = itemRows(it, i, box);
-    if (y + measure(rows, TRY_COLS) > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
-    y = table(doc, M, y, TRY_COLS, rows, TRY_STYLE) + 3;
-  }
-  if (!test) return;
-
-  const sizes = imgs.map((i) => {
-    const k = Math.min(1, W / i.w) * scale;
-    const fit = Math.min(1, (PAGE_BOTTOM - M - 4 - testFixed) / (i.h * k));
-    return { w: i.w * k * fit, h: i.h * k * fit };
-  });
-  const firstH = sizes[0]?.h ?? measure(textRows, testCols);
-  if (y + testFixed + firstH - (imgs.length ? (imgs.length - 1) * 2 * SNIP_FRAME_PAD : measure(textRows, testCols)) > PAGE_BOTTOM + 0.5) { doc.addPage("a4", "portrait"); y = M + 4; }
-  t.size(11); doc.setTextColor(...INK); t.text("Now the real one", M, y + 5, "bold");
-  y += titleH - 2;
-  y = table(doc, M, y, testCols, testHead, TRY_STYLE);
-  if (supportRows.length) y = table(doc, M, y, supportCols, supportRows, TRY_STYLE);
-  if (!imgs.length) { table(doc, M, y, testCols, textRows, TRY_STYLE); return; }
-  // The question hangs from the rows above in a frame the width of the tables, centred in it when it is shrunk.
-  for (const [i, img] of imgs.entries()) {
-    const z = sizes[i]!, h = z.h + 2 * SNIP_FRAME_PAD;
-    if (y + h > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
-    doc.addImage(img.data, "JPEG", M + (W - z.w) / 2, y + SNIP_FRAME_PAD, z.w, z.h, undefined, "NONE");
-    doc.setLineWidth(0.12); doc.setDrawColor(...GRID); doc.rect(M, y, W, h, "S");
-    y += h;
+  const tables = (box: number) => {
+    let n = 0;
+    return blocks.map((b): CellIn[][] => [
+      [H(`Question ${b.number}${b.stretch ? " (stretch)" : ""}`, { span: 2 })],
+      ...b.items.flatMap((it): CellIn[][] => [[{ t: `${++n}`, bold: true }, { t: it.question, wrap: true }], [{ t: "", span: 2, minH: box }]]),
+    ]);
+  };
+  const height = (rows: CellIn[][]) => table(doc, M, 0, EXT_COLS, rows, EXT_STYLE, false);
+  // The tallest answer boxes that keep the side to one page; with the smallest, a block that does not fit starts a new page.
+  const box = EXT_BOXES.find((b) => y + tables(b).reduce((h, rows) => h + height(rows) + 4, 0) - 4 <= PAGE_BOTTOM) ?? EXT_BOXES[EXT_BOXES.length - 1]!;
+  for (const rows of tables(box)) {
+    if (y + height(rows) > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
+    y = table(doc, M, y, EXT_COLS, rows, EXT_STYLE) + 4;
   }
 }
 
-/** One answer slip: the student's name, the answers to the three short questions, and what full marks looks like on the test question. */
-function slipRows(ctx: Ctx, name: string, plan: TryPlan, scheme: Map<string, string>): CellIn[][] {
+/** One answer slip: the student's name and the answer to each of their extension questions, numbered as on their sheet. */
+function slipRows(ctx: Ctx, name: string, blocks: ExtensionBlock[]): CellIn[][] {
   const paper = [ctx.className, ctx.title].filter(Boolean).join(", ");
-  const test = plan.test;
+  let n = 0;
   return [
     [H(name, { span: 2 }), H(paper, { align: "right" })],
-    ...plan.items.map((it, i): CellIn[] => [{ t: `${i + 1}`, bold: true }, { t: "Now try", bold: true }, { t: it.practiceAnswer || "No answer was written for this one: ask your teacher.", wrap: true }]),
-    ...(test ? [[{ t: "Test", bold: true }, { t: `Question ${test.number} (${test.max} mark${test.max === 1 ? "" : "s"})`, bold: true, wrap: true }, { t: scheme.get(test.id) ? `What full marks looks like:\n${scheme.get(test.id)}` : "Ask your teacher.", wrap: true }]] : []) as CellIn[][],
+    ...blocks.flatMap((b) => b.items.map((it): CellIn[] => [{ t: `${++n}`, bold: true }, { t: `Q${b.number}`, wrap: true }, { t: it.answer || "No answer was written for this one: ask your teacher.", wrap: true }])),
   ];
 }
 
 /** Answer slips for the class, stacked down A4 with a dashed line to cut along between them. A slip is never split. */
-async function answerSlips(ctx: Ctx, slips: { name: string; plan: TryPlan }[], scheme: Map<string, string>): Promise<JsPDF> {
+async function answerSlips(ctx: Ctx, slips: { name: string; blocks: ExtensionBlock[] }[]): Promise<JsPDF> {
   const doc = await newDoc("portrait");
   const t = pen(doc);
-  const cols: Col[] = [{ w: 14 }, { w: 40 }, { w: 126 }];
+  const cols: Col[] = [{ w: 10 }, { w: 22 }, { w: 148 }];
   const style = { pt: 9, rowH: 4.8 };
   let y = heading(doc, M, M, W, "Answer slips", "", [ctx.className, ctx.title].filter(Boolean).join(", "), "Cut along the dashed lines");
-  t.size(9.5); t.text("Give each slip to the partner marking that student's \"Try it again\" side.", M, y); y += 5;
+  t.size(9.5); t.text("Give each slip to the partner marking that student's extension questions.", M, y); y += 5;
   for (const s of slips) {
-    const rows = slipRows(ctx, s.name, s.plan, scheme);
+    const rows = slipRows(ctx, s.name, s.blocks);
     const h = table(doc, M, 0, cols, rows, style, false);
     if (y + h > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M; }
     table(doc, M, y, cols, rows, style);
@@ -375,45 +306,37 @@ async function answerSlips(ctx: Ctx, slips: { name: string; plan: TryPlan }[], s
   return doc;
 }
 
-/** Each student's "Try it again" plan, from the fixes their front shows. Drawing the front only measures here. */
-export async function tryAgainPlans(ctx: Ctx, scripts: CScript[], opt: ConciseOptions): Promise<Map<CScript, TryPlan>> {
-  const doc = await newDoc("portrait");
-  return new Map(scripts.map((s) => [s, tryAgainPlan(s, ctx.questions, scripts, studentSheet(doc, ctx, studentSummary(s, ctx.questions, scripts), opt))]));
-}
-
 /**
- * One sheet per student, in one file or one file each, with the "Try it again" side and the answer slips when
- * asked for. In the one file each student's pages are made even, so printed double-sided no student starts on
- * the back of another's sheet.
+ * One sheet per student, in one file or one file each, with the "Extension questions" side and the answer
+ * slips when asked for. In the one file each student's pages are made even, so printed double-sided no
+ * student starts on the back of another's sheet.
  */
-export async function conciseSheets(ctx: Ctx, scripts: CScript[], opt: ConciseOptions, perStudent: boolean, onProgress?: (n: number) => void, retry?: RetrySource) {
+export async function conciseSheets(ctx: Ctx, scripts: CScript[], opt: ConciseOptions, perStudent: boolean, onProgress?: (n: number) => void) {
   const paper = [ctx.className, ctx.title].filter(Boolean).join(" ");
   const files: { name: string; bytes: Uint8Array }[] = [];
-  const slips: { name: string; plan: TryPlan }[] = [];
+  const slips: { name: string; blocks: ExtensionBlock[] }[] = [];
   const doc = perStudent ? null : await newDoc("portrait");
-  const draw = async (d: JsPDF, s: CScript) => {
+  const draw = (d: JsPDF, s: CScript) => {
     const start = d.getNumberOfPages();
-    const fixes = studentSheet(d, ctx, studentSummary(s, ctx.questions, scripts), opt);
-    if (!opt.tryAgain || !retry) return;
-    const plan = tryAgainPlan(s, ctx.questions, scripts, fixes);
-    if (plan.items.length || plan.test) {
-      await tryAgainPage(d, ctx, s.name, plan, opt.support ?? "none", retry);
-      slips.push({ name: s.name, plan });
-    }
+    const summary = studentSummary(s, ctx.questions, scripts);
+    const carried = studentSheet(d, ctx, summary, opt);
+    const blocks = opt.extension ? extensionPlan(s, ctx.questions, scripts, summary.fixes, opt.extensionCount) : [];
+    if (carried.length || blocks.length) backPage(d, ctx, s.name, carried, blocks);
+    if (blocks.length) slips.push({ name: s.name, blocks });
     if (!perStudent && (d.getNumberOfPages() - start + 1) % 2) d.addPage("a4", "portrait");
   };
   for (const [i, s] of scripts.entries()) {
     if (perStudent) {
       const one = await newDoc("portrait");
-      await draw(one, s);
+      draw(one, s);
       files.push({ name: `${s.name.replace(/[^\w\- ]+/g, "")}.pdf`, bytes: finish(one, [s.name, paper].filter(Boolean).join(", "), ctx.author) });
     } else {
       if (i > 0) doc!.addPage("a4", "portrait");
-      await draw(doc!, s);
+      draw(doc!, s);
     }
     onProgress?.(i + 1);
   }
-  const slipFile = slips.length && retry ? finish(await answerSlips(ctx, slips, retry.scheme), `${paper} answer slips`.trim(), ctx.author) : null;
+  const slipFile = slips.length ? finish(await answerSlips(ctx, slips), `${paper} answer slips`.trim(), ctx.author) : null;
   return { combined: doc ? finish(doc, `${paper} student sheets`.trim(), ctx.author) : null, perStudent: files, slips: slipFile };
 }
 

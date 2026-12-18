@@ -13,6 +13,8 @@ import { maxWords } from "../ai/retry";
 import { answerStrings, feedbackWritingText, guardFeedback, tidyFeedback } from "../feedback-style";
 import { chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority, feedbackStyle, retryTargets } from "../feedback-tailoring";
 import { effectiveReadingAge, readingAgeGuidance } from "../reading-age";
+import { paperLevelGuidance, type PaperLevel } from "../paper-level";
+import { paperLevelColumns } from "./paper-level.server";
 import { autoMcq, isAutoMcq, type AutoMcqDecision } from "../auto-answers";
 import { calcCheck } from "../calcCheck";
 import { clampMarks, effectiveMarks, resolveMarks, reviewReasons, scriptTotals, verdictFor, type Pass, type Verdict, marksDiffer } from "../resolveMarks";
@@ -364,10 +366,12 @@ ${JSON.stringify(list)}`;
 /** The feedback choices the teacher made for this script's assessment (feedback-tailoring.ts). */
 async function feedbackSettings(admin: Admin, scriptId: string) {
   // Only the reading ages are read from the student and class rows, never a name.
-  const { data } = await admin.from("scripts").select("students(reading_age), assessments(feedback_parts, feedback_limit, feedback_priority, classes(reading_age))").eq("id", scriptId).single();
-  const a = data?.assessments as unknown as { feedback_parts: string[] | null; feedback_limit: number | null; feedback_priority: string | null; classes: { reading_age: number | null } | null } | null;
+  const { data } = await admin.from("scripts").select("students(reading_age), assessments(paper_id, feedback_parts, feedback_limit, feedback_priority, classes(reading_age), papers(tier))").eq("id", scriptId).single();
+  const a = data?.assessments as unknown as { paper_id: string; feedback_parts: string[] | null; feedback_limit: number | null; feedback_priority: string | null; classes: { reading_age: number | null } | null; papers: { tier: string | null } | null } | null;
   const st = data?.students as unknown as { reading_age: number | null } | null;
-  return { parts: feedbackParts(a?.feedback_parts), limit: feedbackLimit(a?.feedback_limit), priority: feedbackPriority(a?.feedback_priority), readingAge: effectiveReadingAge(st?.reading_age, a?.classes?.reading_age) };
+  // The paper's level (paper-level.ts) is the same for every script; a student's or a class's own reading age is said after it and wins.
+  const level: PaperLevel = { tier: a?.papers?.tier ?? null, ...(a ? await paperLevelColumns(admin, a.paper_id) : {}) };
+  return { parts: feedbackParts(a?.feedback_parts), limit: feedbackLimit(a?.feedback_limit), priority: feedbackPriority(a?.feedback_priority), readingAge: effectiveReadingAge(st?.reading_age, a?.classes?.reading_age), level };
 }
 
 export async function feedback({ admin, job }: JobContext) {
@@ -415,6 +419,8 @@ Also return www (2 points) and ebi (2 points). Each point is one full sentence o
 For ebi, look first at the levels you gave. Where two or more questions share the same process or exam_technique problem, the first ebi point names that pattern and every question it showed in, such as "In 3(b) and 5(a) you gave the number without its unit. Write the unit every time." Only where there is no such pattern, an ebi point names the single biggest knowledge gap. Each ebi point names one thing to do differently and the science idea it rests on.
 HOW TO WRITE (the feedback is printed and handed to the student, so it must read as a note their own teacher wrote)
 ${feedbackWritingText()}
+WHO IT IS FOR
+${paperLevelGuidance(settings.level)}
 FULL QUESTIONS, MARK SCHEME AND GUIDANCE
 ${JSON.stringify(guidance(c, guidanceForFeedback(markable, items)))}
 Return only JSON: ${shape}`;

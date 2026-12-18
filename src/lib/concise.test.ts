@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { classSummary, clipped, missingExplainers, rag, share, skillOf, studentSummary, tryAgainPlan, type CAnswer, type CQuestion, type CScript } from "./concise";
+import { classSummary, clipped, extensionPlan, markShade, missingSheetParts, pctShade, rag, share, skillOf, studentSummary, type CAnswer, type CQuestion, type CScript } from "./concise";
 
 const q = (number: string, max_marks: number, topic: string, question_text = "State the answer.", type = "short", breakdown?: unknown): CQuestion => ({ id: number, number, max_marks, topic, type, question_text, breakdown });
 const a = (question_id: string, marks: number, extra: Partial<CAnswer> = {}): CAnswer => ({ question_id, marks, teacher_marks: null, feedback: "", keyword: "", ...extra });
 const questions = [
   q("1", 2, "Light", "Explain why the ball looks blue."),
   q("2", 1, "Light"),
-  q("3", 2, "Forces", "Calculate the moment.", "calculation", { steps: [], model_answer: "", mistake: "", practice_question: "A 30 N force acts 0.5 m from a pivot. Calculate the moment.", practice_answer: "15 Nm" }),
+  q("3", 2, "Forces", "Calculate the moment.", "calculation", { steps: ["Write the equation. ", "Put the numbers in."], model_answer: "moment = 20 × 0.4 = 8 Nm (2)", mistake: "Leaving out the unit.", explainer: "A moment is a turning effect.", key_facts: ["Moment: force × distance from the pivot"] }),
   q("4", 1, "Forces"),
 ];
 const scripts: CScript[] = [
@@ -52,23 +52,18 @@ describe("studentSummary", () => {
     expect(ben.questions.map((x) => x.mark)).toEqual([0, 0, 1, 1]);
     expect(ben.questions[0]!.classAvg).toBeCloseTo(1);
   });
-  it("picks the questions to fix from those with feedback, with the practice question", () => {
+  it("explains questions that lost marks and have feedback, with the paper's breakdown of each", () => {
     expect(ben.fixes.map((f) => f.number)).toEqual(["1", "3"]);
-    expect(ben.fixes[0]).toMatchObject({ mark: 0, max: 2, todo: "Say white reflects all colours.", keywords: "reflects", practice: "" });
-    expect(ben.fixes[1]!.practice).toContain("30 N");
-    expect(ben.fixes[1]).toMatchObject({ id: "3", practiceAnswer: "15 Nm" });
-  });
-  it("prints the student's own retry question in place of the paper's practice question", () => {
-    const ben2 = { ...scripts[1]!, answers: scripts[1]!.answers.map((a) => (a.question_id === "3" ? { ...a, retry: "A 12 N force acts 2 m from a pivot. Calculate the moment." } : a)) };
-    expect(studentSummary(ben2, questions, scripts).fixes[1]!.practice).toBe("A 12 N force acts 2 m from a pivot. Calculate the moment.");
+    expect(ben.fixes[0]).toMatchObject({ mark: 0, max: 2, topic: "Light", todo: "Say white reflects all colours.", keywords: "reflects", explainer: "", steps: [], keyFacts: [] });
+    expect(ben.fixes[1]).toMatchObject({ id: "3", topic: "Forces", explainer: "A moment is a turning effect.", steps: ["Write the equation.", "Put the numbers in."], keyFacts: ["Moment: force × distance from the pivot"], mistake: "Leaving out the unit.", modelAnswer: "moment = 20 × 0.4 = 8 Nm (2)" });
   });
   it("gives no fix for a question the teacher gave full marks", () => {
     expect(studentSummary(scripts[2]!, questions, scripts).fixes.map((f) => f.number)).toEqual(["1"]);
   });
-  it("keeps to three fixes, the chosen feedback questions first", () => {
+  it("keeps to two explained questions, the chosen feedback questions first", () => {
     const many = [q("1", 1, "T"), q("2", 3, "T"), q("3", 2, "T"), q("4", 2, "T"), q("5", 1, "T")];
     const s: CScript = { name: "Dee", answers: [a("1", 0, { feedback: "f", feedback_selected: true }), a("2", 0, { feedback: "f" }), a("3", 0, { feedback: "f" }), a("4", 0, { feedback: "f" }), a("5", 0, { feedback: "f" })] };
-    expect(studentSummary(s, many, [s]).fixes.map((f) => f.number)).toEqual(["1", "2", "3"]);
+    expect(studentSummary(s, many, [s]).fixes.map((f) => f.number)).toEqual(["1", "2"]);
   });
 });
 
@@ -101,6 +96,10 @@ describe("rag and share", () => {
   it("colours by percentage", () => {
     expect([rag(39), rag(40), rag(69), rag(70)]).toEqual(["red", "amber", "amber", "green"]);
   });
+  it("shades a student's own marks green only: all, some, none", () => {
+    expect([markShade(2, 2), markShade(1, 2), markShade(0, 2), markShade(0, 0)]).toEqual(["full", "part", "none", "none"]);
+    expect([pctShade(39), pctShade(40), pctShade(69), pctShade(70)]).toEqual(["none", "part", "part", "full"]);
+  });
   it("uses counts for a small class and percentages for a larger one", () => {
     expect(share(1, 5)).toBe("1 of 5");
     expect(share(6, 30)).toBe("20%");
@@ -120,8 +119,8 @@ describe("clipped", () => {
   });
 });
 
-describe("tryAgainPlan", () => {
-  const bd = (n: string, extra: Record<string, unknown> = {}) => ({ steps: [], model_answer: "", mistake: "", practice_question: `Practise ${n}`, practice_answer: `Answer ${n}`, explainer: `Short ${n}`, explainer_deep: `Deep ${n}`, practice_starter: `Start ${n}...`, question_starter: `Begin ${n}...`, key_words: [`kw${n}`], mark_points: [`Point ${n} (1)`], ...extra });
+describe("extensionPlan", () => {
+  const bd = (n: string, extra: Record<string, unknown> = {}) => ({ explainer: `Idea ${n}`, extension_questions: [`Recall ${n}`, `Same ${n}`, `Apply ${n}`, `Stretch ${n}`], extension_answers: [`r${n}`, `s${n}`, `a${n}`, `t${n}`], ...extra });
   const qs = [
     q("1", 2, "A", "x", "short", bd("1")),
     q("2", 3, "B", "x", "short", bd("2")),
@@ -131,37 +130,38 @@ describe("tryAgainPlan", () => {
   ];
   const fb = { feedback: "Do this." };
   const amy: CScript = { name: "Amy", answers: [a("1", 1, fb), a("2", 1, fb), a("3", 2, fb), a("4", 1), a("5", 2)] };
-  const bo: CScript = { name: "Bo", answers: [a("1", 2), a("2", 3), a("3", 6), a("4", 0, fb), a("5", 2)] };
+  const bo: CScript = { name: "Bo", answers: [a("1", 1), a("2", 3), a("3", 6), a("4", 0, fb), a("5", 2)] };
   const cy: CScript = { name: "Cy", answers: [a("1", 2), a("2", 3), a("3", 6), a("4", 1), a("5", 2)] };
   const all = [amy, bo, cy];
-  const plan = (s: CScript) => tryAgainPlan(s, qs, all, studentSummary(s, qs, all).fixes);
+  const plan = (s: CScript, count?: number) => extensionPlan(s, qs, all, studentSummary(s, qs, all).fixes, count);
 
-  it("reprints the fix with most marks lost, its practice question last with the deep explainer", () => {
+  it("asks the full ladder on each question explained on the front, in paper order", () => {
     const p = plan(amy);
-    expect(p.test).toMatchObject({ id: "3", mark: 2, max: 6, starter: "Begin 3...", keyWords: ["kw3"] });
-    expect(p.items.map((i) => [i.number, i.deep, i.stretch])).toEqual([["1", false, false], ["2", false, false], ["3", true, false]]);
-    expect(p.items[2]!.explainer).toBe("Deep 3");
-    expect(p.items[0]!.explainer).toBe("Short 1");
+    expect(p.map((b) => [b.number, b.topic, b.stretch])).toEqual([["2", "B", false], ["3", "C", false]]);
+    expect(p[0]!.items).toEqual([{ question: "Recall 2", answer: "r2" }, { question: "Same 2", answer: "s2" }, { question: "Apply 2", answer: "a2" }, { question: "Stretch 2", answer: "t2" }]);
   });
-  it("tops up with the questions the class found hardest", () => {
-    const p = plan(bo);
-    expect(p.test!.id).toBe("4");
-    expect(p.items.map((i) => [i.number, i.stretch])).toEqual([["3", true], ["2", true], ["4", false]]);
+  it("keeps the harder steps when the teacher asks for fewer", () => {
+    expect(plan(amy, 2)[0]!.items.map((i) => i.question)).toEqual(["Apply 2", "Stretch 2"]);
+    expect(plan(amy, 1)[1]!.items.map((i) => i.answer)).toEqual(["a3"]);
   });
-  it("gives a full-marks student stretch questions and the hardest question", () => {
+  it("tops up with the questions the class found hardest, those the student got right first", () => {
+    // Bo has one question explained (4). The class found 3 hardest, then 2, then 1; Bo lost a mark on 1, and got 3 right.
+    expect(plan(bo).map((b) => [b.number, b.stretch])).toEqual([["4", false], ["3", true]]);
+    const bo2: CScript = { ...bo, answers: bo.answers.map((x) => (x.question_id === "3" ? { ...x, marks: 5 } : x)) };
+    expect(extensionPlan(bo2, qs, [amy, bo2, cy], studentSummary(bo2, qs, [amy, bo2, cy]).fixes).map((b) => b.number)).toEqual(["4", "2"]);
+  });
+  it("gives a full-marks student two stretch questions", () => {
     const p = plan(cy);
-    expect(p.items).toHaveLength(3);
-    expect(p.items.every((i) => i.stretch)).toBe(true);
-    expect(p.test!.id).toBe(p.items[2]!.id);
+    expect(p).toHaveLength(2);
+    expect(p.every((b) => b.stretch)).toBe(true);
   });
-  it("skips questions with no practice question and collects a key word bank", () => {
-    expect(plan(amy).items.some((i) => i.id === "5")).toBe(false);
-    expect(plan(amy).keyWords).toEqual(["kw3", "kw1", "kw2"]);
+  it("skips a question with no extension questions written", () => {
+    const eve: CScript = { name: "Eve", answers: [a("1", 2), a("2", 3), a("3", 6), a("4", 1), a("5", 0, fb)] };
+    expect(extensionPlan(eve, qs, [...all, eve], studentSummary(eve, qs, [...all, eve]).fixes).some((b) => b.id === "5")).toBe(false);
   });
-  it("names the questions still missing explainers", () => {
-    const old = [...qs.slice(0, 4), q("5", 2, "E", "x", "short", { steps: [], model_answer: "", mistake: "", practice_question: "P", practice_answer: "" })];
-    expect(missingExplainers(["1", "5"], old)).toEqual(["5"]);
-    const noPoints = [q("6", 2, "E", "x", "short", { ...qs[0]!.breakdown as object, explainer: "E", mark_points: [] })];
-    expect(missingExplainers(["6"], noPoints)).toEqual(["6"]);
+  it("names the questions whose breakdown still lacks what the sheet prints", () => {
+    const old = [...qs.slice(0, 4), q("5", 2, "E", "x", "short", { steps: ["s"], model_answer: "m", explainer: "An older breakdown" })];
+    expect(missingSheetParts(old.map((x) => x.id), old)).toEqual(["5"]);
+    expect(missingSheetParts(["1", "5"], qs)).toEqual(["5"]);
   });
 });

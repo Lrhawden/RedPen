@@ -145,8 +145,8 @@ function HowItWorks() {
 
           <Section id="feedback" title="7. Feedback and reports">
             <ul className="grid list-disc gap-1.5 pl-5">
-              <li>Each student gets one page: marks by topic and by skill, what went well, what to do better, and up to three questions to correct.</li>
-              <li>Each correction has a practice question, then a second try at the real question.</li>
+              <li>Each student gets one page: marks by topic and by skill, every question's mark, and two questions explained in full, with a model answer.</li>
+              <li>On the back there are new questions on the same two ideas, from easy to hard. A partner marks them with an answer slip.</li>
               <li>The feedback looks for patterns first. If a student did not write a unit in two questions, the feedback says this once, with the two question numbers.</li>
               <li>You can set a reading age for a class or a student. The feedback is then written for that reading age.</li>
               <li>The class report shows the whole class on one grid, the common errors, and what to teach next.</li>

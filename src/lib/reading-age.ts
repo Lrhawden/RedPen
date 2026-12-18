@@ -41,17 +41,20 @@ export function effectiveReadingAge(student: number | string | null | undefined,
   return s != null && Number.isFinite(s) ? s : c != null && Number.isFinite(c) ? c : null;
 }
 
+/** How sentences and words are kept for a reading age: the part of the guidance that depends on the age alone. */
+export function readingAgeStyle(years: number): string {
+  if (years < 8) return "Use very short sentences of no more than 8 words, everyday words of one or two syllables, and explain any science word in a few simple words the first time you use it.";
+  if (years < 10) return "Use short sentences of no more than 12 words, one idea in each, and everyday words. Explain any science word the first time you use it.";
+  if (years < 12) return "Use sentences of no more than 15 words and common words. Give a short meaning for any science word that is not in the question.";
+  if (years < 14) return "Use clear sentences of no more than 20 words. Science words from the question and mark scheme are fine.";
+  return "Exam-style wording and science vocabulary are fine.";
+}
+
 /**
  * How to write for a reading age, as prompt text. The science is never watered down: a key word
  * is still taught, but explained in plain words when the reader is young.
  */
 export function readingAgeGuidance(years: number | null): string {
   if (years == null) return "";
-  const age = formatReadingAge(years);
-  const base = `WRITE FOR A READING AGE OF ${age}. Keep the science correct and still name the key word, but write so this student can read every sentence on their own. This replaces any reading age mentioned above.`;
-  if (years < 8) return `${base} Use very short sentences of no more than 8 words, everyday words of one or two syllables, and explain any science word in a few simple words the first time you use it.`;
-  if (years < 10) return `${base} Use short sentences of no more than 12 words, one idea in each, and everyday words. Explain any science word the first time you use it.`;
-  if (years < 12) return `${base} Use sentences of no more than 15 words and common words. Give a short meaning for any science word that is not in the question.`;
-  if (years < 14) return `${base} Use clear sentences of no more than 20 words. Science words from the question and mark scheme are fine.`;
-  return `${base} Exam-style wording and science vocabulary are fine.`;
+  return `WRITE FOR A READING AGE OF ${formatReadingAge(years)}. Keep the science correct and still name the key word, but write so this student can read every sentence on their own. This replaces any reading age mentioned above. ${readingAgeStyle(years)}`;
 }

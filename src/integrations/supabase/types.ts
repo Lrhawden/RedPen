@@ -663,9 +663,11 @@ export type Database = {
           created_at: string
           grade_boundaries: Json | null
           id: string
+          key_stage: string | null
           layout_mode: string
           mark_scheme_pdf_path: string | null
           question_pdf_path: string | null
+          reading_age: number | null
           stamp_corner: string
           stated_total: number | null
           status: string
@@ -679,9 +681,11 @@ export type Database = {
           created_at?: string
           grade_boundaries?: Json | null
           id?: string
+          key_stage?: string | null
           layout_mode?: string
           mark_scheme_pdf_path?: string | null
           question_pdf_path?: string | null
+          reading_age?: number | null
           stamp_corner?: string
           stated_total?: number | null
           status?: string
@@ -695,9 +699,11 @@ export type Database = {
           created_at?: string
           grade_boundaries?: Json | null
           id?: string
+          key_stage?: string | null
           layout_mode?: string
           mark_scheme_pdf_path?: string | null
           question_pdf_path?: string | null
+          reading_age?: number | null
           stamp_corner?: string
           stated_total?: number | null
           status?: string
