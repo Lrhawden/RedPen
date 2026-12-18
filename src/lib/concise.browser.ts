@@ -113,12 +113,12 @@ interface Ctx { title: string; className: string; questions: CQuestion[]; author
  * sets each explained question in a card with the model answer picked out. The page stays white, with one
  * accent colour, so a class set prints cheaply and still reads in black and white.
  */
-const TEAL: RGB = [28, 88, 88], TEAL_SOFT: RGB = [224, 238, 238], AMBER: RGB = [214, 150, 40], AMBER_SOFT: RGB = [253, 238, 205];
-const MUTED: RGB = [96, 96, 96], HAIR: RGB = [208, 208, 208], NONE_FILL: RGB = [240, 240, 240];
+export const TEAL: RGB = [28, 88, 88], TEAL_SOFT: RGB = [224, 238, 238], AMBER: RGB = [214, 150, 40], AMBER_SOFT: RGB = [253, 238, 205];
+export const MUTED: RGB = [96, 96, 96], HAIR: RGB = [208, 208, 208], NONE_FILL: RGB = [240, 240, 240];
 /** Line height for running text set at `pt`. */
-const lead = (pt: number) => pt * 0.3528 * 1.26;
+export const lead = (pt: number) => pt * 0.3528 * 1.26;
 
-function studentHeading(doc: JsPDF, name: string, right: string, sub: string): number {
+export function studentHeading(doc: JsPDF, name: string, right: string, sub: string): number {
   const t = pen(doc);
   doc.setTextColor(...TEAL); t.size(20); t.text(name, M, M + 6.5, "bold");
   if (right) { t.size(14); t.text(right, M + W, M + 6.5, "bold", "right"); }
