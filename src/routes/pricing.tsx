@@ -5,26 +5,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/Logo";
+import { formatPence, MIN_PENCE, PAGE_PENCE, pagesPrice, SETUP_PENCE, FREE_REMARKS } from "@/lib/billing";
 
-/** Prices per class set, smallest bracket first. Change them here: the cards and the calculator both read this. */
-export const SET_PRICES = [
-  { upTo: 15, price: 5 },
-  { upTo: 30, price: 9 },
-  { upTo: 40, price: 12 },
-] as const;
-
-const LARGEST = SET_PRICES[SET_PRICES.length - 1]!;
-
-/** What a set of `papers` costs: the smallest bracket that fits, and sets over the largest bracket split into more sets. */
-export function setPrice(papers: number): number {
-  if (papers <= 0) return 0;
-  const full = Math.floor(papers / LARGEST.upTo);
-  const rest = papers - full * LARGEST.upTo;
-  const restPrice = rest === 0 ? 0 : SET_PRICES.find((b) => rest <= b.upTo)!.price;
-  return full * LARGEST.price + restPrice;
+/** What one class set costs: every page of every paper at PAGE_PENCE, with the £2 minimum (billing.ts, the one source of prices). */
+export function setPrice(papers: number, pagesPerPaper: number): number {
+  return pagesPrice(Math.max(0, papers) * Math.max(0, pagesPerPaper)).pence / 100;
 }
 
-const DESCRIPTION = "Pay per class set, from £5. No subscription, no contract, no sales call. Work out what RedPen costs your department in a year, and what it saves.";
+/** Worked examples on the cards: [papers, pages each]. */
+const EXAMPLES = [
+  { label: "A Year 7 class test", papers: 28, pages: 6 },
+  { label: "A GCSE class, one paper", papers: 30, pages: 20 },
+  { label: "A Year 11 mock, five classes", papers: 150, pages: 24 },
+] as const;
+
+const DESCRIPTION = "2p a page marked. No subscription, no contract, no credits to buy, no sales call. Work out what RedPen costs your department in a year, and what it saves.";
 
 export const Route = createFileRoute("/pricing")({
   head: () => ({ meta: [
@@ -37,7 +32,6 @@ export const Route = createFileRoute("/pricing")({
 });
 
 const gbp = (n: number) => `£${n.toLocaleString("en-GB", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
-const pence = (n: number) => `${Math.round(n * 100)}p`;
 
 function Pricing() {
   return (
@@ -52,18 +46,18 @@ function Pricing() {
 
       <main className="mx-auto max-w-6xl px-4 pb-20 sm:px-6">
         <section className="pt-8 text-center md:pt-14">
-          <h1 className="font-display text-4xl font-semibold tracking-tight sm:text-5xl">Clear prices. <span className="text-mark">No sales calls.</span></h1>
+          <h1 className="font-display text-4xl font-semibold tracking-tight sm:text-5xl">{PAGE_PENCE}p a page. <span className="text-mark">No sales calls.</span></h1>
           <p className="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-muted-foreground">
-            Pay for each class set you mark. No subscription, no contract, nothing to ask for a quote on.
+            Pay for the pages you scan, when you upload them. No subscription, no contract, no credits to buy in advance.
           </p>
         </section>
 
-        <section className="mt-12 grid gap-5 md:grid-cols-3" aria-label="Prices per class set">
-          {SET_PRICES.map((b, i) => (
-            <div key={b.upTo} className={`rounded-2xl border bg-card p-7 shadow-sm ${i === 1 ? "ring-2 ring-mark ring-offset-2 ring-offset-background" : ""}`}>
-              <p className="text-sm font-medium uppercase tracking-wide text-muted-foreground">Up to {b.upTo} papers</p>
-              <p className="mt-3 font-display text-5xl font-semibold">{gbp(b.price)}</p>
-              <p className="mt-1 text-sm text-muted-foreground">per class set · {pence(b.price / b.upTo)} a paper at {b.upTo}</p>
+        <section className="mt-12 grid gap-5 md:grid-cols-3" aria-label="Examples">
+          {EXAMPLES.map((e, i) => (
+            <div key={e.label} className={`rounded-2xl border bg-card p-7 shadow-sm ${i === 1 ? "ring-2 ring-mark ring-offset-2 ring-offset-background" : ""}`}>
+              <p className="text-sm font-medium uppercase tracking-wide text-muted-foreground">{e.label}</p>
+              <p className="mt-3 font-display text-5xl font-semibold">{gbp(setPrice(e.papers, e.pages))}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{e.papers} papers × {e.pages} pages · {formatPence((setPrice(e.papers, e.pages) * 100) / e.papers)} a student</p>
             </div>
           ))}
         </section>
@@ -71,8 +65,11 @@ function Pricing() {
         <ul className="mx-auto mt-8 grid max-w-3xl gap-2 text-sm sm:grid-cols-2">
           {[
             "Every set includes marks, student feedback sheets and a class report",
-            "Departments and schools pay the same, per set",
-            "Bigger sets are split: 45 papers is a 40 and a 15",
+            "You see the price before you pay, worked out on the pages actually scanned",
+            `Pay by card, Google Pay or Apple Pay. The smallest payment is ${formatPence(MIN_PENCE)}`,
+            `A new paper costs ${formatPence(SETUP_PENCE)} once, the first time you mark it`,
+            `${FREE_REMARKS} re-marks free for each class set, then ${PAGE_PENCE}p a page`,
+            "Departments and schools pay the same price",
           ].map((t) => (
             <li key={t} className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-mark" aria-hidden />{t}</li>
           ))}
@@ -107,17 +104,20 @@ const num = (s: string) => { const n = Number(s); return Number.isFinite(n) && n
 function Calculator() {
   const [sets, setSets] = useState("12");
   const [papers, setPapers] = useState("30");
+  const [pages, setPages] = useState("12");
   const [hours, setHours] = useState("3");
   const [rate, setRate] = useState("45");
 
   const nSets = Math.round(num(sets));
   const nPapers = Math.round(num(papers));
-  const cost = nSets * setPrice(nPapers);
+  const nPages = Math.round(num(pages));
+  const each = setPrice(nPapers, nPages);
+  const cost = nSets * each;
   const hoursSaved = nSets * num(hours);
   const timeValue = hoursSaved * num(rate);
   const ratio = cost > 0 ? timeValue / cost : 0;
 
-  const summary = `Marking ${nSets} class set${nSets === 1 ? "" : "s"} of ${nPapers} papers a year with RedPen costs ${gbp(cost)}. ` +
+  const summary = `Marking ${nSets} class set${nSets === 1 ? "" : "s"} of ${nPapers} ${nPages}-page papers a year with RedPen costs ${gbp(cost)}. ` +
     `Marked by hand, the same sets take about ${hoursSaved.toLocaleString("en-GB")} hours of teacher time, worth ${gbp(Math.round(timeValue))} at ${gbp(num(rate))} an hour.`;
 
   return (
@@ -130,12 +130,13 @@ function Calculator() {
           </div>
           <Field id="sets" label="Class sets marked a year" hint="Every class, every assessment, added up." value={sets} onChange={setSets} />
           <Field id="papers" label="Papers in a set" value={papers} onChange={setPapers} />
+          <Field id="pages" label="Pages in each paper" hint="A short class test is 4 to 8; a GCSE paper about 20." value={pages} onChange={setPages} />
           <Field id="hours" label="Hours to mark a set by hand" value={hours} onChange={setHours} step={0.5} />
           <Field id="rate" label="Cost of an hour of teacher time (£)" hint="Salary plus employer pension and National Insurance. £40–£50 is typical for an experienced teacher." value={rate} onChange={setRate} />
         </div>
 
         <div className="grid content-start gap-6 bg-primary p-7 text-primary-foreground sm:p-9" aria-live="polite">
-          <Result label="RedPen for the year" value={gbp(cost)} sub={nSets > 0 && nPapers > 0 ? `${gbp(setPrice(nPapers))} a set` : "Add your sets and papers"} big />
+          <Result label="RedPen for the year" value={gbp(cost)} sub={nSets > 0 && nPapers > 0 && nPages > 0 ? `${gbp(each)} a set` : "Add your sets, papers and pages"} big />
           <div className="grid grid-cols-2 gap-6">
             <Result label="Marking hours saved" value={hoursSaved.toLocaleString("en-GB")} />
             <Result label="Value of that time" value={gbp(Math.round(timeValue))} />

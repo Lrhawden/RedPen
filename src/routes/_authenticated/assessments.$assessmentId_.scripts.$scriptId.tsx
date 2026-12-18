@@ -21,6 +21,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { assessmentQuery, pagesQuery, paperQuery, profileQuery, questionsQuery, regionsQuery, scriptsQuery, studentsQuery, type Question, type Region } from "@/lib/data";
 import { guidanceEntry, hasReaderNote, READER_NOTE_MESSAGE } from "@/lib/answer-similarity";
 import { enqueueReadJobs, kickWorker, remarkScript, rewriteFeedback } from "@/lib/jobs.functions";
+import { usePayForRemark } from "@/hooks/use-pay-for-remark";
 import { withTabWork } from "@/lib/tab-work";
 import { useTabTask } from "@/hooks/use-tab-work";
 import { recalcScript, scriptReviewQuery, type ReviewAnswer, type ScriptReview } from "@/lib/review";
@@ -67,6 +68,7 @@ function ReviewPage() {
   const { data: scripts } = useSuspenseQuery(scriptsQuery(assessmentId));
   const { data: profile } = useSuspenseQuery(profileQuery);
   const remark = useServerFn(remarkScript);
+  const payForRemark = usePayForRemark();
   const rewrite = useServerFn(rewriteFeedback);
   const kick = useServerFn(kickWorker);
   const enqueue = useServerFn(enqueueReadJobs);
@@ -139,7 +141,7 @@ function ReviewPage() {
   }
   async function remarkThis() {
     try { await remark({ data: { scriptId, mode: "keep_transcriptions" } }); void kick().catch(() => {}); invalidate(); toast.success("Re-marking from your corrected readings."); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't re-mark."); }
+    catch (e) { if (!payForRemark(e, assessmentId, [script.student_id])) toast.error(e instanceof Error ? e.message : "Couldn't re-mark."); }
   }
 
   /** A page that came through upside down: turned, then this student's paper is read and marked again (turn-script-page.browser.ts). */
@@ -148,7 +150,7 @@ function ReviewPage() {
     try {
       await withTabWork(`turn:${scriptId}`, "Turning a page and reading the paper again", async (task) => {
         const { turnPageAndReadAgain } = await import("@/lib/turn-script-page.browser");
-        await turnPageAndReadAgain({ assessment: a!, paper, questions, regions, paperPages, scriptId, batchPageId, enqueue: (jobs) => enqueue({ data: { assessmentId, jobs } }), onProgress: (m) => task.report(m.replace(/…$/, "")) });
+        await turnPageAndReadAgain({ assessment: a!, paper, questions, regions, paperPages, scriptId, batchPageId, enqueue: (jobs) => enqueue({ data: { assessmentId, jobs, reason: "turn" } }), onProgress: (m) => task.report(m.replace(/…$/, "")) });
       }, "Turning…");
       void kick().catch(() => {});
       invalidate();
@@ -236,7 +238,7 @@ function ReviewPage() {
 
 interface CardProps {
   item: { q: Question; ans: ReviewAnswer }; review: ScriptReview; regions: Region[]; isAdmin: boolean; pilot: boolean;
-  scripts: { id: string; status: string | null }[]; scriptId: string; teacherId: string; studentName: string;
+  scripts: { id: string; status: string | null; assessment_id: string; student_id: string | null }[]; scriptId: string; teacherId: string; studentName: string;
   onTurnPage: ((batchPageId: string) => void) | undefined;
   onSave: (id: string, patch: Partial<ReviewAnswer>, recalc?: boolean) => Promise<void>; onMark: (n: number) => void;
   onPrev: (() => void) | undefined; onNext: (() => void) | undefined;
@@ -245,6 +247,7 @@ interface CardProps {
 function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts, scriptId, teacherId, studentName, onTurnPage, onSave, onMark, onPrev, onNext }: CardProps) {
   const qc = useQueryClient();
   const remark = useServerFn(remarkScript);
+  const payForRemark = usePayForRemark();
   const kick = useServerFn(kickWorker);
   const [text, setText] = useState(ans.transcription);
   const [fb, setFb] = useState(ans.feedback);
@@ -288,12 +291,15 @@ function AnswerCard({ item: { q, ans }, review, regions, isAdmin, pilot, scripts
       await remark({ data: { scriptId, mode: "keep_transcriptions" } });
       void kick().catch(() => {});
       toast.success("Answer reopened and queued for AI marking.");
-    } catch { toast.error("Couldn't re-mark this answer."); }
+    } catch (e) { const self = scripts.find((x) => x.id === scriptId); if (!self || !payForRemark(e, self.assessment_id, [self.student_id])) toast.error("Couldn't re-mark this answer."); }
   }
   async function remarkOthers() {
     setConfirm(false);
     let ok = 0;
-    for (const s of unreviewed) { try { await remark({ data: { scriptId: s.id, mode: "keep_transcriptions" } }); ok++; } catch { /* keep going */ } }
+    let unpaid: unknown = null;
+    const needPay: (string | null)[] = [];
+    for (const s of unreviewed) { try { await remark({ data: { scriptId: s.id, mode: "keep_transcriptions" } }); ok++; } catch (e) { unpaid = e; needPay.push(s.student_id); } }
+    if (unpaid && unreviewed[0]) payForRemark(unpaid, unreviewed[0].assessment_id, needPay);
     void kick().catch(() => {});
     qc.invalidateQueries({ queryKey: ["scripts"] });
     toast.success(`Re-marking ${ok} script${ok === 1 ? "" : "s"}.`);

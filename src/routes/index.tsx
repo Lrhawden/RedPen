@@ -40,7 +40,7 @@ const TRUST = [
   { icon: ShieldCheck, title: "Anonymous to the AI", text: "Students are known by a code. No names are ever sent." },
   { icon: UserCheck, title: "The teacher decides", text: "Every mark can be changed, and unsure answers are flagged." },
   { icon: Target, title: "Checked against a teacher", text: "86% of answers given the teacher's exact mark." },
-  { icon: Gauge, title: "Pence per script", text: "Costs shown as you go, with a monthly limit." },
+  { icon: Gauge, title: "2p a page", text: "Pay for the pages you scan, with the price shown before you pay." },
 ];
 
 function Landing() {

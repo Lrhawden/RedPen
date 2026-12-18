@@ -6,6 +6,7 @@ import { DEFAULT_OUTPUT_TOKENS, doubledOutputTokens } from "./output-limits";
 import { CALL_BACKOFF_MS, isTransientStatus } from "../jobs/retry-policy";
 import { correctionMessages } from "./retry";
 import { assertWithinBudget } from "../budget.server";
+import { assertWithinPaid } from "../billing.server";
 
 /** Thinking is always on and counts towards the output cap, so leave room for it above the answer itself. */
 const THINKING_ROOM = 12_000;
@@ -82,6 +83,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function oneCall(admin: Admin, args: CallModelArgs<unknown>, messages: Messages): Promise<{ text: string; model: string }> {
   await assertWithinBudget(admin, args.teacherId, args.kind);
+  // Pay per batch: a class never spends more on AI than was paid for it (no-op for papers and free accounts).
+  await assertWithinPaid(admin, args.jobId);
   const api = anthropic();
   const fallback = supportsRefusalFallback(args.model);
 

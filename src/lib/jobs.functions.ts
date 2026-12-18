@@ -90,6 +90,8 @@ export const retryJob = createServerFn({ method: "POST" })
 const readJobsInput = z.object({
   assessmentId: z.string().uuid(),
   jobs: z.array(z.object({ scriptId: z.string().uuid(), payload: z.record(z.string(), z.unknown()) })).max(2000),
+  /** "turn": a page the app put the wrong way up is being read again, which is never charged. */
+  reason: z.enum(["confirm", "turn"]).default("confirm"),
 });
 
 /** Queue read_page jobs for confirmed scripts. Ownership is checked through RLS first. */
@@ -104,6 +106,16 @@ export const enqueueReadJobs = createServerFn({ method: "POST" })
     if ((owned ?? []).length !== ids.length) throw new Error("Script not found");
     if (!data.jobs.length) return { queued: 0 };
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    // Pay per batch (billing.ts): the pages are taken from what was paid for this assessment before anything is queued.
+    if (data.reason === "confirm") {
+      const { chargeScripts, scriptPageCounts } = await import("./billing.server");
+      const [{ data: billed }, counts] = await Promise.all([
+        supabaseAdmin.from("scripts").select("id, billed_at").in("id", ids),
+        scriptPageCounts(supabaseAdmin, ids),
+      ]);
+      const wasBilled = new Map((billed ?? []).map((s) => [s.id, !!s.billed_at]));
+      await chargeScripts(supabaseAdmin, context.userId, a.id, a.paper_id, ids.map((id) => ({ scriptId: id, pages: counts.get(id) ?? 0, remark: wasBilled.get(id) ?? false })));
+    }
     // Replace any not-yet-run reading jobs for these scripts
     await supabaseAdmin.from("ai_jobs").delete().in("script_id", ids).eq("kind", "read_page").eq("status", "queued");
     const { error } = await supabaseAdmin.from("ai_jobs").insert(
@@ -155,6 +167,14 @@ export const remarkScript = createServerFn({ method: "POST" })
     if (src?.source === "typed") data = { ...data, mode: "keep_transcriptions" };
     const runConfig = { run_started_at: new Date().toISOString() };
     const { supabaseAdmin: admin } = await import("@/integrations/supabase/client.server");
+    // Pay per batch: a few re-marks of each assessment are free, then a re-mark is paid by the page (billing.ts).
+    // Checked before anything is cleared, so a re-mark that needs paying leaves the script as it was.
+    {
+      const { chargeScripts, scriptPageCounts } = await import("./billing.server");
+      const { data: row } = await admin.from("scripts").select("assessment_id").eq("id", s.id).single();
+      const counts = await scriptPageCounts(admin, [s.id]);
+      if (row) await chargeScripts(admin, context.userId, row.assessment_id, paperId, [{ scriptId: s.id, pages: counts.get(s.id) ?? 0, remark: true }]);
+    }
     await admin.from("ai_jobs").delete().eq("script_id", s.id).in("kind", ["mark_script", "referee", "feedback"]).in("status", ["queued", "failed"]);
     const { data: ans } = await admin.from("answers").select("id, transcription_edited").eq("script_id", s.id);
     const ids = (ans ?? []).map((a) => a.id);

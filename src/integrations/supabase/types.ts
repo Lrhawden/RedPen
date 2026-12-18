@@ -544,6 +544,81 @@ export type Database = {
           },
         ]
       }
+      billing_orders: {
+        Row: {
+          amount_pence: number
+          assessment_id: string | null
+          created_at: string
+          id: string
+          paid_at: string | null
+          pages: number
+          paper_id: string | null
+          setup_fee_pence: number
+          status: string
+          stripe_payment_intent: string | null
+          stripe_session_id: string | null
+          teacher_id: string
+        }
+        Insert: {
+          amount_pence: number
+          assessment_id?: string | null
+          created_at?: string
+          id?: string
+          paid_at?: string | null
+          pages: number
+          paper_id?: string | null
+          setup_fee_pence?: number
+          status?: string
+          stripe_payment_intent?: string | null
+          stripe_session_id?: string | null
+          teacher_id: string
+        }
+        Update: {
+          amount_pence?: number
+          assessment_id?: string | null
+          created_at?: string
+          id?: string
+          paid_at?: string | null
+          pages?: number
+          paper_id?: string | null
+          setup_fee_pence?: number
+          status?: string
+          stripe_payment_intent?: string | null
+          stripe_session_id?: string | null
+          teacher_id?: string
+        }
+        Relationships: []
+      }
+      billing_usage: {
+        Row: {
+          assessment_id: string
+          created_at: string
+          id: string
+          kind: string
+          pages: number
+          script_id: string | null
+          teacher_id: string
+        }
+        Insert: {
+          assessment_id: string
+          created_at?: string
+          id?: string
+          kind: string
+          pages: number
+          script_id?: string | null
+          teacher_id: string
+        }
+        Update: {
+          assessment_id?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          pages?: number
+          script_id?: string | null
+          teacher_id?: string
+        }
+        Relationships: []
+      }
       classes: {
         Row: {
           created_at: string
@@ -1151,6 +1226,7 @@ export type Database = {
         Row: {
           ai_requests: number
           assessment_id: string
+          billed_at: string | null
           created_at: string
           error: string | null
           exam_total: number | null
@@ -1169,6 +1245,7 @@ export type Database = {
         Insert: {
           ai_requests?: number
           assessment_id: string
+          billed_at?: string | null
           created_at?: string
           error?: string | null
           exam_total?: number | null
@@ -1187,6 +1264,7 @@ export type Database = {
         Update: {
           ai_requests?: number
           assessment_id?: string
+          billed_at?: string | null
           created_at?: string
           error?: string | null
           exam_total?: number | null
@@ -1475,6 +1553,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      billing_job_spend: {
+        Args: { p_job: string }
+        Returns: { assessment_id: string; paid_pence: number; spent_usd: number }[]
+      }
       acquire_worker_lease: { Args: { p_seconds: number }; Returns: string }
       chain_worker: {
         Args: { p_depth: number; p_secret: string; p_url: string }

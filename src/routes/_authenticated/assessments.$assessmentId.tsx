@@ -20,6 +20,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { purgeDeletedFiles } from "@/lib/jobs.functions";
+import { confirmPayment } from "@/lib/billing.functions";
 import { Analysis } from "@/components/Analysis";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -53,10 +54,12 @@ export const Route = createFileRoute("/_authenticated/assessments/$assessmentId"
       context.queryClient.ensureQueryData(scriptsQuery(a.id)),
     ]);
   },
-  validateSearch: (s: Record<string, unknown>): { tab?: "scans" | "mark" | "analysis"; process?: string; back?: "flagged" } => ({
+  validateSearch: (s: Record<string, unknown>): { tab?: "scans" | "mark" | "analysis"; process?: string; back?: "flagged"; paid?: string } => ({
     ...(["scans", "mark", "analysis"].includes(s["tab"] as string) ? { tab: s["tab"] as "scans" | "mark" | "analysis" } : {}),
     ...(typeof s["process"] === "string" ? { process: s["process"] } : {}),
     ...(s["back"] === "flagged" ? { back: "flagged" as const } : {}),
+    // Set by Stripe Checkout on the way back: a session id once paid, or "cancelled" (billing.functions.ts).
+    ...(typeof s["paid"] === "string" ? { paid: s["paid"] } : {}),
   }),
   notFoundComponent: () => <EmptyState image="notFound" title="Assessment not found" body="It may have been deleted." action={<Button asChild variant="outline"><Link to="/assessments">Back to assessments</Link></Button>} />,
   component: AssessmentPage,
@@ -95,6 +98,20 @@ function AssessmentPage() {
   // One last look at the jobs when the class stops being busy, so "finished at" is the real time.
   const idle = marking === 0;
   useEffect(() => { void qc.invalidateQueries({ queryKey: ["class-jobs", assessmentId] }); }, [idle, assessmentId, qc]);
+  // Back from paying for re-marks, with no split check on the page to take the payment: check it with Stripe and say so.
+  const confirmPaid = useServerFn(confirmPayment);
+  const paidSeen = useRef<string | null>(null);
+  const splitWaiting = batches.some((x) => x.status === "awaiting_confirmation");
+  useEffect(() => {
+    const paid = search.paid;
+    if (!paid || splitWaiting || paidSeen.current === paid) return;
+    paidSeen.current = paid;
+    void navigate({ search: ({ paid: _p, ...rest }) => rest, replace: true });
+    if (paid === "cancelled") { toast("Payment cancelled. Nothing was charged."); return; }
+    void confirmPaid({ data: { sessionId: paid } })
+      .then((r) => (r.paid ? toast.success("Payment received. Press re-mark again to mark those papers.") : toast.error("Stripe hasn't confirmed the payment yet. Try again in a minute.")))
+      .catch(() => toast.error("Couldn't check the payment."));
+  }, [search.paid, splitWaiting, confirmPaid, navigate]);
   const started = useRef(false);
   useEffect(() => {
     if (started.current || !search.process) return;
@@ -260,6 +277,8 @@ function AssessmentPage() {
                   <div className="mt-4">
                     <Suspense fallback={<p className="text-sm text-muted-foreground">Loading pages…</p>}>
                       <SplitCheck batch={b} assessment={a} paper={paper} students={students} questions={questions} regions={regions} paperPages={paperPages}
+                        paid={b.id === batches.find((x) => x.status === "awaiting_confirmation")?.id ? search.paid : undefined}
+                        onPaidSeen={() => void navigate({ search: ({ paid: _p, ...rest }) => rest, replace: true })}
                         onStarted={() => void navigate({ search: { tab: "mark" }, replace: true })} />
                     </Suspense>
                   </div>
