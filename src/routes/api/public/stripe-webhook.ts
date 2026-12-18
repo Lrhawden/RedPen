@@ -12,8 +12,16 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
     const payload = await request.text();
     const { verifyStripeSignature, recordPaidSession } = await import("@/lib/billing.server");
     if (!verifyStripeSignature(payload, request.headers.get("stripe-signature"), secret)) return new Response("Bad signature", { status: 400 });
-    let event: { type?: string; data?: { object?: Record<string, unknown> } };
+    let event: { type?: string; data?: { object?: Record<string, unknown> }; related_object?: { id?: string } };
     try { event = JSON.parse(payload); } catch { return new Response("Bad payload", { status: 400 }); }
+    // A "thin" event (Stripe's newer default) names the session without its details: ask Stripe for them.
+    const thinId = !event.data?.object && event.related_object?.id?.startsWith("cs_") ? event.related_object.id : null;
+    if (thinId && event.type?.startsWith("checkout.session.")) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { confirmSession } = await import("@/lib/billing.server");
+      try { await confirmSession(supabaseAdmin, thinId); } catch { return new Response("Couldn't check the payment", { status: 500 }); }
+      return Response.json({ received: true });
+    }
     const session = event.data?.object;
     if (session && (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded")) {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
