@@ -215,8 +215,8 @@ function StudentSheet() {
     <div className={doc}>
       <SheetTitle left="Amelia Jones" right="13 / 25" sub="10X, Forces test" />
       <table className="w-full border-collapse">
-        <thead><tr><th className={`${head} text-left`}>Topic</th><th className={`${head} text-right`}>Score</th><th className={`${head} text-right`}>You</th><th className={`${head} text-right`}>Class</th></tr></thead>
-        <tbody>{topics.map(([t, s, p, r]) => <tr key={t}><td className={cell}>{t}</td><td className={`${cell} text-right`}>{s}</td><td className={`${cell} text-right ${SHADE[r]}`}>{p}</td><td className={`${cell} text-right`}>61%</td></tr>)}</tbody>
+        <thead><tr><th className={`${head} text-left`}>Topic</th><th className={`${head} text-right`}>Score</th><th className={`${head} text-right`}>You</th></tr></thead>
+        <tbody>{topics.map(([t, s, p, r]) => <tr key={t}><td className={cell}>{t}</td><td className={`${cell} text-right`}>{s}</td><td className={`${cell} text-right ${SHADE[r]}`}>{p}</td></tr>)}</tbody>
       </table>
       <p className="my-2"><b>Revise first:</b> Forces</p>
       <div className="mb-1 font-bold">Two questions explained</div>

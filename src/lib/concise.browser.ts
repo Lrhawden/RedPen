@@ -16,7 +16,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { addPaperFonts } from "./pdf-fonts.browser";
 import { finish, pen } from "./marked-papers.browser";
 import { gradeCounts, gradeFor, gradeText, type GradeScale } from "./grades";
-import { clipped, classSummary, extensionPlan, markShade, oneDp, pct, pctShade, rag, share, studentSummary, type CQuestion, type ExtensionBlock, type Fix, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type Shade, type StudentSummary } from "./concise";
+import { clipped, classSummary, extensionPlan, markShade, oneDp, pct, rag, share, statusOf, studentSummary, weakestFirst, type CQuestion, type ExtensionBlock, type Fix, type CScript, type ClassSummary, type GroupRow, type QuestionWords, type Rag, type Shade, type StudentSummary } from "./concise";
 
 type RGB = [number, number, number];
 export const INK: RGB = [0, 0, 0], GRID: RGB = [128, 128, 128], HEAD: RGB = [217, 217, 217];
@@ -42,7 +42,6 @@ export const SHADE: Record<Shade, { fill?: RGB; color?: RGB }> = {
   part: { fill: [218, 240, 222] },
   none: {},
 };
-const shadeCell = (t: string | number, shade: Shade): Cell => ({ t, ...SHADE[shade] });
 
 /** A ruled table, like a range pasted from a spreadsheet. Returns where it ends; with `draw` false it only measures. */
 export function table(doc: JsPDF, x: number, y: number, cols: Col[], rows: CellIn[][], { pt = 9, rowH = 4.8, pad = 1.2 }: TableStyle = {}, draw = true): number {
@@ -83,9 +82,6 @@ export function table(doc: JsPDF, x: number, y: number, cols: Col[], rows: CellI
 }
 
 export const M = 15, W = 180, PAGE_BOTTOM = 297 - 12;
-/** More topics than this go in two columns on a student's sheet. */
-const MANY_TOPICS = 9;
-
 /** Text cut at a word to fit a narrow cell, with an ellipsis, as a spreadsheet cell shows a long entry. */
 function clip(text: string, width: number, pt = 8.5): string {
   return clipped(text, width, (x) => measure(x, pt));
@@ -102,7 +98,6 @@ export function heading(doc: JsPDF, x: number, y: number, w: number, title: stri
 }
 
 export interface ConciseOptions {
-  showClassAverage: boolean;
   /** An "Extension questions" side behind each sheet, and a file of answer slips for marking it in class. */
   extension?: boolean;
   /** How many extension questions each explained question gets (EXTENSION_COUNTS). */
@@ -111,102 +106,208 @@ export interface ConciseOptions {
 /** grades: the paper's grade boundaries (grades.ts), when it has any; every total is then shown with its grade. */
 interface Ctx { title: string; className: string; questions: CQuestion[]; author?: string; grades?: GradeScale | null }
 
-/** The explained questions' table: a label beside each part, and the question's topic and the student's mark in its header row. */
-const FIX_COLS: Col[] = [{ w: 34 }, { w: 114 }, { w: 32, align: "right" }];
-/** Tried in turn until the sheet fits one side: the type the explained questions are set in. */
-const FIX_STYLES: TableStyle[] = [{ pt: 9.5, rowH: 5 }, { pt: 9, rowH: 4.7 }, { pt: 8.5, rowH: 4.4 }];
+/*
+ * The student's sheet. Unlike the class report it is not laid out as a spreadsheet (owner's decision,
+ * December 2026: the grids read as brutal to a student). It leads with three headline cards, gives each
+ * topic a word for where the student stands, shows every question as a small tile beside its topic, and
+ * sets each explained question in a card with the model answer picked out. The page stays white, with one
+ * accent colour, so a class set prints cheaply and still reads in black and white.
+ */
+const TEAL: RGB = [28, 88, 88], TEAL_SOFT: RGB = [224, 238, 238], AMBER: RGB = [214, 150, 40], AMBER_SOFT: RGB = [253, 238, 205];
+const MUTED: RGB = [96, 96, 96], HAIR: RGB = [208, 208, 208], NONE_FILL: RGB = [240, 240, 240];
+/** Line height for running text set at `pt`. */
+const lead = (pt: number) => pt * 0.3528 * 1.26;
 
-/** The type an explanation is set in when it has moved overleaf, and the space between two explanations. */
-const CARRY_STYLE: TableStyle = { pt: 9, rowH: 4.7 }, FIX_GAP = 2.5;
-const explainedTitle = (n: number, more = false) => `${n === 1 ? "One" : "Two"} ${more ? "more " : ""}question${n === 1 ? "" : "s"} explained`;
+function studentHeading(doc: JsPDF, name: string, right: string, sub: string): number {
+  const t = pen(doc);
+  doc.setTextColor(...TEAL); t.size(20); t.text(name, M, M + 6.5, "bold");
+  if (right) { t.size(14); t.text(right, M + W, M + 6.5, "bold", "right"); }
+  doc.setTextColor(...MUTED); t.size(11); t.text(sub, M, M + 12.5);
+  doc.setTextColor(...INK);
+  return M + 18;
+}
 
-/** One question explained: what this student missed, then the paper's breakdown of it, a labelled row for each part it has. */
-function fixRows(f: Fix): CellIn[][] {
-  const row = (label: string, text: string): CellIn[][] => (text.trim() ? [[{ t: label, bold: true }, { t: text, wrap: true, span: 2 }]] : []);
-  return [
-    [H(`Question ${f.number}`), H(clip(f.topic, 111, 9)), H(`Your mark ${f.mark}/${f.max}`, { align: "right" })],
-    ...row("What you missed", f.todo),
-    ...row("The idea", f.explainer),
-    ...row("How to answer it", f.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")),
-    ...(f.keyFacts.length ? row("Key facts", f.keyFacts.map((k) => `• ${k}`).join("\n")) : row("Key words", f.keywords)),
-    ...row("Where marks are lost", f.mistake),
-    ...row("Model answer", f.modelAnswer),
-  ];
+/** A small rounded label: a status word or a mark. */
+function pill(doc: JsPDF, text: string, x: number, y: number, pt: number, fill: RGB | null, color: RGB = INK, bold = true): number {
+  const t = pen(doc);
+  t.size(pt);
+  const w = t.width(text, bold ? "bold" : "normal") + 3.2, h = pt * 0.3528 + 2;
+  if (fill) { doc.setFillColor(...fill); doc.roundedRect(x, y, w, h, 1, 1, "F"); }
+  doc.setTextColor(...color); t.text(text, x + 1.6, y + h - 1.55, bold ? "bold" : "normal"); doc.setTextColor(...INK);
+  return w;
+}
+
+/** The three headline cards: the total, "Room to improve" (the topic to start with) and "Strengths" (the strongest topic); the owner's wording. */
+function headlineCards(doc: JsPDF, s: StudentSummary, grade: string | null, y: number): number {
+  const t = pen(doc);
+  const gap = 4, w = (W - 2 * gap) / 3, h = 20;
+  const card = (i: number, label: string, fill: RGB | null, border: RGB) => {
+    const x = M + i * (w + gap);
+    doc.setLineWidth(0.35); doc.setDrawColor(...border);
+    if (fill) { doc.setFillColor(...fill); doc.roundedRect(x, y, w, h, 2, 2, "FD"); } else doc.roundedRect(x, y, w, h, 2, 2, "S");
+    doc.setTextColor(...MUTED); t.size(9); t.text(label, x + 3.5, y + 5.5);
+    doc.setTextColor(...INK);
+    return x + 3.5;
+  };
+  const topic = (x: number, row: GroupRow) => {
+    t.size(11);
+    const lines = t.wrap(`${row.name} (${row.you}/${row.max})`, w - 7, "bold").slice(0, 2);
+    lines.forEach((l, i) => t.text(l, x, y + 11 + i * 4.8, "bold"));
+  };
+  let x = card(0, "Total", TEAL_SOFT, TEAL);
+  doc.setTextColor(...TEAL); t.size(20); t.text(`${s.total}/${s.max}`, x, y + 15, "bold");
+  if (grade) { t.size(11); t.text(grade, M + w - 3.5, y + 15, "bold", "right"); }
+  doc.setTextColor(...INK);
+  x = card(1, "Room to improve", AMBER_SOFT, AMBER);
+  if (s.reviseFirst) topic(x, s.reviseFirst); else { t.size(11); t.text("Full marks", x, y + 11, "bold"); }
+  if (s.strongest) { x = card(2, "Strengths", null, TEAL); topic(x, s.strongest); }
+  return y + h;
 }
 
 /**
- * Draws one student's sheet and returns the explained questions that would not fit on it, for the top of
- * the next side (backPage). It is meant to be one side: with two questions explained in full, a long
- * paper's list of questions goes to three columns (without the topic, which the table above it gives),
- * then the explanations are set smaller. Only a long paper with a long question (a 49-part mock and its
- * six-marker) still does not fit, and then whole explanations move overleaf, in order. No part of an
- * explanation is ever dropped or split to make it fit.
+ * "Where your marks came from": one row a topic, the one to start with first, with its score, a word for
+ * where the student stands and a tile for each of its questions (green for full marks, light green for
+ * some, grey outline for none). It is the topic table and the question list in one.
  */
-function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary, opt: ConciseOptions): Fix[] {
+function marksByTopic(doc: JsPDF, s: StudentSummary, top: number, draw: boolean): number {
+  const t = pen(doc);
+  const tick = 5.5, nameW = 46, scoreX = M + tick + nameW + 9, statusX = scoreX + 3, tilesX = statusX + 27, tilesW = M + W - tilesX;
+  const pt = 9.5, tilePt = 8, tileH = 5, pitch = 6.2;
+  const label = (q: StudentSummary["questions"][number]) => ({ n: q.number, m: q.mark == null ? `–/${q.max}` : `${q.mark}/${q.max}` });
+  t.size(tilePt);
+  const tileW = Math.max(14, ...s.questions.map((q) => { const l = label(q); return t.width(l.n, "bold") + t.width(` ${l.m}`) + 3; }));
+  const per = Math.max(1, Math.floor((tilesW + 1.2) / (tileW + 1.2)));
+  let y = top;
+  if (draw) {
+    doc.setTextColor(...TEAL); t.size(11.5); t.text("1  Where your marks came from", M, y + 3.5, "bold");
+    doc.setTextColor(...MUTED); t.size(8); t.text("Tick a topic when you have revised it.   Green = full marks,  light green = some marks", M + W, y + 3.5, "normal", "right");
+    doc.setTextColor(...INK);
+  }
+  y += 6;
+  for (const row of weakestFirst(s.topics)) {
+    const qs = s.questions.filter((q) => q.topic === row.name);
+    t.size(pt);
+    const name = t.wrap(row.name, nameW - 1, "bold");
+    const lines = Math.max(1, Math.ceil(qs.length / per));
+    const h = Math.max(name.length * lead(pt), lines * pitch) + 1.6;
+    if (draw) {
+      doc.setLineWidth(0.15); doc.setDrawColor(...HAIR); doc.line(M, y, M + W, y);
+      // A box to tick when the topic has been revised: the sheet is something to work through, not only to read.
+      doc.setLineWidth(0.3); doc.setDrawColor(...MUTED); doc.roundedRect(M, y + 1.7, 3.4, 3.4, 0.6, 0.6, "S");
+      t.size(pt); name.forEach((l, i) => t.text(l, M + tick, y + 4.6 + i * lead(pt), "bold"));
+      t.text(`${row.you}/${row.max}`, scoreX, y + 4.6, "normal", "right");
+      const first = row === s.reviseFirst, status = statusOf(pct(row.you, row.max));
+      if (first) pill(doc, "Start here", statusX, y + 1.1, 8.5, AMBER_SOFT);
+      else if (status === "Secure") pill(doc, status, statusX, y + 1.1, 8.5, TEAL_SOFT, TEAL);
+      else pill(doc, status, statusX, y + 1.1, 8.5, null, MUTED, false);
+      qs.forEach((q, i) => {
+        const x = tilesX + (i % per) * (tileW + 1.2), ty = y + 1.1 + Math.floor(i / per) * pitch;
+        const shade = q.mark == null ? "none" : markShade(q.mark, q.max), l = label(q);
+        doc.setLineWidth(0.15);
+        if (shade === "none") { doc.setDrawColor(...HAIR); doc.roundedRect(x, ty, tileW, tileH, 1, 1, "S"); }
+        else { doc.setFillColor(...SHADE[shade].fill!); doc.roundedRect(x, ty, tileW, tileH, 1, 1, "F"); }
+        t.size(tilePt); doc.setTextColor(...(SHADE[shade].color ?? INK));
+        t.text(l.n, x + 1.5, ty + 3.6, "bold"); t.text(l.m, x + tileW - 1.5, ty + 3.6, "normal", "right");
+        doc.setTextColor(...INK);
+      });
+    }
+    y += h;
+  }
+  if (draw) { doc.setLineWidth(0.15); doc.setDrawColor(...HAIR); doc.line(M, y, M + W, y); }
+  return y;
+}
+
+/** The type the explained questions are set in, tried in turn until the sheet fits one side; and when one has moved overleaf. */
+const FIX_PTS = [10, 9.5, 9, 8.5], CARRY_PT = 9.5, FIX_GAP = 3;
+const explainedTitle = (n: number, more = false) => `${n === 1 ? "One" : "Two"} ${more ? "more " : ""}question${n === 1 ? "" : "s"} explained`;
+
+/**
+ * One question explained, as a card: the question, its topic and the student's mark across the top, then
+ * what this student missed and the paper's breakdown of it, a label beside each part, and the model answer
+ * picked out in a tinted box. Returns where the card ends; with `draw` false it only measures.
+ */
+function explainCard(doc: JsPDF, f: Fix, top: number, pt: number, draw: boolean): number {
+  const t = pen(doc);
+  const pad = 3.5, labelW = 33, textX = M + pad + labelW, textW = W - 2 * pad - labelW, lh = lead(pt), gap = 1.7;
+  t.size(pt);
+  const wrapAll = (text: string) => text.split("\n").flatMap((p) => t.wrap(p, textW));
+  const missed = f.todo.trim() ? t.wrap(f.todo.trim(), textW) : [];
+  const missedH = missed.length ? missed.length * lh + 3 : 0;
+  const parts = ([
+    ["The idea", f.explainer],
+    ["How to answer it", f.steps.map((x, i) => `${i + 1}. ${x}`).join("\n")],
+    f.keyFacts.length ? ["Key facts", f.keyFacts.map((k) => `• ${k}`).join("\n")] : ["Key words", f.keywords],
+    ["Where marks are lost", f.mistake],
+  ] as [string, string][]).filter(([, text]) => text.trim()).map(([label, text]) => ({ label, lines: wrapAll(text) }));
+  const model = f.modelAnswer.trim() ? wrapAll(f.modelAnswer) : [];
+  const headH = 8.5;
+  const bodyH = parts.reduce((n, p) => n + p.lines.length * lh + gap, 0);
+  const modelH = model.length ? model.length * lh + 3 : 0;
+  const h = headH + (missedH ? missedH + 2.2 : 0) + bodyH + modelH + (model.length ? pad : pad - gap);
+  if (!draw) return top + h;
+
+  doc.setLineWidth(0.3); doc.setDrawColor(...HAIR); doc.roundedRect(M, top, W, h, 2, 2, "S");
+  doc.setTextColor(...TEAL); t.size(12); t.text(`Question ${f.number}`, M + pad, top + 6, "bold");
+  const qW = t.width(`Question ${f.number}`, "bold");
+  const shade = markShade(f.mark, f.max);
+  t.size(10);
+  const markW = t.width(`${f.mark}/${f.max}`, "bold") + 3.2;
+  pill(doc, `${f.mark}/${f.max}`, M + W - pad - markW, top + 2.2, 10, shade === "none" ? NONE_FILL : SHADE[shade].fill!, SHADE[shade].color ?? INK);
+  doc.setTextColor(...MUTED); t.size(10); t.text(clip(f.topic, W - 2 * pad - qW - markW - 8, 10), M + pad + qW + 3, top + 6);
+  doc.setTextColor(...INK);
+  let y = top + headH;
+  if (missed.length) {
+    // What this student missed is the one part written for them, so it is picked out first.
+    doc.setFillColor(...AMBER_SOFT); doc.roundedRect(M + pad - 1.5, y, W - 2 * pad + 3, missedH, 1.5, 1.5, "F");
+    doc.setFillColor(...AMBER); doc.rect(M + pad - 1.5, y + 1, 1, missedH - 2, "F");
+    t.size(pt - 0.5); t.text("What you missed", M + pad + 1.5, y + 1.5 + lh * 0.78, "bold");
+    t.size(pt); missed.forEach((l, i) => t.text(l, textX, y + 1.5 + lh * 0.78 + i * lh));
+    y += missedH + 2.2;
+  }
+  for (const p of parts) {
+    t.size(pt - 0.5); doc.setTextColor(...TEAL); t.text(p.label, M + pad, y + lh * 0.78, "bold");
+    t.size(pt); doc.setTextColor(...INK);
+    p.lines.forEach((l, i) => t.text(l, textX, y + lh * 0.78 + i * lh));
+    y += p.lines.length * lh + gap;
+  }
+  if (model.length) {
+    doc.setFillColor(...TEAL_SOFT); doc.roundedRect(M + pad - 1.5, y, W - 2 * pad + 3, modelH, 1.5, 1.5, "F");
+    t.size(pt - 0.5); doc.setTextColor(...TEAL); t.text("Model answer", M + pad, y + 1.5 + lh * 0.78, "bold");
+    t.size(pt); doc.setTextColor(...INK);
+    model.forEach((l, i) => t.text(l, textX, y + 1.5 + lh * 0.78 + i * lh));
+  }
+  return top + h;
+}
+
+/** A run of explained questions under their title; returns where they end. */
+function explained(doc: JsPDF, list: Fix[], top: number, pt: number, draw: boolean, more = false): number {
+  if (!list.length) return top;
+  if (draw) { const t = pen(doc); doc.setTextColor(...TEAL); t.size(11.5); t.text(`2  ${explainedTitle(list.length, more)}`, M, top + 3.5, "bold"); doc.setTextColor(...INK); }
+  return list.reduce((at, f) => explainCard(doc, f, at, pt, draw) + FIX_GAP, top + 6) - FIX_GAP;
+}
+
+/**
+ * A student's sheet shows the student's own marks only, never the class average beside them (owner's
+ * decision: a comparison to the mean is not feedback, and makes students feel bad). The class report has it.
+ *
+ * Draws one student's sheet and returns the explained questions that would not fit on it, for the top of
+ * the next side (backPage). It is meant to be one side: the explanations are set smaller until they fit.
+ * Only a long paper with a long question (a 49-part mock and its six-marker) still does not fit, and then
+ * whole explanations move overleaf, in order. No part of an explanation is ever dropped or split to make it fit.
+ */
+function studentSheet(doc: JsPDF, ctx: Ctx, s: StudentSummary): Fix[] {
   const t = pen(doc);
   measure = (x, pt) => { t.size(pt); return t.width(x); };
-  const cls = opt.showClassAverage;
   const grade = gradeFor(ctx.grades ?? null, s.total, s.max);
-  let y = heading(doc, M, M, W, s.name, `${grade != null ? `${gradeText(grade)}     ` : ""}${s.total} / ${s.max}`, [ctx.className, ctx.title].filter(Boolean).join(", "), `${s.pct}%${cls ? `   Class average ${s.classPct}%` : ""}`);
+  let y = studentHeading(doc, s.name, "", [ctx.className, ctx.title].filter(Boolean).join(", "));
+  y = headlineCards(doc, s, grade != null ? gradeText(grade) : null, y) + 6;
+  y = marksByTopic(doc, s, y, true) + 6;
 
-  // Marks by topic and by skill, side by side. A paper set up with many small topics (one Year 8 paper had
-  // 21) gets its topics in two columns across the page and the skills beneath, so the sheet still fits one side.
-  const summary = (title: string, rows: GroupRow[], x: number, nameW: number, top = y) => table(doc, x, top,
-    [{ w: nameW + 10 }, { w: 12, align: "right" }, { w: 13, align: "right" }, ...(cls ? [{ w: 14, align: "right" as const }] : [])],
-    [[H(title), H("Score", { align: "right" }), H("You %", { align: "right" }), ...(cls ? [H("Class %", { align: "right" })] : [])],
-      ...rows.map((r) => [{ t: r.name, wrap: true }, score(r.you, r.max), shadeCell(`${pct(r.you, r.max)}%`, pctShade(pct(r.you, r.max))), ...(cls ? [`${pct(r.classAvg, r.max)}%`] : [])])]);
-  const revise = (x: number, top: number) => {
-    if (!s.reviseFirst) return;
-    t.size(10); const label = "Revise first: ";
-    t.text(label, x, top + 3.5, "bold"); t.text(`${s.reviseFirst.name} (${s.reviseFirst.you} of ${s.reviseFirst.max} marks)`, x + t.width(label, "bold"), top + 3.5);
-  };
-  if (s.topics.length <= MANY_TOPICS) {
-    y = Math.max(summary("Topic", s.topics, M, cls ? 43 : 57), summary("Skill", s.skills, M + 96, cls ? 35 : 49)) + 2;
-    revise(M, y);
-    y += 8;
-  } else {
-    const half = Math.ceil(s.topics.length / 2);
-    y = Math.max(summary("Topic", s.topics.slice(0, half), M, cls ? 39 : 53), summary("Topic", s.topics.slice(half), M + 92, cls ? 39 : 53)) + 3;
-    revise(M, y);
-    y = summary("Skill", s.skills, M + 92, cls ? 39 : 53) + 5;
-  }
-
-  // Every question, in blocks side by side: two with the topic, or three without it.
-  // Each question's mark is a score ("1/3"): green for all of it, light green for some, white for none (SHADE).
-  const questionList = (blocks: number, draw: boolean): number => {
-    const per = Math.ceil(s.questions.length / blocks);
-    const gap = 4, blockW = (W - gap * (blocks - 1)) / blocks;
-    const fixed = 14 + 13 + 9 + (cls ? 12 : 0);
-    const cols: Col[] = [{ w: 14 }, ...(blocks === 2 ? [{ w: blockW - fixed }] : []), { w: blocks === 2 ? 13 : blockW - 14 - 9 - (cls ? 12 : 0), align: "right" }, { w: 9, align: "right" }, ...(cls ? [{ w: 12, align: "right" as const }] : [])];
-    let end = y;
-    for (let b = 0; b < blocks; b++) {
-      const rows: CellIn[][] = [[H("Q"), ...(blocks === 2 ? [H("Topic")] : []), H("Score", { align: "right" }), H("Lost", { align: "right" }), ...(cls ? [H("Class", { align: "right" })] : [])],
-        ...s.questions.slice(b * per, (b + 1) * per).map((q) => {
-          const mark = q.mark;
-          const you: Cell = mark == null ? { t: `–/${q.max}` } : shadeCell(score(mark, q.max), markShade(mark, q.max));
-          return [q.number, ...(blocks === 2 ? [clip(q.topic, blockW - fixed - 2.4)] : []), you, mark == null || mark >= q.max ? "" : q.max - mark, ...(cls ? [`${oneDp(q.classAvg)}/${q.max}`] : [])];
-        })];
-      end = Math.max(end, table(doc, M + b * (blockW + gap), y, cols, rows, { pt: 8.5, rowH: 4.5 }, draw));
-    }
-    return end;
-  };
-
-  /** Where these explained questions end when they start at `top`; drawn or only measured. */
-  const explained = (list: Fix[], top: number, style: TableStyle, draw: boolean): number => {
-    if (!list.length) return top;
-    if (draw) { t.size(11); doc.setTextColor(...INK); t.text(explainedTitle(list.length), M, top, "bold"); }
-    return list.reduce((at, f) => table(doc, M, at, FIX_COLS, fixRows(f), style, draw) + FIX_GAP, top + 2) - FIX_GAP;
-  };
-
-  const wide = s.questions.length > 46 ? 3 : 2;
-  const layouts = [...new Set([wide, 3])].flatMap((blocks) => FIX_STYLES.map((style) => ({ blocks, style })));
-  const fit = layouts.find((l) => explained(s.fixes, questionList(l.blocks, false) + 6, l.style, false) <= PAGE_BOTTOM);
-  y = questionList(fit?.blocks ?? 3, true) + 6;
+  const pt = FIX_PTS.find((p) => explained(doc, s.fixes, y, p, false) <= PAGE_BOTTOM);
   // Nothing fits them all: as many whole explanations as there is room for stay here, the rest go overleaf.
-  const style = fit?.style ?? CARRY_STYLE;
   let here = s.fixes;
-  while (here.length && explained(here, y, style, false) > PAGE_BOTTOM) here = here.slice(0, -1);
-  explained(here, y, style, true);
+  while (here.length && explained(doc, here, y, pt ?? CARRY_PT, false) > PAGE_BOTTOM) here = here.slice(0, -1);
+  explained(doc, here, y, pt ?? CARRY_PT, true);
   return s.fixes.slice(here.length);
 }
 
@@ -228,48 +329,71 @@ export async function loadBreakdowns(questions: CQuestion[]): Promise<{ paperId:
   return { paperId: rows?.[0]?.paper_id ?? null, questions: questions.map((q) => ({ ...q, breakdown: stored.get(q.id) ?? q.breakdown })) };
 }
 
-const EXT_STYLE = { pt: 10, rowH: 5.2 };
-const EXT_COLS: Col[] = [{ w: 10 }, { w: 170 }];
 /** Answer boxes on the "Extension questions" side, tallest first: the tallest that keeps the side to one page is used. */
-const EXT_BOXES = [24, 20, 17, 14, 12, 10, 8];
+const EXT_BOXES = [24, 20, 17, 14, 12, 10], EXT_PT = 10.5, EXT_COL_GAP = 6;
+
+/** One explained question's extension questions, in a column `w` wide at `x`: a tinted band naming it, then each question over a box to answer in. */
+function extensionBlock(doc: JsPDF, b: ExtensionBlock, first: number, x: number, w: number, top: number, box: number, draw: boolean): number {
+  const t = pen(doc);
+  const lh = lead(EXT_PT), numW = 7;
+  let y = top;
+  if (draw) {
+    const title = `Question ${b.number}${b.stretch ? " (stretch)" : ""}`;
+    doc.setFillColor(...TEAL_SOFT); doc.roundedRect(x, y, w, 7, 1.5, 1.5, "F");
+    doc.setTextColor(...TEAL); t.size(10.5); t.text(title, x + 3, y + 4.9, "bold");
+    const titleW = t.width(title, "bold");
+    doc.setTextColor(...MUTED); t.size(9.5); t.text(clip(b.topic, w - titleW - 12, 9.5), x + 3 + titleW + 3, y + 4.9);
+    doc.setTextColor(...INK);
+  }
+  y += 9;
+  b.items.forEach((it, i) => {
+    t.size(EXT_PT);
+    const lines = t.wrap(it.question, w - numW);
+    if (draw) {
+      doc.setTextColor(...TEAL); t.text(`${first + i}`, x, y + lh * 0.78, "bold"); doc.setTextColor(...INK);
+      lines.forEach((l, k) => t.text(l, x + numW, y + lh * 0.78 + k * lh));
+      doc.setLineWidth(0.25); doc.setDrawColor(...HAIR); doc.roundedRect(x + numW, y + lines.length * lh + 1, w - numW, box, 1.5, 1.5, "S");
+    }
+    y += lines.length * lh + 1 + box + 2.5;
+  });
+  return y - 2.5;
+}
 
 /**
  * The second side. First any explained question the front had no room for (studentSheet), then the
  * "Extension questions": under each explained question, new questions on the same idea (extensionPlan),
  * numbered straight through so the answer slip can be matched to them, each with a box to answer in.
- * Nothing here is from a student's script.
+ * The blocks run down the page with the tallest answer boxes that fit; where an explanation has taken
+ * the top of the side and they would not, the two blocks sit side by side, so the sheet stays one piece
+ * of paper. Nothing here is from a student's script.
  */
 function backPage(doc: JsPDF, ctx: Ctx, name: string, carried: Fix[], blocks: ExtensionBlock[]) {
   const t = pen(doc);
   doc.addPage("a4", "portrait");
-  let y = heading(doc, M, M, W, name, blocks.length && !carried.length ? "Extension questions" : "", [ctx.className, ctx.title].filter(Boolean).join(", "), "");
+  let y = studentHeading(doc, name, blocks.length && !carried.length ? "3  Extension questions" : "", [ctx.className, ctx.title].filter(Boolean).join(", "));
   if (carried.length) {
-    y += 2;
-    t.size(11); t.text(explainedTitle(carried.length, true), M, y, "bold");
-    y = carried.reduce((at, f) => table(doc, M, at, FIX_COLS, fixRows(f), CARRY_STYLE) + FIX_GAP, y + 2) + 6;
-    if (blocks.length) { t.size(11); t.text("Extension questions", M, y, "bold"); y += 5; }
+    y = explained(doc, carried, y, CARRY_PT, true, true) + 7;
+    if (blocks.length) { doc.setTextColor(...TEAL); t.size(11.5); t.text("3  Extension questions", M, y + 3.5, "bold"); doc.setTextColor(...INK); y += 7; }
   }
   if (!blocks.length) return;
   const own = blocks.some((b) => !b.stretch);
-  const intro = `${own ? "The questions below are explained on this sheet, each with a model answer. Read the explanations again, then answer these new questions on the same ideas." : "These questions stretch the ideas your class found hardest on this paper."} Then swap with a partner and mark each other's with the answer slip.`;
+  const intro = `${own ? "These questions are explained on this sheet, each with a model answer. Read the explanations again, then answer these new questions on the same ideas." : "These questions stretch the ideas your class found hardest on this paper."} Then swap with a partner and mark each other's with the answer slip.`;
   t.size(10);
-  for (const l of t.wrap(intro, W)) { t.text(l, M, y); y += 4.4; }
-  y += 2;
+  for (const l of t.wrap(intro, W)) { t.text(l, M, y + 3); y += 4.6; }
+  y += 3;
 
-  const tables = (box: number) => {
-    let n = 0;
-    return blocks.map((b): CellIn[][] => [
-      [H(`Question ${b.number}${b.stretch ? " (stretch)" : ""}`, { span: 2 })],
-      ...b.items.flatMap((it): CellIn[][] => [[{ t: `${++n}`, bold: true }, { t: it.question, wrap: true }], [{ t: "", span: 2, minH: box }]]),
-    ]);
-  };
-  const height = (rows: CellIn[][]) => table(doc, M, 0, EXT_COLS, rows, EXT_STYLE, false);
-  // The tallest answer boxes that keep the side to one page; with the smallest, a block that does not fit starts a new page.
-  const box = EXT_BOXES.find((b) => y + tables(b).reduce((h, rows) => h + height(rows) + 4, 0) - 4 <= PAGE_BOTTOM) ?? EXT_BOXES[EXT_BOXES.length - 1]!;
-  for (const rows of tables(box)) {
-    if (y + height(rows) > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
-    y = table(doc, M, y, EXT_COLS, rows, EXT_STYLE) + 4;
-  }
+  const firsts = blocks.map((_, i) => 1 + blocks.slice(0, i).reduce((n, b) => n + b.items.length, 0));
+  const height = (b: ExtensionBlock, w: number, box: number) => extensionBlock(doc, b, 1, M, w, 0, box, false);
+  const down = EXT_BOXES.find((x) => y + blocks.reduce((h, b) => h + height(b, W, x) + 5, 0) - 5 <= PAGE_BOTTOM);
+  const colW = (W - EXT_COL_GAP) / 2;
+  const across = down == null && blocks.length === 2 ? EXT_BOXES.find((x) => y + Math.max(...blocks.map((b) => height(b, colW, x))) <= PAGE_BOTTOM) : undefined;
+  if (across != null) { blocks.forEach((b, i) => extensionBlock(doc, b, firsts[i]!, M + i * (colW + EXT_COL_GAP), colW, y, across, true)); return; }
+  // Neither way fits: the smallest boxes, and a block that does not fit starts a new page.
+  const box = down ?? EXT_BOXES[EXT_BOXES.length - 1]!;
+  blocks.forEach((b, i) => {
+    if (y + height(b, W, box) > PAGE_BOTTOM) { doc.addPage("a4", "portrait"); y = M + 4; }
+    y = extensionBlock(doc, b, firsts[i]!, M, W, y, box, true) + 5;
+  });
 }
 
 /** One answer slip: the student's name and the answer to each of their extension questions, numbered as on their sheet. */
@@ -319,7 +443,7 @@ export async function conciseSheets(ctx: Ctx, scripts: CScript[], opt: ConciseOp
   const draw = (d: JsPDF, s: CScript) => {
     const start = d.getNumberOfPages();
     const summary = studentSummary(s, ctx.questions, scripts);
-    const carried = studentSheet(d, ctx, summary, opt);
+    const carried = studentSheet(d, ctx, summary);
     const blocks = opt.extension ? extensionPlan(s, ctx.questions, scripts, summary.fixes, opt.extensionCount) : [];
     if (carried.length || blocks.length) backPage(d, ctx, s.name, carried, blocks);
     if (blocks.length) slips.push({ name: s.name, blocks });

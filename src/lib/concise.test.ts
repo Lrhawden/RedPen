@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classSummary, clipped, extensionPlan, markShade, missingSheetParts, pctShade, rag, share, skillOf, studentSummary, type CAnswer, type CQuestion, type CScript } from "./concise";
+import { classSummary, clipped, extensionPlan, statusOf, weakestFirst, markShade, missingSheetParts, pctShade, rag, share, skillOf, studentSummary, type CAnswer, type CQuestion, type CScript } from "./concise";
 
 const q = (number: string, max_marks: number, topic: string, question_text = "State the answer.", type = "short", breakdown?: unknown): CQuestion => ({ id: number, number, max_marks, topic, type, question_text, breakdown });
 const a = (question_id: string, marks: number, extra: Partial<CAnswer> = {}): CAnswer => ({ question_id, marks, teacher_marks: null, feedback: "", keyword: "", ...extra });
@@ -43,6 +43,12 @@ describe("studentSummary", () => {
   });
   it("groups marks by skill in a fixed order", () => {
     expect(ben.skills.map((s) => s.name)).toEqual(["Recall", "Explain", "Calculate"]);
+  });
+  it("names the strongest topic, and gives each topic a word and an order, weakest first", () => {
+    expect(ben.strongest).toMatchObject({ name: "Forces", you: 2, max: 3 });
+    expect(studentSummary(scripts[0]!, questions, scripts).reviseFirst).toBeNull();
+    expect([statusOf(39), statusOf(40), statusOf(69), statusOf(70)]).toEqual(["Building", "Developing", "Developing", "Secure"]);
+    expect(weakestFirst(ben.topics).map((t) => t.name)).toEqual(["Light", "Forces"]);
   });
   it("names the weakest topic to revise first", () => {
     expect(ben.reviseFirst?.name).toBe("Light");

@@ -173,7 +173,6 @@ function Grades({ paper, scale, max, totals }: { paper: GradePaper; scale: Grade
 function MarkedPapers({ assessmentId, feedbackParts, title, className, students, questions, maxMarks, fname, grades, glow }: { glow: boolean; assessmentId: string; feedbackParts: string[]; title: string; className: string; students: AStudent[]; questions: (AQuestion & { question_text: string; breakdown?: unknown })[]; maxMarks: number; fname: string; grades: GradeScale | null }) {
   // "Concise" is one page per student (concise.ts); "full" is every question with the student's answer.
   const [version, setVersion] = useState("concise");
-  const [classAverage, setClassAverage] = useState(true);
   const [extension, setExtension] = useState(true);
   const [extensionCount, setExtensionCount] = useState<number>(DEFAULT_EXTENSION_COUNT);
   const enqueue = useServerFn(enqueuePaperJob);
@@ -200,7 +199,7 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
         const stored = await loadBreakdowns(questions);
         const qs = stored.questions;
         if (stored.paperId && missingSheetParts(qs.map((q) => q.id), qs).length && await writeExplainers(stored.paperId)) return;
-        const sheets = await conciseSheets({ title, className, questions: qs, author, grades }, scripts, { showClassAverage: classAverage, extension, extensionCount }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
+        const sheets = await conciseSheets({ title, className, questions: qs, author, grades }, scripts, { extension, extensionCount }, perStudent === "zip", (n) => setBusy(`Making ${n} of ${scripts.length}…`));
         // The answer slips are their own file, printed and cut up separately; in a ZIP they go in with the sheets.
         if (sheets.combined) {
           download(`${fname} student sheets.pdf`, sheets.combined);
@@ -278,7 +277,6 @@ function MarkedPapers({ assessmentId, feedbackParts, title, className, students,
       </RadioGroup>
       {version === "concise" ? (
         <div className="flex flex-wrap gap-4">
-          <div className="flex items-center gap-2"><Checkbox id="mp-avg" checked={classAverage} onCheckedChange={(v) => setClassAverage(!!v)} /><Label htmlFor="mp-avg">Show the class average beside each student's marks</Label></div>
           <div className="flex items-center gap-2"><Checkbox id="mp-ext" checked={extension} onCheckedChange={(v) => setExtension(!!v)} /><Label htmlFor="mp-ext" title="A second side with new questions on the two questions explained on the front, and a separate file of answer slips, one per student, for marking in class.">Add an "Extension questions" side and answer slips</Label></div>
           {extension && (
             <div className="flex items-center gap-2"><Label htmlFor="mp-ext-n">Questions on each</Label>

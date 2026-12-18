@@ -38,6 +38,14 @@ export const rag = (pct: number): Rag => (pct < RED_BELOW ? "red" : pct < AMBER_
 export type Shade = "full" | "part" | "none";
 /** One question's mark: all of it, some of it, none of it. */
 export const markShade = (mark: number, max: number): Shade => (max > 0 && mark >= max ? "full" : mark > 0 ? "part" : "none");
+/**
+ * How a topic stands, in a word, on a student's sheet in place of a bare percentage (owner's decision:
+ * "17%" beside a topic is a verdict; "Building" says where the student is on the way).
+ */
+export type Status = "Secure" | "Developing" | "Building";
+export const statusOf = (percent: number): Status => (percent < RED_BELOW ? "Building" : percent < AMBER_BELOW ? "Developing" : "Secure");
+/** Topics with the one to work on first at the top, then by percentage, lowest first; the paper's order breaks ties. */
+export const weakestFirst = (topics: GroupRow[]): GroupRow[] => topics.map((t, i) => ({ t, i })).sort((a, b) => a.t.you / a.t.max - b.t.you / b.t.max || a.i - b.i).map((x) => x.t);
 /** A topic's or skill's percentage, on the same boundaries as red, amber and green. */
 export const pctShade = (pct: number): Shade => (pct < RED_BELOW ? "none" : pct < AMBER_BELOW ? "part" : "full");
 export const pct = (got: number, max: number) => (max > 0 ? Math.round((got / max) * 100) : 0);
@@ -107,6 +115,8 @@ export interface StudentSummary {
   topics: GroupRow[]; skills: GroupRow[];
   /** The topic to revise first: the lowest percentage among topics with marks lost, or null with full marks throughout. */
   reviseFirst: GroupRow | null;
+  /** The topic with the highest percentage, to say what is going well; null with no marks, or when it is the one to revise first. */
+  strongest: GroupRow | null;
   questions: { number: string; topic: string; max: number; mark: number | null; classAvg: number }[];
   fixes: Fix[];
 }
@@ -121,6 +131,7 @@ export function studentSummary(student: CScript, questions: CQuestion[], scripts
   const total = totalOf(student, questions);
   const classMean = scripts.length ? scripts.reduce((n, s) => n + totalOf(s, questions), 0) / scripts.length : 0;
   const topics = grouped(figures, "topic", student);
+  const reviseFirst = topics.filter((t) => t.you < t.max).sort((a, b) => a.you / a.max - b.you / b.max)[0] ?? null;
   const fixes = questions
     .map((q, order) => ({ q, order, a: answerOf(student, q.id) }))
     .filter((x): x is typeof x & { a: CAnswer } => !!x.a && effectiveMark(x.a) < x.q.max_marks && !!x.a.feedback.trim())
@@ -135,7 +146,8 @@ export function studentSummary(student: CScript, questions: CQuestion[], scripts
   return {
     name: student.name, total, max, pct: pct(total, max), classMean, classPct: pct(classMean, max),
     topics, skills: grouped(figures, "skill", student),
-    reviseFirst: topics.filter((t) => t.you < t.max).sort((a, b) => a.you / a.max - b.you / b.max)[0] ?? null,
+    reviseFirst,
+    strongest: topics.filter((t) => t.you > 0 && t !== reviseFirst).sort((a, b) => b.you / b.max - a.you / a.max || b.max - a.max)[0] ?? null,
     questions: figures.map((f) => ({ number: f.question.number, topic: f.topic, max: f.question.max_marks, mark: markOf(student, f.question.id), classAvg: f.avg })),
     fixes,
   };
