@@ -131,7 +131,7 @@ function FeedbackSection() {
       <div className="mx-auto max-w-7xl px-4 py-20 sm:px-6">
         <h2 className="max-w-3xl font-display text-4xl font-medium leading-tight sm:text-5xl">Feedback that improves learning, and results.</h2>
 
-        <Showcase title="Every student" points={["Marks by topic and skill", "Two questions explained, model answer included", "Extension questions to close the gap"]}>
+        <Showcase title="Every student" points={["Marks by topic, and where to start", "Two questions explained, model answer included", "Extension questions to close the gap"]}>
           <Viewer file="Amelia Jones · student sheet.pdf">
             <div className="grid gap-4 sm:grid-cols-2">
               <Page><StudentSheet /></Page>
@@ -183,7 +183,7 @@ function Page({ children }: { children: ReactNode }) {
   return <div className="bg-white p-4 text-neutral-900 shadow-md sm:p-5">{children}</div>;
 }
 
-/* The spreadsheet look of the real downloads (concise.browser.ts): thin grey grid, grey bold header, conditional-formatting fills. */
+/* The class report keeps the spreadsheet look of the real download (concise.browser.ts): thin grey grid, grey bold header, conditional-formatting fills. */
 const RAG = { red: "bg-[#ffc7ce] text-[#9c0006]", amber: "bg-[#ffeb9c] text-[#9c5700]", green: "bg-[#c6efce] text-[#006100]" } as const;
 const cell = "border border-neutral-400 px-1.5 py-1";
 const head = `${cell} bg-neutral-300 font-semibold`;
@@ -198,32 +198,100 @@ function SheetTitle({ left, right, sub }: { left: string; right?: string; sub: s
   );
 }
 
-/* A student's own sheet is green only: marks gained, light green for part of them, white for none (SHADE, concise.browser.ts). */
-const SHADE = { full: "bg-[#a0daab] text-[#005000]", part: "bg-[#daf0de]", none: "" } as const;
+/*
+ * The student sheet's own look (concise.browser.ts, owner's decision after the Gemini mock-up): white page,
+ * one teal accent, headline cards, numbered sections, topic rows with a tile per question, and each
+ * explained question as a card with what the student missed in an amber band and the model answer tinted.
+ * A student's marks are green only: full marks green, some light green, none outlined (SHADE).
+ */
+const SHADE = { full: "bg-[#a0daab] text-[#005000]", part: "bg-[#daf0de]", none: "border border-[#d0d0d0]" } as const;
+const TEAL = "text-[#1c5858]";
+const MUTED = "text-[#606060]";
+
+function StudentHeading({ right }: { right?: string }) {
+  return (
+    <div className="mb-3">
+      <div className="flex items-baseline justify-between"><span className={`text-lg font-bold ${TEAL}`}>Amelia Jones</span>{right && <span className={`text-sm font-bold ${TEAL}`}>{right}</span>}</div>
+      <div className={MUTED}>10X, Forces test</div>
+    </div>
+  );
+}
+
+function SectionTitle({ n, title, note }: { n: number; title: string; note?: string }) {
+  return (
+    <div className="mb-1.5 mt-3 flex items-baseline justify-between gap-2">
+      <span className={`text-[13px] font-bold ${TEAL}`}>{n}&nbsp;&nbsp;{title}</span>
+      {note && <span className={`hidden text-[9px] xl:inline ${MUTED}`}>{note}</span>}
+    </div>
+  );
+}
+
+function Pill({ children, className }: { children: ReactNode; className: string }) {
+  return <span className={`inline-block whitespace-nowrap rounded px-1.5 py-px text-[10px] font-semibold ${className}`}>{children}</span>;
+}
+
+type Tile = [string, number, number];
+const shadeOf = (mark: number, max: number): keyof typeof SHADE => (mark >= max ? "full" : mark > 0 ? "part" : "none");
 
 function StudentSheet() {
-  const topics: [string, string, string, keyof typeof SHADE][] = [["Energy", "6/8", "75%", "full"], ["Forces", "4/11", "36%", "none"], ["Required practicals", "3/6", "50%", "part"]];
+  // Weakest first, as the real sheet orders them (weakestFirst); figures add up to the total.
+  const topics: { name: string; status: string; tiles: Tile[] }[] = [
+    { name: "Forces", status: "Start here", tiles: [["4", 1, 1], ["5", 2, 2], ["6", 0, 2], ["7", 1, 6]] },
+    { name: "Required practicals", status: "Developing", tiles: [["3(a)", 0, 2], ["3(b)", 1, 2], ["8", 2, 2]] },
+    { name: "Energy", status: "Secure", tiles: [["1", 2, 2], ["2(a)", 1, 1], ["2(e)", 3, 5]] },
+  ];
   const parts: [string, string][] = [
-    ["What you missed", "You wrote that the shopping is pushed forward. Say that the brakes slow the car, and nothing slows the shopping."],
     ["The idea", "An object keeps moving at the same speed unless a resultant force acts on it. The brakes act on the car. They do not act on the shopping."],
     ["How to answer it", "1. Say which object the force acts on. 2. Say what that force does to it. 3. Say what happens to the object with no force on it."],
-    ["Key facts", "Resultant force: the one force that has the same effect as all the forces together"],
+    ["Key facts", "• Resultant force: the one force that has the same effect as all the forces together"],
     ["Where marks are lost", "Writing that a force throws the shopping forward. No force pushes it forward."],
-    ["Model answer", "The brakes give the car a backwards resultant force (1), so the car slows down (1). No resultant force acts on the shopping (1), so it keeps moving forward at the same speed (1)."],
   ];
   return (
     <div className={doc}>
-      <SheetTitle left="Amelia Jones" right="13 / 25" sub="10X, Forces test" />
-      <table className="w-full border-collapse">
-        <thead><tr><th className={`${head} text-left`}>Topic</th><th className={`${head} text-right`}>Score</th><th className={`${head} text-right`}>You</th></tr></thead>
-        <tbody>{topics.map(([t, s, p, r]) => <tr key={t}><td className={cell}>{t}</td><td className={`${cell} text-right`}>{s}</td><td className={`${cell} text-right ${SHADE[r]}`}>{p}</td></tr>)}</tbody>
-      </table>
-      <p className="my-2"><b>Revise first:</b> Forces</p>
-      <div className="mb-1 font-bold">Two questions explained</div>
-      <table className="w-full border-collapse">
-        <thead><tr><th className={`${head} text-left`}>Question 7</th><th className={`${head} text-right`}>Your mark 1/6</th></tr></thead>
-        <tbody>{parts.map(([label, text]) => <tr key={label}><td className={`${cell} whitespace-nowrap align-top font-bold`}>{label}</td><td className={cell}>{text}</td></tr>)}</tbody>
-      </table>
+      <StudentHeading />
+      <div className="grid grid-cols-3 gap-2">
+        <div className="rounded-md border border-[#1c5858] bg-[#e0eeee] px-2 py-1.5"><div className={MUTED}>Total</div><div className={`text-lg font-bold leading-tight ${TEAL}`}>13/25</div></div>
+        <div className="rounded-md border border-[#d69628] bg-[#fdeecd] px-2 py-1.5"><div className={MUTED}>Room to improve</div><div className="font-bold leading-tight">Forces (4/11)</div></div>
+        <div className="rounded-md border border-[#1c5858] px-2 py-1.5"><div className={MUTED}>Strengths</div><div className="font-bold leading-tight">Energy (6/8)</div></div>
+      </div>
+
+      <SectionTitle n={1} title="Where your marks came from" note="Tick a topic when you have revised it" />
+      <div className="border-b border-[#d0d0d0]">
+        {topics.map((t) => {
+          const you = t.tiles.reduce((a, [, m]) => a + m, 0), max = t.tiles.reduce((a, [, , x]) => a + x, 0);
+          const status = t.status === "Start here" ? "bg-[#fdeecd]" : t.status === "Secure" ? `bg-[#e0eeee] ${TEAL}` : `${MUTED} font-normal`;
+          return (
+            <div key={t.name} className="flex items-start gap-1.5 border-t border-[#d0d0d0] py-1">
+              <span className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-sm border border-[#606060]" />
+              <span className="w-[5.5rem] shrink-0 font-bold leading-tight sm:w-28">{t.name}</span>
+              <span className="w-8 shrink-0 text-right">{you}/{max}</span>
+              <span className="w-[4.4rem] shrink-0"><Pill className={status}>{t.status}</Pill></span>
+              <span className="flex flex-wrap gap-1">
+                {t.tiles.map(([n, m, x]) => (
+                  <span key={n} className={`flex min-w-[3rem] justify-between gap-1 rounded px-1 text-[9px] ${SHADE[shadeOf(m, x)]}`}><b>{n}</b><span>{m}/{x}</span></span>
+                ))}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
+      <SectionTitle n={2} title="Two questions explained" />
+      <div className="rounded-md border border-[#d0d0d0] p-2">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span><b className={`text-[13px] ${TEAL}`}>Question 7</b> <span className={MUTED}>Forces</span></span>
+          <Pill className={SHADE.part}>1/6</Pill>
+        </div>
+        <div className="mb-1.5 grid grid-cols-[5.5rem_1fr] gap-x-2 rounded border-l-4 border-[#d69628] bg-[#fdeecd] px-1.5 py-1">
+          <b>What you missed</b><span>You wrote that the shopping is pushed forward. Say that the brakes slow the car, and nothing slows the shopping.</span>
+        </div>
+        <div className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 px-1.5">
+          {parts.map(([label, text]) => [<b key={label} className={TEAL}>{label}</b>, <span key={`${label} text`}>{text}</span>])}
+        </div>
+        <div className="mt-1.5 grid grid-cols-[5.5rem_1fr] gap-x-2 rounded bg-[#e0eeee] px-1.5 py-1">
+          <b className={TEAL}>Model answer</b><span>The brakes give the car a backwards resultant force (1), so the car slows down (1). No resultant force acts on the shopping (1), so it keeps moving forward at the same speed (1).</span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -237,17 +305,17 @@ function ExtensionSheet() {
   ];
   return (
     <div className={doc}>
-      <SheetTitle left="Amelia Jones" right="Extension questions" sub="10X, Forces test" />
-      <p className="mb-2">The questions below are explained on this sheet, each with a model answer. Read the explanations again, then answer these new questions on the same ideas.</p>
-      <table className="w-full border-collapse">
-        <tbody>
-          <tr><td className={head} colSpan={2}>Question 7</td></tr>
-          {questions.flatMap((q, i) => [
-            <tr key={q}><td className={`${cell} font-bold`}>{i + 1}</td><td className={cell}>{q}</td></tr>,
-            <tr key={`${q} box`}><td className={`${cell} h-9`} colSpan={2} /></tr>,
-          ])}
-        </tbody>
-      </table>
+      <StudentHeading right="3  Extension questions" />
+      <p className="mb-3">These questions are explained on this sheet, each with a model answer. Read the explanations again, then answer these new questions on the same ideas. Then swap with a partner and mark each other's with the answer slip.</p>
+      <div className="mb-2 flex items-baseline gap-2 rounded bg-[#e0eeee] px-2 py-1"><b className={TEAL}>Question 7</b><span className={MUTED}>Forces</span></div>
+      <ol className="grid gap-2">
+        {questions.map((q, i) => (
+          <li key={q} className="grid grid-cols-[1.1rem_1fr] gap-y-1">
+            <b className={TEAL}>{i + 1}</b><span>{q}</span>
+            <span className="col-start-2 h-10 rounded-md border border-[#d0d0d0]" />
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
