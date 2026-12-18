@@ -5,22 +5,22 @@
  *
  * Why: the full marked papers ran to ten pages a student and the class report to seven, and what a
  * student or a teacher would act on was lost in them. A student gets where the marks went by topic
- * and by skill, every question beside the class average, and at most FIXES questions to put right.
+ * and by skill, every question beside the class average, and at most FIXES questions explained in
+ * full, with extension questions on them overleaf (extensionPlan).
  * A teacher gets the whole class on one grid and only the questions that need teaching again.
  *
  * Marks are the marks the student was given (a teacher's mark first), the same as the full marked
  * papers print, so a student's two sheets never disagree.
  */
 import { effectiveMark } from "./analysis";
-import { hasSlipParts, practiceFor, readBreakdown } from "./feedback-tailoring";
-import { parseOptions } from "./mcq-options";
+import { DEFAULT_EXTENSION_COUNT, extensionFor, hasSheetParts, readBreakdown, type ExtensionItem } from "./feedback-tailoring";
 
 export interface CQuestion { id: string; number: string; max_marks: number; topic: string | null; type: string | null; question_text: string; breakdown?: unknown }
 export interface CAnswer { question_id: string; marks: number | null; teacher_marks: number | null; feedback: string; keyword: string; feedback_selected?: boolean; retry?: string }
 export interface CScript { name: string; answers: CAnswer[] }
 
-/** How many questions a student is given to put right. */
-export const FIXES = 3;
+/** How many questions a student has explained in full (the owner cut this from three so each could be explained properly). */
+export const FIXES = 2;
 /** Below RED_BELOW per cent is red, below AMBER_BELOW amber, otherwise green. */
 export const RED_BELOW = 40, AMBER_BELOW = 70;
 /** A question the class averaged under this is one to go over. */
@@ -30,6 +30,16 @@ export const SMALL_CLASS = 10;
 
 export type Rag = "red" | "amber" | "green";
 export const rag = (pct: number): Rag => (pct < RED_BELOW ? "red" : pct < AMBER_BELOW ? "amber" : "green");
+/**
+ * The colour of a mark on a student's own sheet (owner's decision: "less stick, more carrot"). What was
+ * gained is green, light green for part of it, and what was missed is left white: a sheet that is mostly
+ * red is demoralising for a class that found the paper hard. The teacher's class report keeps red and amber.
+ */
+export type Shade = "full" | "part" | "none";
+/** One question's mark: all of it, some of it, none of it. */
+export const markShade = (mark: number, max: number): Shade => (max > 0 && mark >= max ? "full" : mark > 0 ? "part" : "none");
+/** A topic's or skill's percentage, on the same boundaries as red, amber and green. */
+export const pctShade = (pct: number): Shade => (pct < RED_BELOW ? "none" : pct < AMBER_BELOW ? "part" : "full");
 export const pct = (got: number, max: number) => (max > 0 ? Math.round((got / max) * 100) : 0);
 /** One decimal place, as a class average is shown ("1.6"). */
 export const oneDp = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
@@ -80,12 +90,15 @@ function grouped(figures: QuestionFigure[], key: "topic" | "skill", student: CSc
   return key === "skill" ? out.sort((a, b) => SKILLS.indexOf(a.name as Skill) - SKILLS.indexOf(b.name as Skill)) : out;
 }
 
+/** One question explained on the student's sheet: what this student missed, then the paper's breakdown of it. */
 export interface Fix {
-  id: string; number: string; mark: number; max: number; todo: string; keywords: string;
-  /** The paper's practice question ("Now try"), and its answer, which is printed only on the answer slips. */
-  practice: string; practiceAnswer: string;
-  /** The paper's model answer for the question itself, for the answer slip when the mark scheme is not to hand. */
-  modelAnswer: string;
+  id: string; number: string; topic: string; mark: number; max: number;
+  /** Written for this student: what their answer missed. */
+  todo: string;
+  /** From the paper's breakdown: the idea, how to answer it, the facts it rests on, where marks are lost, a full-mark answer. */
+  explainer: string; steps: string[]; keyFacts: string[]; mistake: string; modelAnswer: string;
+  /** This student's key words, printed when the breakdown has no key facts. */
+  keywords: string;
 }
 export interface StudentSummary {
   name: string;
@@ -99,7 +112,7 @@ export interface StudentSummary {
 }
 
 /**
- * One student's sheet. The questions to fix are those that lost marks and have feedback written,
+ * One student's sheet. The questions explained are those that lost marks and have feedback written,
  * the ones chosen for this student's feedback first, then by marks lost, then in paper order.
  */
 export function studentSummary(student: CScript, questions: CQuestion[], scripts: CScript[]): StudentSummary {
@@ -116,10 +129,8 @@ export function studentSummary(student: CScript, questions: CQuestion[], scripts
     .sort((x, y) => x.order - y.order)
     .map(({ q, a }) => {
       const b = readBreakdown(q.breakdown);
-      // A retry written for this student's own error takes the place of the paper's practice question, and the
-      // paper's practice answer does not answer it.
-      const own = !!a.retry?.trim();
-      return { id: q.id, number: q.number, mark: effectiveMark(a), max: q.max_marks, todo: a.feedback.trim(), keywords: a.keyword.trim(), practice: practiceFor(a.retry, q.breakdown), practiceAnswer: own ? "" : b?.practice_answer.trim() ?? "", modelAnswer: b?.model_answer.trim() ?? "" };
+      const lines = (xs: string[] | undefined) => (xs ?? []).map((x) => x.trim()).filter(Boolean);
+      return { id: q.id, number: q.number, topic: topicOf(q), mark: effectiveMark(a), max: q.max_marks, todo: a.feedback.trim(), keywords: a.keyword.trim(), explainer: b?.explainer.trim() ?? "", steps: lines(b?.steps), keyFacts: lines(b?.key_facts), mistake: b?.mistake.trim() ?? "", modelAnswer: b?.model_answer.trim() ?? "" };
     });
   return {
     name: student.name, total, max, pct: pct(total, max), classMean, classPct: pct(classMean, max),
@@ -130,98 +141,40 @@ export function studentSummary(student: CScript, questions: CQuestion[], scripts
   };
 }
 
-/** What the class report says about one question, from the examiner report if one has been written. */
-/**
- * How much help a class is given on the "Try it again" side, chosen on the download for lower sets:
- * key words under the test question; then its sentence starter too; then starters on the short questions
- * as well and a bank of key words to tick off at the top of the side.
- */
-export type Support = "none" | "keywords" | "starters" | "full";
-export const SUPPORT_LEVELS: { value: Support; label: string }[] = [
-  { value: "none", label: "No support" },
-  { value: "keywords", label: "Key words" },
-  { value: "starters", label: "Key words and sentence starters" },
-  { value: "full", label: "Full support" },
-];
-
-/** The short questions on the "Try it again" side. */
-export const SHORT_QUESTIONS = 3;
-/** At most this many words in the key word bank. */
-export const KEY_WORD_BANK = 12;
-
-export interface TryItem {
-  id: string; number: string;
-  /** The explainer: short, or in more depth for the one that leads into the test question. */
-  explainer: string; deep: boolean;
-  practice: string; practiceAnswer: string; starter: string;
-  /** A question the student did not lose marks on, added from those the class found hardest. */
+/** One question's extension questions on the second side. */
+export interface ExtensionBlock {
+  id: string; number: string; topic: string;
+  /** A question this student did not have explained on the front, added from those the class found hardest. */
   stretch: boolean;
+  items: ExtensionItem[];
 }
-export interface TryPlan {
-  /** The short questions, the one linked to the test question last. */
-  items: TryItem[];
-  /** The test question printed again word for word: the student's fix with most marks lost. */
-  test: { id: string; number: string; mark: number | null; max: number; starter: string; keyWords: string[] } | null;
-  /** Every key word on the side, for the bank (full support). */
-  keyWords: string[];
-}
-
-const splitWords = (s: string) => s.split(/[,;\n]/).map((w) => w.trim()).filter(Boolean);
 
 /**
- * The "Try it again" side (owner's design): three short questions, each with a short explainer, and one
- * question from the test word for word. The test question is the fix with the most marks lost (on a tie,
- * the one worth more, then paper order); its practice question comes last, with the explainer in more
- * depth, leading straight into it. The other two are the student's other fixes, topped up with questions
- * the class found hardest (stretch); a student with full marks gets three stretch questions and the
- * hardest question on the paper. Only a question whose breakdown has a practice question can be a short one.
+ * The "Extension questions" side (owner's design): the student has just read two questions explained on
+ * the front, model answers included, so the second side asks new questions on the same two ideas, a ladder
+ * of up to four on each (extensionFor), to close the gap. A student with fewer than FIXES questions
+ * explained is topped up with the questions the class found hardest (stretch), those the student scored
+ * full marks on first, since nothing on their sheet explains them; a student with full marks gets FIXES
+ * stretch questions. Only a question whose breakdown has extension questions can have a block.
  */
-export function tryAgainPlan(student: CScript, questions: CQuestion[], scripts: CScript[], fixes: Fix[]): TryPlan {
-  const byId = new Map(questions.map((q, order) => [q.id, { q, order, b: readBreakdown(q.breakdown) }]));
-  const practised = (id: string) => !!byId.get(id)?.b?.practice_question.trim();
+export function extensionPlan(student: CScript, questions: CQuestion[], scripts: CScript[], fixes: Fix[], count: number = DEFAULT_EXTENSION_COUNT): ExtensionBlock[] {
+  const byId = new Map(questions.map((q, order) => [q.id, { q, order, items: extensionFor(readBreakdown(q.breakdown), count) }]));
+  const has = (id: string) => !!byId.get(id)?.items.length;
+  const block = (id: string, stretch: boolean): ExtensionBlock => { const { q, items } = byId.get(id)!; return { id, number: q.number, topic: topicOf(q), stretch, items }; };
+  const own = fixes.filter((f) => has(f.id)).map((f) => f.id);
+  const secure = (id: string) => { const q = byId.get(id)!.q; return (markOf(student, id) ?? 0) >= q.max_marks; };
   const hardest = classFigures(questions, scripts)
-    .filter((f) => f.answered > 0 && f.question.max_marks > 0)
+    .filter((f) => f.answered > 0 && f.question.max_marks > 0 && has(f.question.id) && !own.includes(f.question.id))
     .sort((a, b) => a.avg / a.question.max_marks - b.avg / b.question.max_marks || b.question.max_marks - a.question.max_marks || byId.get(a.question.id)!.order - byId.get(b.question.id)!.order)
     .map((f) => f.question.id);
-
-  const lost = (f: Fix) => f.max - f.mark;
-  const ranked = [...fixes].sort((a, b) => lost(b) - lost(a) || b.max - a.max || byId.get(a.id)!.order - byId.get(b.id)!.order);
-  const testId = (ranked.find((f) => practised(f.id)) ?? ranked[0])?.id ?? hardest.find(practised) ?? hardest[0] ?? null;
-
-  const item = (id: string, deep: boolean, stretch: boolean): TryItem => {
-    const { q, b } = byId.get(id)!;
-    return { id, number: q.number, deep, stretch, explainer: (deep ? b?.explainer_deep || b?.explainer : b?.explainer)?.trim() ?? "", practice: b?.practice_question.trim() ?? "", practiceAnswer: b?.practice_answer.trim() ?? "", starter: b?.practice_starter.trim() ?? "" };
-  };
-  const others = fixes.filter((f) => f.id !== testId && practised(f.id)).map((f) => f.id);
-  const fixIds = new Set(fixes.map((f) => f.id));
-  const want = SHORT_QUESTIONS - (testId && practised(testId) ? 1 : 0);
-  for (const id of hardest) {
-    if (others.length >= want) break;
-    if (id !== testId && !others.includes(id) && practised(id)) others.push(id);
-  }
-  const items = [
-    ...others.slice(0, want).map((id) => item(id, false, !fixIds.has(id))),
-    ...(testId && practised(testId) ? [item(testId, true, !fixIds.has(testId))] : []),
-  ];
-
-  let test: TryPlan["test"] = null;
-  if (testId) {
-    const { q, b } = byId.get(testId)!;
-    const own = answerOf(student, testId);
-    const keyWords = b?.key_words.length ? b.key_words : splitWords(own?.keyword ?? "");
-    test = { id: testId, number: q.number, mark: markOf(student, testId), max: q.max_marks, starter: b?.question_starter.trim() ?? "", keyWords };
-  }
-  const bank: string[] = [];
-  for (const w of [...(test?.keyWords ?? []), ...items.flatMap((i) => byId.get(i.id)?.b?.key_words ?? [])]) {
-    if (bank.length < KEY_WORD_BANK && !bank.some((x) => x.toLowerCase() === w.toLowerCase())) bank.push(w);
-  }
-  return { items, test, keyWords: bank };
+  const extra = [...hardest.filter(secure), ...hardest.filter((id) => !secure(id))].slice(0, Math.max(0, FIXES - own.length));
+  return [...own.map((id) => block(id, false)), ...extra.map((id) => block(id, true))];
 }
 
-/** Which of these questions still need the "Try it again" explainers or the slips' marking points written (breakdowns from before them, or none). */
-export function missingExplainers(ids: Iterable<string>, questions: CQuestion[]): string[] {
+/** Which of these questions still need the explainer or the extension questions written (breakdowns from before them, or none). */
+export function missingSheetParts(ids: Iterable<string>, questions: CQuestion[]): string[] {
   const want = new Set(ids);
-  return questions.filter((q) => want.has(q.id) && !hasSlipParts(readBreakdown(q.breakdown))).map((q) => q.id);
+  return questions.filter((q) => want.has(q.id) && !hasSheetParts(readBreakdown(q.breakdown))).map((q) => q.id);
 }
 
 export interface QuestionWords { errors: string; teaching: string }
@@ -269,9 +222,6 @@ export function classSummary(questions: CQuestion[], scripts: CScript[], words: 
 
 /** "3 of 5" in a small class, "60%" in a larger one. */
 export const share = (n: number, of: number) => (of < SMALL_CLASS ? `${n} of ${of}` : `${pct(n, of)}%`);
-
-/** The question's wording without its tick-box options line, for a narrow column. */
-export const shortQuestion = (q: CQuestion) => (parseOptions(q.question_text).length ? q.question_text.replace(/\n?[ \t]*Options:.*$/im, "") : q.question_text).trim();
 
 /** Text cut at a word so it fits `width`, with an ellipsis; whole when it already fits. */
 export function clipped(text: string, width: number, measure: (s: string) => number): string {

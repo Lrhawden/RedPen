@@ -131,11 +131,11 @@ function FeedbackSection() {
       <div className="mx-auto max-w-7xl px-4 py-20 sm:px-6">
         <h2 className="max-w-3xl font-display text-4xl font-medium leading-tight sm:text-5xl">Feedback that improves learning, and results.</h2>
 
-        <Showcase title="Every student" points={["Marks by topic and skill", "Three things to fix", "Explained practice, then a second go at the real question"]}>
+        <Showcase title="Every student" points={["Marks by topic and skill", "Two questions explained, model answer included", "Extension questions to close the gap"]}>
           <Viewer file="Amelia Jones · student sheet.pdf">
             <div className="grid gap-4 sm:grid-cols-2">
               <Page><StudentSheet /></Page>
-              <Page><TryAgainSheet /></Page>
+              <Page><ExtensionSheet /></Page>
             </div>
           </Viewer>
         </Showcase>
@@ -198,53 +198,56 @@ function SheetTitle({ left, right, sub }: { left: string; right?: string; sub: s
   );
 }
 
+/* A student's own sheet is green only: marks gained, light green for part of them, white for none (SHADE, concise.browser.ts). */
+const SHADE = { full: "bg-[#a0daab] text-[#005000]", part: "bg-[#daf0de]", none: "" } as const;
+
 function StudentSheet() {
-  const topics: [string, string, string, keyof typeof RAG][] = [["Energy", "6/8", "75%", "green"], ["Forces", "4/11", "36%", "red"], ["Required practicals", "3/6", "50%", "amber"]];
-  const fixes: [string, string, string, string][] = [
-    ["2(e)", "1/3", "Say the weight is smaller on the Moon, and link it to the weaker gravitational field strength.", "gravitational field strength"],
-    ["3(a)", "0/2", "Weight is the variable you change. Give the height of the ramp instead.", "control variable"],
-    ["7", "1/6", "Explain that the brakes give the car a backwards resultant force.", "resultant force"],
+  const topics: [string, string, string, keyof typeof SHADE][] = [["Energy", "6/8", "75%", "full"], ["Forces", "4/11", "36%", "none"], ["Required practicals", "3/6", "50%", "part"]];
+  const parts: [string, string][] = [
+    ["What you missed", "You wrote that the shopping is pushed forward. Say that the brakes slow the car, and nothing slows the shopping."],
+    ["The idea", "An object keeps moving at the same speed unless a resultant force acts on it. The brakes act on the car. They do not act on the shopping."],
+    ["How to answer it", "1. Say which object the force acts on. 2. Say what that force does to it. 3. Say what happens to the object with no force on it."],
+    ["Key facts", "Resultant force: the one force that has the same effect as all the forces together"],
+    ["Where marks are lost", "Writing that a force throws the shopping forward. No force pushes it forward."],
+    ["Model answer", "The brakes give the car a backwards resultant force (1), so the car slows down (1). No resultant force acts on the shopping (1), so it keeps moving forward at the same speed (1)."],
   ];
   return (
     <div className={doc}>
       <SheetTitle left="Amelia Jones" right="13 / 25" sub="10X, Forces test" />
       <table className="w-full border-collapse">
         <thead><tr><th className={`${head} text-left`}>Topic</th><th className={`${head} text-right`}>Score</th><th className={`${head} text-right`}>You</th><th className={`${head} text-right`}>Class</th></tr></thead>
-        <tbody>{topics.map(([t, s, p, r]) => <tr key={t}><td className={cell}>{t}</td><td className={`${cell} text-right`}>{s}</td><td className={`${cell} text-right ${RAG[r]}`}>{p}</td><td className={`${cell} text-right`}>61%</td></tr>)}</tbody>
+        <tbody>{topics.map(([t, s, p, r]) => <tr key={t}><td className={cell}>{t}</td><td className={`${cell} text-right`}>{s}</td><td className={`${cell} text-right ${SHADE[r]}`}>{p}</td><td className={`${cell} text-right`}>61%</td></tr>)}</tbody>
       </table>
       <p className="my-2"><b>Revise first:</b> Forces</p>
-      <div className="mb-1 font-bold">Three to fix</div>
+      <div className="mb-1 font-bold">Two questions explained</div>
       <table className="w-full border-collapse">
-        <thead><tr><th className={`${head} text-left`}>Q</th><th className={`${head} text-right`}>Mark</th><th className={`${head} text-left`}>What to do</th><th className={`${head} text-left`}>Key words</th></tr></thead>
-        <tbody>{fixes.map(([q, m, t, k]) => <tr key={q}><td className={`${cell} font-bold`}>{q}</td><td className={`${cell} text-right`}>{m}</td><td className={cell}>{t}</td><td className={cell}>{k}</td></tr>)}</tbody>
+        <thead><tr><th className={`${head} text-left`}>Question 7</th><th className={`${head} text-right`}>Your mark 1/6</th></tr></thead>
+        <tbody>{parts.map(([label, text]) => <tr key={label}><td className={`${cell} whitespace-nowrap align-top font-bold`}>{label}</td><td className={cell}>{text}</td></tr>)}</tbody>
       </table>
     </div>
   );
 }
 
-function TryAgainSheet() {
+function ExtensionSheet() {
+  const questions = [
+    "What is a resultant force?",
+    "A bus stops suddenly. Why do the standing passengers move forward?",
+    "A cyclist stops suddenly. Why does the bottle in the basket fly forward?",
+    "A car speeds up quickly. Predict what happens to a ball on the back seat, and explain why.",
+  ];
   return (
     <div className={doc}>
-      <SheetTitle left="Amelia Jones" right="Try it again" sub="10X, Forces test" />
+      <SheetTitle left="Amelia Jones" right="Extension questions" sub="10X, Forces test" />
+      <p className="mb-2">The questions below are explained on this sheet, each with a model answer. Read the explanations again, then answer these new questions on the same ideas.</p>
       <table className="w-full border-collapse">
         <tbody>
-          <tr><td className={head}>3</td><td className={head}>Linked to question 7</td></tr>
-          <tr><td className={`${cell} font-bold`}>In more depth</td><td className={cell}>The brakes give the car a backwards resultant force, so it slows down. Nothing pushes the shopping back, so it keeps moving forward.</td></tr>
-          <tr><td className={`${cell} font-bold`}>Now try</td><td className={cell}>A cyclist stops suddenly. Why does the bottle in the basket fly forward?</td></tr>
-          <tr><td className={cell}>Start with</td><td className={cell}>The bottle keeps moving because…</td></tr>
-          <tr><td className={cell}>Your answer</td><td className={`${cell} h-10`} /></tr>
+          <tr><td className={head} colSpan={2}>Question 7</td></tr>
+          {questions.flatMap((q, i) => [
+            <tr key={q}><td className={`${cell} font-bold`}>{i + 1}</td><td className={cell}>{q}</td></tr>,
+            <tr key={`${q} box`}><td className={`${cell} h-9`} colSpan={2} /></tr>,
+          ])}
         </tbody>
       </table>
-      <div className="mb-1 mt-3 font-bold">Now the real one</div>
-      <table className="w-full border-collapse">
-        <tbody><tr><td className={head}>Question 7</td><td className={`${head} text-right`}>Last time 1/6</td><td className={`${head} text-right`}>This time __/6</td></tr></tbody>
-      </table>
-      <div className="border border-t-0 border-neutral-400 px-3 py-2">
-        <p className="font-semibold">7 &nbsp;A driver brakes hard. The shopping on the back seat slides forward.</p>
-        <p>Explain why, in terms of forces.</p>
-        {[0, 1, 2, 3].map((i) => <div key={i} className="mt-4 border-b border-neutral-400" />)}
-        <p className="mt-1 text-right">[6 marks]</p>
-      </div>
     </div>
   );
 }

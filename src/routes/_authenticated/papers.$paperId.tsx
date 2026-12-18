@@ -28,6 +28,7 @@ import { keyIssue, openQueries } from "@/lib/answer-key";
 import { guidanceQuery, pagesQuery, paperQuery, questionsQuery, regionsQuery, type Guidance, type Question } from "@/lib/data";
 import { enqueuePaperJob, kickWorker } from "@/lib/jobs.functions";
 import { readBreakdown, type Breakdown } from "@/lib/feedback-tailoring";
+import { PaperLevel, type LevelValues } from "@/components/PaperLevel";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/papers/$paperId")({
@@ -177,6 +178,16 @@ function PaperDetail() {
     qc.setQueryData(questionsQuery(paperId).queryKey, questions.map((x) => (x.id === q.id ? { ...x, breakdown: b } : x)));
   }
 
+  // The level changes how explanations and extension questions are worded, so breakdowns already written can be written again for it.
+  async function saveLevel(v: LevelValues) {
+    const { error } = await supabase.from("papers").update(v).eq("id", paperId);
+    if (error) { toast.error("Couldn't save the level."); return; }
+    qc.invalidateQueries({ queryKey: ["paper", paperId] });
+    qc.invalidateQueries({ queryKey: ["papers"] });
+    if (withBreakdown > 0) toast.success("Level saved", { description: "The breakdowns already written are for the old level.", action: { label: "Rewrite breakdowns", onClick: () => void writeBreakdowns() } });
+    else toast.success("Level saved");
+  }
+
   async function writeBreakdowns() {
     try {
       await enqueue({ data: { kind: "write_breakdown", paperId, payload: { rewrite: withBreakdown > 0 } } });
@@ -208,9 +219,10 @@ function PaperDetail() {
       <Link to="/papers" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />Papers</Link>
       <PageHeader
         title={paper.title}
-        description={[paper.board, paper.tier && (paper.tier === "higher" ? "Higher" : "Foundation"), paper.layout_mode === "whole_page" ? "No question paper" : null].filter(Boolean).join(" · ")}
+        description={[paper.board, paper.layout_mode === "whole_page" ? "No question paper" : null].filter(Boolean).join(" · ")}
         action={
           <div className="flex items-center gap-3">
+            <PaperLevel paper={paper} onSave={saveLevel} />
             {questions.length > 0 && <>
               <span className="font-display text-2xl">{total} <span className="text-base text-muted-foreground">marks</span></span>
               {paper.status === "ready" ? <Badge>Ready</Badge> : <Button className={cn(paperGlow === "ready" && "glow")} disabled={!ready} onClick={markReady} title={ready ? undefined : issues.join(". ")}>Mark paper ready</Button>}
@@ -262,7 +274,7 @@ function PaperDetail() {
             <div className="flex flex-wrap items-center gap-2">
               {guidance.length > 0 && <span className="text-sm text-muted-foreground">{approved}/{questions.length} approved</span>}
               {guidance.length > 0 && approved < questions.length && <Button size="sm" variant="outline" onClick={approveAll}><CheckCheck className="h-4 w-4" />Approve all</Button>}
-              <Button size="sm" variant="outline" disabled={writing} onClick={writeBreakdowns} title="Steps, model answer, common mistake and a practice question for each question, printed under feedback. Breakdowns you have edited are kept.">{withBreakdown ? "Rewrite breakdowns" : "Write breakdowns"}</Button>
+              <Button size="sm" variant="outline" disabled={writing} onClick={writeBreakdowns} title="The idea, steps, key facts, common mistake, model answer and extension questions for each question, printed on the student sheets. Breakdowns you have edited are kept.">{withBreakdown ? "Rewrite breakdowns" : "Write breakdowns"}</Button>
               <Button size="sm" variant="outline" disabled={expanding} onClick={expand}><Sparkles className="h-4 w-4" />{guidance.length ? "Re-expand mark scheme" : "Expand mark scheme"}</Button>
             </div>
           </div>

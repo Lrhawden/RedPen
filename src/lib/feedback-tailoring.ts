@@ -131,20 +131,27 @@ export const breakdownSchema = z.object({
   mistake: z.string().default(""),
   practice_question: z.string().default(""),
   practice_answer: z.string().default(""),
-  /** For the "Try it again" side: the idea behind the question in two or three sentences, and in more depth. */
+  /** The idea behind the question in two or three sentences, printed first where the question is explained. */
   explainer: z.string().default(""),
+  /**
+   * No longer written or printed (they belonged to the "Try it again" side, which the extension questions
+   * replaced). Kept so a breakdown stored with them still reads and a teacher's wording is not lost.
+   */
   explainer_deep: z.string().default(""),
-  /** Sentence starters, for classes given support: one for the practice question and one for the question itself. */
   practice_starter: z.string().default(""),
   question_starter: z.string().default(""),
+  mark_points: z.array(z.string()).default([]),
   /** Key words a full-mark answer uses. */
   key_words: z.array(z.string()).default([]),
+  /** Facts or terms the question rests on, each as "Term: what it means". Printed on the student's sheet. */
+  key_facts: z.array(z.string()).default([]),
   /**
-   * "What full marks looks like", for the partner marking with an answer slip: each creditable point in plain
-   * words with its marks, or for a question marked in levels, what each level looks like. Printed on the slip in
-   * place of the exam board's own wording, which a student cannot mark from.
+   * The extension ladder (EXTENSION_LADDER): new questions a student answers after reading this breakdown,
+   * each a small step harder than the one before, and their answers in the same order. The answers are
+   * printed only on the answer slips.
    */
-  mark_points: z.array(z.string()).default([]),
+  extension_questions: z.array(z.string()).default([]),
+  extension_answers: z.array(z.string()).default([]),
   /** Set once the teacher changes it, so writing the breakdowns again leaves it alone. */
   edited: z.boolean().default(false),
 });
@@ -157,11 +164,65 @@ export function readBreakdown(value: unknown): Breakdown | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Whether a breakdown has the "Try it again" explainers (breakdowns written before them do not). */
-export const hasExplainers = (b: Breakdown | null): boolean => !!b?.explainer.trim();
+/**
+ * The extension ladder, in the order it is stored: the same four steps as the owner's EduAdapt question
+ * breakdowns, so a question leads on from what the breakdown has just taught.
+ */
+export const EXTENSION_LADDER = ["recall", "same", "apply", "stretch"] as const;
+/** How many extension questions a student gets on each question: the teacher picks, starting on all four. */
+export const EXTENSION_COUNTS = [1, 2, 3, 4] as const;
+export const DEFAULT_EXTENSION_COUNT = 4;
+/** Fewer questions keep the later, harder steps (as EduAdapt does): one is "apply"; two add "stretch"; three add "recall". */
+const LADDER_PICKS: Record<number, number[]> = { 1: [2], 2: [2, 3], 3: [0, 2, 3], 4: [0, 1, 2, 3] };
 
-/** Whether a breakdown has everything the "Try it again" side and the answer slips use (older ones lack some). */
-export const hasSlipParts = (b: Breakdown | null): boolean => hasExplainers(b) && !!b?.mark_points.some((l) => l.trim());
+export interface ExtensionItem { question: string; answer: string }
+
+/**
+ * The extension questions printed for one question, with their answers for the slip. A full ladder is cut
+ * down by step; a shorter one (a teacher's own questions) is taken from the top.
+ */
+export function extensionFor(b: Breakdown | null, count: number = DEFAULT_EXTENSION_COUNT): ExtensionItem[] {
+  if (!b) return [];
+  const all = b.extension_questions.map((q, i) => ({ question: q.trim(), answer: b.extension_answers[i]?.trim() ?? "" }));
+  const n = Math.min(EXTENSION_LADDER.length, Math.max(1, Math.round(count)));
+  const picked = all.length === EXTENSION_LADDER.length ? LADDER_PICKS[n]!.map((i) => all[i]!) : all.slice(0, n);
+  return picked.filter((x) => x.question);
+}
+
+/** Whether a breakdown has what the student sheet prints: the explainer and the extension questions (older ones lack them). */
+export const hasSheetParts = (b: Breakdown | null): boolean => !!b?.explainer.trim() && !!b.extension_questions.some((q) => q.trim());
+
+/** A breakdown with nothing in it, to build one from. */
+export const EMPTY_BREAKDOWN: Breakdown = breakdownSchema.parse({});
+
+/**
+ * An older breakdown with the parts it lacks filled in from a freshly written one. Everything it already
+ * has is kept, a teacher's wording above all. The extension questions and answers are only ever taken
+ * together, so an answer is never printed against another question.
+ */
+export function addMissingParts(now: Breakdown, fresh: Breakdown): Breakdown {
+  const keep = (have: string, other: string) => (have.trim() ? have : other);
+  const keepList = (have: string[], other: string[]) => (have.some((x) => x.trim()) ? have : other);
+  const ownLadder = now.extension_questions.some((x) => x.trim());
+  return {
+    ...now,
+    explainer: keep(now.explainer, fresh.explainer),
+    key_words: keepList(now.key_words, fresh.key_words),
+    key_facts: keepList(now.key_facts, fresh.key_facts),
+    extension_questions: ownLadder ? now.extension_questions : fresh.extension_questions,
+    extension_answers: ownLadder ? now.extension_answers : fresh.extension_answers,
+  };
+}
+
+/** At most this many questions are written in one request: a reply of about ten thousand tokens, a couple of minutes. */
+export const BREAKDOWN_GROUP = 8;
+
+/** A paper's questions in groups for writing, in order and as even as they go (17 questions: 6, 6 and 5). */
+export function breakdownGroups<T>(questions: T[], size = BREAKDOWN_GROUP): T[][] {
+  const groups = Math.ceil(questions.length / size);
+  const per = Math.ceil(questions.length / Math.max(1, groups));
+  return Array.from({ length: groups }, (_, i) => questions.slice(i * per, (i + 1) * per));
+}
 
 /** Whether a question still needs a breakdown written for the parts asked for. */
 export function needsBreakdown(value: unknown, parts: readonly FeedbackPart[]): boolean {
@@ -183,12 +244,4 @@ export function breakdownLines(value: unknown, parts: readonly FeedbackPart[]): 
     has("mistake") && b.mistake.trim() ? `Common mistake: ${b.mistake.trim()}` : "",
     has("practice") && b.practice_question.trim() ? `Try this: ${b.practice_question.trim()}` : "",
   ].filter(Boolean);
-}
-
-/**
- * The practice question a student is given for one answer: the retry written for their own error
- * when there is one, else the paper's breakdown practice question, else "".
- */
-export function practiceFor(retry: string | null | undefined, breakdown: unknown): string {
-  return retry?.trim() || readBreakdown(breakdown)?.practice_question.trim() || "";
 }

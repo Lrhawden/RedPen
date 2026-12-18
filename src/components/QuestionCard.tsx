@@ -96,32 +96,32 @@ export function QuestionCard({ q, guidance, onSave, onDelete, onGuidance, onBrea
   );
 }
 
+/** In the order the student's sheet prints them. A breakdown's older parts that are no longer printed are kept as stored. */
 const BREAKDOWN_FIELDS = [
+  ["explainer", "The idea (two or three sentences)", 3],
   ["steps", "How to answer it (one step per line)", 3],
+  ["key_facts", "Key facts (one per line, as \"Term: what it means\")", 3],
+  ["mistake", "Where marks are lost", 2],
   ["model_answer", "Model answer", 3],
-  ["mistake", "Common mistake", 2],
-  ["practice_question", "Practice question", 2],
-  ["practice_answer", "Practice answer (printed only on the answer slips)", 2],
-  ["explainer", "Try it again: short explainer", 2],
-  ["explainer_deep", "Try it again: explainer in more depth", 4],
-  ["practice_starter", "Sentence starter for the practice question", 1],
-  ["question_starter", "Sentence starter for this question", 1],
   ["key_words", "Key words (one per line)", 3],
-  ["mark_points", "What full marks looks like (one point per line, printed on the answer slips)", 4],
+  ["extension_questions", "Extension questions (one per line: recall, same level, apply, stretch)", 5],
+  ["extension_answers", "Extension answers (one per line, in the same order; printed only on the answer slips)", 5],
+  ["practice_question", "Practice question (\"Try this\" on the full marked papers)", 2],
+  ["practice_answer", "Practice answer", 2],
 ] as const;
 
 /** The question's breakdown, written once for the paper and printed under feedback. Any edit marks it as the teacher's. */
 function BreakdownEditor({ value, onSave }: { value: Question["breakdown"]; onSave: (b: Breakdown) => void }) {
   const stored = readBreakdown(value);
   const [open, setOpen] = useState(false);
-  const toForm = (b: Breakdown | null) => ({ steps: (b?.steps ?? []).join("\n"), model_answer: b?.model_answer ?? "", mistake: b?.mistake ?? "", practice_question: b?.practice_question ?? "", practice_answer: b?.practice_answer ?? "", explainer: b?.explainer ?? "", explainer_deep: b?.explainer_deep ?? "", practice_starter: b?.practice_starter ?? "", question_starter: b?.question_starter ?? "", key_words: (b?.key_words ?? []).join("\n"), mark_points: (b?.mark_points ?? []).join("\n") });
+  const toForm = (b: Breakdown | null) => ({ steps: (b?.steps ?? []).join("\n"), model_answer: b?.model_answer ?? "", mistake: b?.mistake ?? "", practice_question: b?.practice_question ?? "", practice_answer: b?.practice_answer ?? "", explainer: b?.explainer ?? "", key_words: (b?.key_words ?? []).join("\n"), key_facts: (b?.key_facts ?? []).join("\n"), extension_questions: (b?.extension_questions ?? []).join("\n"), extension_answers: (b?.extension_answers ?? []).join("\n") });
   const [f, setF] = useState(toForm(stored));
   const key = JSON.stringify(value ?? null);
   useEffect(() => setF(toForm(readBreakdown(value))), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!stored) return null;
   const save = () => {
     const lines = (x: string) => x.split("\n").map((l) => l.trim()).filter(Boolean);
-    const next: Breakdown = { steps: lines(f.steps), model_answer: f.model_answer.trim(), mistake: f.mistake.trim(), practice_question: f.practice_question.trim(), practice_answer: f.practice_answer.trim(), explainer: f.explainer.trim(), explainer_deep: f.explainer_deep.trim(), practice_starter: f.practice_starter.trim(), question_starter: f.question_starter.trim(), key_words: lines(f.key_words), mark_points: lines(f.mark_points), edited: true };
+    const next: Breakdown = { ...stored, steps: lines(f.steps), model_answer: f.model_answer.trim(), mistake: f.mistake.trim(), practice_question: f.practice_question.trim(), practice_answer: f.practice_answer.trim(), explainer: f.explainer.trim(), key_words: lines(f.key_words), key_facts: lines(f.key_facts), extension_questions: lines(f.extension_questions), extension_answers: lines(f.extension_answers), edited: true };
     const { edited: _a, ...was } = stored; const { edited: _b, ...now } = next;
     if (JSON.stringify(was) !== JSON.stringify(now)) onSave(next);
   };

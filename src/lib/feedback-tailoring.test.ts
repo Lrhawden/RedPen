@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breakdownLines, chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority, feedbackStyle, feedbackTier, needsBreakdown, practiceFor, rankFeedbackQuestions, readBreakdown, retryTargets } from "./feedback-tailoring";
+import { breakdownLines, chooseFeedbackQuestions, feedbackLimit, feedbackParts, feedbackPriority, feedbackStyle, feedbackTier, needsBreakdown, rankFeedbackQuestions, readBreakdown, retryTargets, EMPTY_BREAKDOWN, addMissingParts, breakdownGroups, extensionFor, hasSheetParts } from "./feedback-tailoring";
 
 const q = (number: string, max_marks: number, marks: number, type: string | null, order: number) => ({ number, max_marks, marks, type, order });
 
@@ -132,10 +132,45 @@ describe("retry questions", () => {
   it("ranking keeps only questions that lost marks", () => {
     expect(numbers(rankFeedbackQuestions(paper, "paper_order"))).not.toContain("4");
   });
-  it("prefer the student's own retry over the paper's practice question", () => {
-    const b = { steps: [], model_answer: "", mistake: "", practice_question: "Paper practice?", practice_answer: "x" };
-    expect(practiceFor("Your own retry?", b)).toBe("Your own retry?");
-    expect(practiceFor("  ", b)).toBe("Paper practice?");
-    expect(practiceFor(null, null)).toBe("");
+
+});
+
+describe("extension questions", () => {
+  const full = { ...EMPTY_BREAKDOWN, explainer: "The idea.", extension_questions: ["Recall?", "Same?", "Apply?", "Stretch?"], extension_answers: ["r", "s", "a", "t"] };
+  it("gives the whole ladder with each answer beside its question", () => {
+    expect(extensionFor(full)).toEqual([{ question: "Recall?", answer: "r" }, { question: "Same?", answer: "s" }, { question: "Apply?", answer: "a" }, { question: "Stretch?", answer: "t" }]);
+  });
+  it("keeps the later, harder steps when fewer are asked for", () => {
+    expect(extensionFor(full, 1).map((x) => x.question)).toEqual(["Apply?"]);
+    expect(extensionFor(full, 2).map((x) => x.question)).toEqual(["Apply?", "Stretch?"]);
+    expect(extensionFor(full, 3).map((x) => x.question)).toEqual(["Recall?", "Apply?", "Stretch?"]);
+  });
+  it("takes a teacher's shorter list from the top, and never prints an answer against another question", () => {
+    const own = { ...full, extension_questions: ["One?", "Two?"], extension_answers: ["1"] };
+    expect(extensionFor(own, 4)).toEqual([{ question: "One?", answer: "1" }, { question: "Two?", answer: "" }]);
+    expect(extensionFor(own, 1)).toEqual([{ question: "One?", answer: "1" }]);
+    expect(extensionFor(null)).toEqual([]);
+  });
+  it("knows a breakdown from before the explainer or the extension questions", () => {
+    expect(hasSheetParts(full)).toBe(true);
+    expect(hasSheetParts({ ...full, extension_questions: [] })).toBe(false);
+    expect(hasSheetParts({ ...full, explainer: " " })).toBe(false);
+    expect(hasSheetParts(readBreakdown({ steps: ["a"], model_answer: "m", mistake: "", practice_question: "p", practice_answer: "" }))).toBe(false);
+  });
+  it("adds only what an older breakdown lacks, keeping the teacher's wording", () => {
+    const old = { ...EMPTY_BREAKDOWN, steps: ["Mine."], model_answer: "My answer", explainer: "My explainer", edited: true };
+    const fresh = { ...full, steps: ["New."], model_answer: "New answer", explainer: "New explainer", key_facts: ["Fact: meaning"], key_words: ["word"] };
+    expect(addMissingParts(old, fresh)).toEqual({ ...old, key_facts: ["Fact: meaning"], key_words: ["word"], extension_questions: full.extension_questions, extension_answers: full.extension_answers });
+  });
+  it("never mixes a teacher's extension questions with newly written answers", () => {
+    const old = { ...EMPTY_BREAKDOWN, extension_questions: ["Mine?"], extension_answers: [] };
+    expect(addMissingParts(old, full)).toMatchObject({ extension_questions: ["Mine?"], extension_answers: [] });
+  });
+  it("writes a long paper in even groups, in order", () => {
+    const n = (k: number) => Array.from({ length: k }, (_, i) => i);
+    expect(breakdownGroups(n(17)).map((g) => g.length)).toEqual([6, 6, 5]);
+    expect(breakdownGroups(n(8))).toEqual([n(8)]);
+    expect(breakdownGroups(n(49)).flat()).toEqual(n(49));
+    expect(breakdownGroups([])).toEqual([]);
   });
 });

@@ -125,11 +125,10 @@ export const writeBreakdownSchema = z.object({
     practice_question: z.string().nullable().optional().transform((v) => v ?? ""),
     practice_answer: z.string().nullable().optional().transform((v) => v ?? ""),
     explainer: z.string().nullable().optional().transform((v) => v ?? ""),
-    explainer_deep: z.string().nullable().optional().transform((v) => v ?? ""),
-    practice_starter: z.string().nullable().optional().transform((v) => v ?? ""),
-    question_starter: z.string().nullable().optional().transform((v) => v ?? ""),
     key_words: strList,
-    mark_points: strList,
+    key_facts: strList,
+    extension_questions: strList,
+    extension_answers: strList,
   })).default([]),
 });
 

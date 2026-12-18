@@ -13,6 +13,9 @@ import { EmptyState, PageHeader } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import { papersQuery, profileQuery } from "@/lib/data";
 import { cn } from "@/lib/utils";
+import { LevelFields } from "@/components/PaperLevel";
+import { DEFAULT_KEY_STAGE, paperLevelLabel, type KeyStage } from "@/lib/paper-level";
+import { parseReadingAge } from "@/lib/reading-age";
 import { useFieldGuide } from "@/hooks/use-field-guide";
 
 export const Route = createFileRoute("/_authenticated/papers/")({
@@ -30,6 +33,8 @@ function Papers() {
   const [title, setTitle] = useState("");
   const [board, setBoard] = useState<string>(profile.default_board);
   const [tier, setTier] = useState<string>("none");
+  const [keyStage, setKeyStage] = useState<KeyStage>(DEFAULT_KEY_STAGE);
+  const [readingAge, setReadingAge] = useState("");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState({ board: false, tier: false });
   // A new paper is filled in one field at a time: the next one glows, then Create paper.
@@ -46,7 +51,7 @@ function Papers() {
     setBusy(true);
     const { data, error } = await supabase
       .from("papers")
-      .insert({ teacher_id: profile.id, title: title.trim(), board, tier: tier === "none" ? null : tier })
+      .insert({ teacher_id: profile.id, title: title.trim(), board, tier: tier === "none" ? null : tier, key_stage: keyStage, reading_age: parseReadingAge(readingAge) })
       .select("id")
       .single();
     setBusy(false);
@@ -56,7 +61,7 @@ function Papers() {
     navigate({ to: "/papers/$paperId", params: { paperId: data.id } });
   }
 
-  const add = <Button className={cn(papers.length === 0 && !open && "glow")} onClick={() => { setTitle(""); setTouched({ board: false, tier: false }); guide.reset(); setOpen(true); }}><Plus className="h-4 w-4" />New paper</Button>;
+  const add = <Button className={cn(papers.length === 0 && !open && "glow")} onClick={() => { setTitle(""); setTier("none"); setKeyStage(DEFAULT_KEY_STAGE); setReadingAge(""); setTouched({ board: false, tier: false }); guide.reset(); setOpen(true); }}><Plus className="h-4 w-4" />New paper</Button>;
   return (
     <>
       <PageHeader title="Papers" action={papers.length ? add : undefined} />
@@ -72,7 +77,7 @@ function Papers() {
                 <Badge variant={p.status === "ready" ? "default" : "secondary"}>{p.status === "ready" ? "Ready" : "Draft"}</Badge>
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                {[p.board, p.tier && (p.tier === "higher" ? "Higher" : "Foundation"), `${p.questions?.[0]?.count ?? 0} questions`, `${p.total_marks} marks`].filter(Boolean).join(" · ")}
+                {[p.board, paperLevelLabel(p), `${p.questions?.[0]?.count ?? 0} questions`, `${p.total_marks} marks`].filter(Boolean).join(" · ")}
               </p>
             </Link>
           ))}
@@ -83,15 +88,11 @@ function Papers() {
           <DialogHeader><DialogTitle className="font-display text-2xl font-medium">New paper</DialogTitle></DialogHeader>
           <form onSubmit={create} className="grid gap-4">
             <div className="grid gap-1.5"><Label htmlFor="pt">Title</Label><Input id="pt" required placeholder="Physics Paper 1 — June 2024" className={guide.glow("title")} {...guide.track("title")} value={title} onChange={(e) => setTitle(e.target.value)} /></div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="grid gap-1.5"><Label>Exam board</Label>
+            <div className="grid gap-1.5"><Label>Exam board</Label>
                 <Select value={board} onValueChange={(v) => { setBoard(v); setTouched((t) => ({ ...t, board: true })); }}><SelectTrigger className={guide.glow("board")} {...guide.track("board")}><SelectValue /></SelectTrigger>
                   <SelectContent>{["AQA", "Edexcel", "OCR"].map((b) => <SelectItem key={b} value={b}>{b}</SelectItem>)}</SelectContent></Select></div>
-              <div className="grid gap-1.5"><Label>Tier</Label>
-                <Select value={tier} onValueChange={(v) => { setTier(v); setTouched((t) => ({ ...t, tier: true })); }}><SelectTrigger className={guide.glow("tier")} {...guide.track("tier")}><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="none">Not tiered</SelectItem><SelectItem value="foundation">Foundation</SelectItem><SelectItem value="higher">Higher</SelectItem></SelectContent></Select></div>
-            </div>
-            <DialogFooter><Button type="button" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button className={guide.glow("submit")} disabled={busy || !title.trim()}>Create paper</Button></DialogFooter>
+            <LevelFields keyStage={keyStage} tier={tier} readingAge={readingAge} onKeyStage={setKeyStage} onTier={(v) => { setTier(v); setTouched((t) => ({ ...t, tier: true })); }} onReadingAge={setReadingAge} />
+            <DialogFooter><Button type="button" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button className={guide.glow("submit")} disabled={busy || !title.trim() || (!!readingAge.trim() && parseReadingAge(readingAge) == null)}>Create paper</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
